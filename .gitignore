@@ -1,0 +1,21 @@
+# Environment
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+
+# Runtime data
+data/
+repos/
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+pyrightconfig.json

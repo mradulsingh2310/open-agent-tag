@@ -1,0 +1,86 @@
+"""Entry point: boot services and start Slack listener."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+
+from strike.slack_handler import start_slack
+from strike.utils.config import DATA_DIR, REPOS_DIR, load_config
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
+)
+log = logging.getLogger("strike")
+
+
+async def _start() -> None:
+    log.info("Loading configuration...")
+    config = load_config()
+
+    # Ensure runtime dirs exist
+    DATA_DIR.mkdir(exist_ok=True)
+    REPOS_DIR.mkdir(exist_ok=True)
+
+    # Boot services
+    from strike.services.confluence_client import ConfluenceClient
+    from strike.services.figma_client import FigmaClient
+    from strike.services.github_client import GitHubClient
+    from strike.services.memory import MemoryStore
+    from strike.services.repo_manager import RepoManager
+
+    memory = MemoryStore(DATA_DIR / "strike.db")
+    await memory.initialize()
+    log.info("Memory store ready")
+
+    repo_manager = RepoManager(
+        config.repos, REPOS_DIR, github_token=config.github_token
+    )
+    await repo_manager.sync_all()
+    log.info("Repos synced")
+
+    confluence_client = ConfluenceClient(config)
+    if await confluence_client.verify():
+        log.info("Confluence client ready")
+    else:
+        log.warning(
+            "Confluence client started but auth verification FAILED — "
+            "Confluence tools will return errors until credentials are fixed"
+        )
+
+    figma_client = FigmaClient(config)
+    log.info("Figma client ready")
+
+    github_client = None
+    if config.github_token:
+        github_client = GitHubClient(config.repos, config.github_token)
+        log.info("GitHub PR client ready")
+    else:
+        log.warning("GITHUB_TOKEN not set — PR tools will be unavailable")
+
+    # Start Slack
+    log.info("Starting Slack listener...")
+    try:
+        await start_slack(
+            config,
+            repo_manager=repo_manager,
+            memory=memory,
+            confluence_client=confluence_client,
+            figma_client=figma_client,
+            github_client=github_client,
+        )
+    finally:
+        if github_client:
+            await github_client.close()
+        await confluence_client.close()
+        await figma_client.close()
+        await memory.close()
+
+
+def main() -> None:
+    asyncio.run(_start())
+
+
+if __name__ == "__main__":
+    main()
