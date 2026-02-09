@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 
+from strike.health import start_health_server
 from strike.slack_handler import start_slack
 from strike.utils.config import DATA_DIR, REPOS_DIR, load_config
 
@@ -59,6 +60,9 @@ async def _start() -> None:
     else:
         log.warning("GITHUB_TOKEN not set — PR tools will be unavailable")
 
+    # Start health-check server (used by ECS Fargate)
+    health_runner = await start_health_server()
+
     # Start Slack
     log.info("Starting Slack listener...")
     try:
@@ -71,6 +75,7 @@ async def _start() -> None:
             github_client=github_client,
         )
     finally:
+        await health_runner.cleanup()
         if github_client:
             await github_client.close()
         await confluence_client.close()

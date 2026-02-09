@@ -13,7 +13,8 @@ repos:
     description: "This is the monorepo which holds UI code for two of our UI - Athena and Apollo. Athena contains the main UI for property management app which our users would interact with. Apollo contains UI for resident portal which residents would interact with."
 
 settings:
-  claude_model: claude-sonnet-4-5-20250929
+  claude_model: claude-haiku-4-5-20251001
+  claude_vision_model: claude-sonnet-4-5-20250929
   max_tool_rounds: 30
   sync_interval_seconds: 900
   stale_threshold_seconds: 300
