@@ -18,6 +18,7 @@ class FigmaClient:
         self._token = config.figma_access_token
         self._team_id = config.figma_team_id
         self._project_ids = config.figma_project_ids
+        self._cached_team_project_ids: list[str] | None = None
         self._session: aiohttp.ClientSession | None = None
 
     async def _get_session(self) -> aiohttp.ClientSession:
@@ -31,6 +32,27 @@ class FigmaClient:
         if self._session and not self._session.closed:
             await self._session.close()
 
+    # ── Team projects ────────────────────────────────────────────────
+
+    async def _get_team_project_ids(self) -> list[str]:
+        """Fetch all project IDs for the team. Cached after first call."""
+        if self._cached_team_project_ids is not None:
+            return self._cached_team_project_ids
+
+        session = await self._get_session()
+        url = f"{FIGMA_API}/teams/{self._team_id}/projects"
+        async with session.get(url) as resp:
+            if resp.status != 200:
+                log.warning("Failed to fetch team projects: %d", resp.status)
+                return []
+            data = await resp.json()
+
+        self._cached_team_project_ids = [
+            str(p["id"]) for p in data.get("projects", [])
+        ]
+        log.info("Discovered %d Figma projects for team %s", len(self._cached_team_project_ids), self._team_id)
+        return self._cached_team_project_ids
+
     # ── Search ────────────────────────────────────────────────────────
 
     async def search(self, query: str, project_id: str | None = None) -> str:
@@ -38,9 +60,15 @@ class FigmaClient:
         session = await self._get_session()
         query_lower = query.lower()
 
-        project_ids = [project_id] if project_id else self._project_ids
+        if project_id:
+            project_ids = [project_id]
+        elif self._project_ids:
+            project_ids = self._project_ids
+        else:
+            project_ids = await self._get_team_project_ids()
+
         if not project_ids:
-            return "No Figma project IDs configured. Add them to config/repos.yaml."
+            return "No Figma projects found. Check FIGMA_TEAM_ID and FIGMA_ACCESS_TOKEN."
 
         matches = []
         for pid in project_ids:

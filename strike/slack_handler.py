@@ -41,12 +41,19 @@ _POINT_RE = re.compile(
 
 
 def _should_handle_dm(event: dict[str, Any], bot_user_id: str) -> bool:
-    """Return True if this message event is a DM mentioning the bot."""
+    """Return True if this message event is a DM *without* a mention.
+
+    DMs that contain @bot are already handled by the app_mention handler,
+    so we skip them here to avoid processing the same message twice.
+    """
     if event.get("channel_type", "") not in ("im", "mpim"):
         return False
     if event.get("bot_id") or event.get("subtype"):
         return False
-    return f"<@{bot_user_id}>" in event.get("text", "")
+    # Skip messages with @mention — app_mention handler covers those
+    if f"<@{bot_user_id}>" in event.get("text", ""):
+        return False
+    return True
 
 
 async def _handle_query(

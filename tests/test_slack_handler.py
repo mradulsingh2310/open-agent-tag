@@ -17,17 +17,19 @@ BOT_ID = "U1234BOT"
 class TestShouldHandleDM:
     """Pure-function tests — no mocks needed."""
 
-    def test_dm_with_mention(self):
+    def test_dm_with_mention_skipped(self):
+        """DMs with @mention are handled by app_mention, not handle_dm."""
         event = {"channel_type": "im", "text": f"<@{BOT_ID}> hello"}
-        assert _should_handle_dm(event, BOT_ID) is True
+        assert _should_handle_dm(event, BOT_ID) is False
 
-    def test_group_dm_with_mention(self):
+    def test_group_dm_with_mention_skipped(self):
         event = {"channel_type": "mpim", "text": f"<@{BOT_ID}> hello"}
-        assert _should_handle_dm(event, BOT_ID) is True
+        assert _should_handle_dm(event, BOT_ID) is False
 
     def test_dm_without_mention(self):
+        """Plain DMs (no @mention) should be handled."""
         event = {"channel_type": "im", "text": "hello"}
-        assert _should_handle_dm(event, BOT_ID) is False
+        assert _should_handle_dm(event, BOT_ID) is True
 
     def test_channel_message_ignored(self):
         event = {"channel_type": "channel", "text": f"<@{BOT_ID}> hello"}
