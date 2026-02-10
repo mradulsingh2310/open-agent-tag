@@ -40,6 +40,77 @@ _POINT_RE = re.compile(
 )
 
 
+def _format_tool_status(tool_name: str, tool_input: dict) -> str:
+    """Build a human-readable status string from tool name + input."""
+    match tool_name:
+        case "search_code":
+            pattern = tool_input.get("pattern", "")
+            repo = tool_input.get("repo")
+            if repo:
+                return f"Searching for '{pattern}' in {repo}..."
+            return f"Searching for '{pattern}' across repos..."
+        case "read_file":
+            repo = tool_input.get("repo", "")
+            path = tool_input.get("path", "")
+            return f"Reading {repo}/{path}..."
+        case "list_files":
+            repo = tool_input.get("repo", "")
+            path = tool_input.get("path", "")
+            if path:
+                return f"Browsing {repo}/{path}..."
+            return f"Browsing {repo} files..."
+        case "search_confluence":
+            query = tool_input.get("query", "")
+            return f"Searching docs for '{query}'..."
+        case "read_confluence_page":
+            return "Reading a doc page..."
+        case "list_confluence_images":
+            return "Looking at page images..."
+        case "fetch_confluence_image":
+            return "Analyzing an image..."
+        case "search_figma":
+            query = tool_input.get("query", "")
+            return f"Searching designs for '{query}'..."
+        case "read_figma_file":
+            return "Reading a design file..."
+        case "memory_search":
+            return "Checking memory..."
+        case "memory_store":
+            return "Saving to memory..."
+        case "list_pull_requests":
+            repo = tool_input.get("repo", "")
+            return f"Checking PRs in {repo}..."
+        case "get_pull_request":
+            repo = tool_input.get("repo", "")
+            pr = tool_input.get("pr_number", "")
+            return f"Reading PR #{pr} in {repo}..."
+        case "get_pr_diff":
+            repo = tool_input.get("repo", "")
+            pr = tool_input.get("pr_number", "")
+            return f"Reviewing changes in PR #{pr}..."
+        case "read_pr_file":
+            path = tool_input.get("path", "")
+            pr = tool_input.get("pr_number", "")
+            return f"Reading {path} from PR #{pr}..."
+        case _:
+            return "is working..."
+
+
+async def _set_status(client, channel: str, thread_ts: str, status: str) -> None:
+    """Set the assistant typing status in a thread.
+
+    Silently catches errors for contexts where the API isn't supported.
+    """
+    try:
+        await client.assistant_threads_setStatus(
+            channel_id=channel,
+            thread_ts=thread_ts,
+            status=status,
+        )
+    except Exception:
+        log.debug("assistant.threads.setStatus not supported in this context")
+
+
 def _should_handle_dm(event: dict[str, Any], bot_user_id: str) -> bool:
     """Return True if this message event is a DM *without* a mention.
 
@@ -76,13 +147,13 @@ async def _handle_query(
         )
         return
 
-    # Post a "Searching..." placeholder
-    searching_msg = await client.chat_postMessage(
-        channel=channel,
-        thread_ts=thread_ts,
-        text=":mag: Searching...",
-    )
-    searching_ts = searching_msg["ts"]
+    # Show native Slack spinner
+    await _set_status(client, channel, thread_ts, "is thinking...")
+
+    async def on_tool_call(tool_calls: list[tuple[str, dict]]) -> None:
+        name, inp = tool_calls[0]
+        status = _format_tool_status(name, inp)
+        await _set_status(client, channel, thread_ts, status)
 
     try:
         # Build thread context for follow-ups
@@ -97,17 +168,17 @@ async def _handle_query(
             config=config,
             dispatcher=dispatcher,
             thread_context=thread_context,
+            on_tool_call=on_tool_call,
         )
 
-        await _deliver_response(
-            client, channel, thread_ts, searching_ts, answer
-        )
+        await _deliver_response(client, channel, thread_ts, answer)
 
     except Exception:
         log.exception("Agent failed for query: %s", user_query)
-        await client.chat_update(
+        await _set_status(client, channel, thread_ts, "")
+        await client.chat_postMessage(
             channel=channel,
-            ts=searching_ts,
+            thread_ts=thread_ts,
             text=":warning: Sorry, I hit an error while searching. Please try again.",
         )
 
@@ -178,23 +249,25 @@ async def start_slack(
 # ── Delivery logic ─────────────────────────────────────────────────────
 
 async def _deliver_response(
-    client, channel: str, thread_ts: str, placeholder_ts: str, answer: str
+    client, channel: str, thread_ts: str, answer: str
 ) -> None:
     """Pick the right delivery tier and send the response.
 
     Slack counts characters with len(text). Hard cap is 40,000 chars.
+    The first chat_postMessage auto-clears the assistant spinner status.
     """
     length = len(answer)
 
     if length <= _SHORT_LIMIT:
         # Tier 1 — single message (≤4k chars, within Slack's recommended limit)
-        await _safe_chat_update(client, channel, thread_ts, placeholder_ts, answer)
+        await client.chat_postMessage(
+            channel=channel, thread_ts=thread_ts, text=answer
+        )
 
     elif length <= _MEDIUM_LIMIT:
         # Tier 2 — split into thread replies at logical boundaries
         chunks = _split_at_points(answer, _SLACK_CHAR_LIMIT)
-        await _safe_chat_update(client, channel, thread_ts, placeholder_ts, chunks[0])
-        for chunk in chunks[1:]:
+        for chunk in chunks:
             await client.chat_postMessage(
                 channel=channel, thread_ts=thread_ts, text=chunk
             )
@@ -202,7 +275,9 @@ async def _deliver_response(
     else:
         # Tier 3 — upload full response as a file
         summary = _extract_summary(answer)
-        await _safe_chat_update(client, channel, thread_ts, placeholder_ts, summary)
+        await client.chat_postMessage(
+            channel=channel, thread_ts=thread_ts, text=summary
+        )
         await client.files_upload_v2(
             channel=channel,
             thread_ts=thread_ts,
@@ -211,28 +286,6 @@ async def _deliver_response(
             title="Full response",
             initial_comment=":page_facing_up: Full response attached below.",
         )
-
-
-async def _safe_chat_update(
-    client, channel: str, thread_ts: str, msg_ts: str, text: str
-) -> None:
-    """Update a message, falling back to file upload if Slack still rejects it."""
-    try:
-        await client.chat_update(channel=channel, ts=msg_ts, text=text)
-    except Exception as exc:
-        if "msg_too_long" in str(exc):
-            log.warning("msg_too_long on chat_update (%d chars), falling back to file upload", len(text))
-            truncated = _extract_summary(text)
-            await client.chat_update(channel=channel, ts=msg_ts, text=truncated)
-            await client.files_upload_v2(
-                channel=channel,
-                thread_ts=thread_ts,
-                content=text,
-                filename="response.md",
-                title="Full response",
-            )
-        else:
-            raise
 
 
 # ── Splitting helpers ──────────────────────────────────────────────────

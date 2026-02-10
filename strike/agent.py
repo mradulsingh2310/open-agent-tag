@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 import anthropic
@@ -19,6 +20,7 @@ async def run_agent(
     config: Settings,
     dispatcher: ToolDispatcher,
     thread_context: list[dict[str, str]] | None = None,
+    on_tool_call: Callable[[list[tuple[str, dict]]], Awaitable[None]] | None = None,
 ) -> str:
     """Run the agent loop and return the final text response.
 
@@ -27,6 +29,8 @@ async def run_agent(
         config: Application settings.
         dispatcher: Tool dispatcher wired to all services.
         thread_context: Optional previous Q&A pairs from the Slack thread.
+        on_tool_call: Optional async callback invoked with (name, input) pairs
+            before each batch of tool calls is dispatched.
 
     Returns:
         The agent's final text answer (Slack mrkdwn formatted).
@@ -70,6 +74,9 @@ async def run_agent(
             tool_blocks = [b for b in response.content if b.type == "tool_use"]
             for b in tool_blocks:
                 log.info("Tool call: %s(%s)", b.name, b.input)
+
+            if on_tool_call:
+                await on_tool_call([(b.name, b.input) for b in tool_blocks])
 
             results = await asyncio.gather(
                 *(dispatcher.dispatch(b.name, b.input) for b in tool_blocks)

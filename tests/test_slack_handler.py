@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from strike.slack_handler import _handle_query, _should_handle_dm
+from strike.slack_handler import _format_tool_status, _handle_query, _should_handle_dm
 
 BOT_ID = "U1234BOT"
 
@@ -52,6 +52,39 @@ class TestShouldHandleDM:
         assert _should_handle_dm(event, BOT_ID) is False
 
 
+# ── _format_tool_status ─────────────────────────────────────────────
+
+
+class TestFormatToolStatus:
+    def test_search_code_with_repo(self):
+        assert _format_tool_status("search_code", {"pattern": "auth", "repo": "backend"}) == (
+            "Searching for 'auth' in backend..."
+        )
+
+    def test_search_code_without_repo(self):
+        assert _format_tool_status("search_code", {"pattern": "auth"}) == (
+            "Searching for 'auth' across repos..."
+        )
+
+    def test_read_file(self):
+        assert _format_tool_status("read_file", {"repo": "api", "path": "src/main.py"}) == (
+            "Reading api/src/main.py..."
+        )
+
+    def test_search_confluence(self):
+        assert _format_tool_status("search_confluence", {"query": "onboarding"}) == (
+            "Searching docs for 'onboarding'..."
+        )
+
+    def test_get_pr_diff(self):
+        assert _format_tool_status("get_pr_diff", {"repo": "api", "pr_number": 42}) == (
+            "Reviewing changes in PR #42..."
+        )
+
+    def test_unknown_tool(self):
+        assert _format_tool_status("some_new_tool", {}) == "is working..."
+
+
 # ── _handle_query ────────────────────────────────────────────────────
 
 
@@ -59,7 +92,7 @@ def _make_mocks():
     """Build mock say/client objects with sensible defaults."""
     say = AsyncMock()
     client = AsyncMock()
-    client.chat_postMessage.return_value = {"ts": "placeholder_ts"}
+    client.chat_postMessage.return_value = {"ts": "msg_ts"}
     config = AsyncMock()
     dispatcher = AsyncMock()
     return say, client, config, dispatcher
@@ -103,10 +136,13 @@ class TestHandleQuery:
             dispatcher=dispatcher,
         )
 
-        # Should post placeholder then deliver response
-        client.chat_postMessage.assert_awaited_once()
+        # Should set spinner status then deliver response via chat_postMessage
+        client.assistant_threads_setStatus.assert_awaited()
         mock_run_agent.assert_awaited_once()
         assert mock_run_agent.call_args.kwargs["query"] == "what repos?"
+        # Answer delivered as a new message (not chat_update)
+        client.chat_postMessage.assert_awaited_once()
+        assert client.chat_postMessage.call_args.kwargs["text"] == "Here is the answer"
 
     @patch("strike.slack_handler.run_agent", new_callable=AsyncMock)
     async def test_thread_followup_builds_context(self, mock_run_agent):
@@ -153,6 +189,10 @@ class TestHandleQuery:
             dispatcher=dispatcher,
         )
 
-        # Should update placeholder with error message
-        client.chat_update.assert_awaited_once()
-        assert "error" in client.chat_update.call_args.kwargs["text"].lower()
+        # Should clear spinner and post error as a new message
+        # Status cleared with empty string
+        status_calls = client.assistant_threads_setStatus.call_args_list
+        assert any(c.kwargs.get("status") == "" for c in status_calls)
+        # Error posted via chat_postMessage
+        client.chat_postMessage.assert_awaited_once()
+        assert "error" in client.chat_postMessage.call_args.kwargs["text"].lower()
