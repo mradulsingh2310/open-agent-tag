@@ -68,7 +68,7 @@ def setup_otel() -> logging.Logger:
         metric_exporter, export_interval_millis=30_000
     )
     meter_provider = MeterProvider(resource=resource, metric_readers=[reader])
-    _meter = meter_provider.create_meter("strike.agent", version="1.0.0")
+    _meter = meter_provider.get_meter("strike.agent", version="1.0.0")
 
     _otel_enabled = True
     logger.info("OTel export enabled → %s", collector_url)
