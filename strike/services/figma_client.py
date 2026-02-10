@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 import aiohttp
@@ -11,14 +12,17 @@ from strike.utils.config import Settings
 log = logging.getLogger("strike.figma")
 
 FIGMA_API = "https://api.figma.com/v1"
+MAX_RETRIES = 3
 
 
 class FigmaClient:
     def __init__(self, config: Settings) -> None:
         self._token = config.figma_access_token
         self._team_id = config.figma_team_id
-        self._project_ids = config.figma_project_ids
-        self._cached_team_project_ids: list[str] | None = None
+        self._cached_projects: list[dict[str, str]] | None = None
+        self._cached_files: dict[str, list[dict]] | None = None
+        self._projects_lock = asyncio.Lock()
+        self._files_lock = asyncio.Lock()
         self._session: aiohttp.ClientSession | None = None
 
     async def _get_session(self) -> aiohttp.ClientSession:
@@ -32,55 +36,100 @@ class FigmaClient:
         if self._session and not self._session.closed:
             await self._session.close()
 
+    async def _get_with_retry(self, url: str, **kwargs) -> aiohttp.ClientResponse:
+        """GET with retry on 429 using Figma's Retry-After header."""
+        session = await self._get_session()
+        for attempt in range(MAX_RETRIES):
+            resp = await session.get(url, **kwargs)
+            if resp.status != 429:
+                return resp
+            retry_after = int(resp.headers.get("Retry-After", 5))
+            resp.release()
+            log.info("Rate limited on %s, retrying in %ds", url, retry_after)
+            await asyncio.sleep(retry_after)
+        return resp
+
     # ── Team projects ────────────────────────────────────────────────
 
-    async def _get_team_project_ids(self) -> list[str]:
-        """Fetch all project IDs for the team. Cached after first call."""
-        if self._cached_team_project_ids is not None:
-            return self._cached_team_project_ids
+    async def _get_team_projects(self) -> list[dict[str, str]]:
+        """Fetch all projects (id + name) for the team. Cached after first call."""
+        async with self._projects_lock:
+            if self._cached_projects is not None:
+                return self._cached_projects
 
-        session = await self._get_session()
-        url = f"{FIGMA_API}/teams/{self._team_id}/projects"
-        async with session.get(url) as resp:
-            if resp.status != 200:
-                log.warning("Failed to fetch team projects: %d", resp.status)
-                return []
-            data = await resp.json()
+            resp = await self._get_with_retry(
+                f"{FIGMA_API}/teams/{self._team_id}/projects"
+            )
+            async with resp:
+                if resp.status != 200:
+                    log.warning("Failed to fetch team projects: %d", resp.status)
+                    return []
+                data = await resp.json()
 
-        self._cached_team_project_ids = [
-            str(p["id"]) for p in data.get("projects", [])
-        ]
-        log.info("Discovered %d Figma projects for team %s", len(self._cached_team_project_ids), self._team_id)
-        return self._cached_team_project_ids
+            self._cached_projects = [
+                {"id": str(p["id"]), "name": p.get("name", "")}
+                for p in data.get("projects", [])
+            ]
+            log.info(
+                "Discovered %d Figma projects for team %s",
+                len(self._cached_projects),
+                self._team_id,
+            )
+            return self._cached_projects
+
+    async def _get_all_files(self) -> dict[str, list[dict]]:
+        """Fetch file listings for all projects. Cached after first call."""
+        async with self._files_lock:
+            if self._cached_files is not None:
+                return self._cached_files
+
+            projects = await self._get_team_projects()
+
+            self._cached_files = {}
+            for p in projects:
+                pid = p["id"]
+                resp = await self._get_with_retry(
+                    f"{FIGMA_API}/projects/{pid}/files"
+                )
+                async with resp:
+                    if resp.status != 200:
+                        log.warning("Figma project %s fetch failed: %d", pid, resp.status)
+                        continue
+                    data = await resp.json()
+                self._cached_files[pid] = data.get("files", [])
+
+            total = sum(len(files) for files in self._cached_files.values())
+            log.info("Cached %d Figma files across %d projects", total, len(self._cached_files))
+            return self._cached_files
+
+    async def list_projects(self) -> str:
+        """Return a formatted list of all Figma projects with file counts."""
+        all_files = await self._get_all_files()
+        projects = await self._get_team_projects()
+        if not projects:
+            return "No Figma projects found. Check FIGMA_TEAM_ID and FIGMA_ACCESS_TOKEN."
+
+        lines = []
+        for p in projects:
+            file_count = len(all_files.get(p["id"], []))
+            lines.append(f"• **{p['name']}** (id: {p['id']}, {file_count} files)")
+        return "\n".join(lines)
 
     # ── Search ────────────────────────────────────────────────────────
 
     async def search(self, query: str, project_id: str | None = None) -> str:
-        """Search Figma files by name across team projects."""
-        session = await self._get_session()
+        """Search Figma files by name. Uses cached file listings — no extra API calls."""
+        all_files = await self._get_all_files()
         query_lower = query.lower()
 
         if project_id:
-            project_ids = [project_id]
-        elif self._project_ids:
-            project_ids = self._project_ids
+            search_scope = {project_id: all_files.get(project_id, [])}
         else:
-            project_ids = await self._get_team_project_ids()
-
-        if not project_ids:
-            return "No Figma projects found. Check FIGMA_TEAM_ID and FIGMA_ACCESS_TOKEN."
+            search_scope = all_files
 
         matches = []
-        for pid in project_ids:
-            url = f"{FIGMA_API}/projects/{pid}/files"
-            async with session.get(url) as resp:
-                if resp.status != 200:
-                    log.warning("Figma project %s fetch failed: %d", pid, resp.status)
-                    continue
-
-                data = await resp.json()
-
-            for f in data.get("files", []):
+        for files in search_scope.values():
+            for f in files:
                 name = f.get("name", "")
                 if query_lower in name.lower():
                     file_key = f.get("key", "?")
@@ -106,35 +155,34 @@ class FigmaClient:
         include_comments: bool = True,
     ) -> str:
         """Read a Figma file's structure and optionally its comments."""
-        session = await self._get_session()
         parts = []
 
-        # Fetch file structure
-        url = f"{FIGMA_API}/files/{file_key}"
         params = {}
         if node_id:
             params["ids"] = node_id
 
-        async with session.get(url, params=params) as resp:
+        resp = await self._get_with_retry(
+            f"{FIGMA_API}/files/{file_key}", params=params
+        )
+        async with resp:
             if resp.status != 200:
                 body = await resp.text()
                 return f"Failed to read Figma file {file_key} ({resp.status}): {body[:200]}"
-
             data = await resp.json()
 
         file_name = data.get("name", "Untitled")
         figma_url = f"https://www.figma.com/file/{file_key}"
         parts.append(f"## {file_name}\n{figma_url}\n")
 
-        # Walk the document tree (limited depth)
         document = data.get("document", {})
         tree_lines = _walk_tree(document, max_depth=4)
         parts.append("### Structure\n" + "\n".join(tree_lines))
 
-        # Fetch comments
         if include_comments:
-            comments_url = f"{FIGMA_API}/files/{file_key}/comments"
-            async with session.get(comments_url) as resp:
+            resp = await self._get_with_retry(
+                f"{FIGMA_API}/files/{file_key}/comments"
+            )
+            async with resp:
                 if resp.status == 200:
                     comments_data = await resp.json()
                     comments = comments_data.get("comments", [])

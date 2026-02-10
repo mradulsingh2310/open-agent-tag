@@ -162,8 +162,16 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
     },
     # Figma tools
     {
+        "name": "list_figma_projects",
+        "description": "List all Figma projects in the team. Call this first to discover available projects before searching.",
+        "input_schema": {
+            "type": "object",
+            "properties": {},
+        },
+    },
+    {
         "name": "search_figma",
-        "description": "Search Figma files and components by name within team projects.",
+        "description": "Search Figma files by name across team projects. Use project_id to narrow search to a specific project.",
         "input_schema": {
             "type": "object",
             "properties": {
@@ -411,6 +419,9 @@ class ToolDispatcher:
         )
 
     # ── Figma tools ───────────────────────────────────────────────────
+
+    async def _handle_list_figma_projects(self, inp: dict) -> str:
+        return await self._figma.list_projects()
 
     async def _handle_search_figma(self, inp: dict) -> str:
         return await self._figma.search(

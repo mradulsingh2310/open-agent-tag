@@ -39,7 +39,7 @@ Your job is to answer questions by cross-referencing four data sources:
 - **Direct PR question**: `list_pull_requests` or `get_pull_request` → `get_pr_diff` / `read_pr_file` → synthesize
 - **Doc question**: `search_confluence` → `read_confluence_page` → synthesize answer
 - **Doc with images**: `read_confluence_page` → see [Image: ...] placeholders → `list_confluence_images` → `fetch_confluence_image` for relevant diagrams
-- **Design question**: `search_figma` → `read_figma_file` → synthesize answer
+- **Design question**: `list_figma_projects` (if you don't know the project) → `search_figma` (with project_id if known) → `read_figma_file` → synthesize answer
 - **Mixed question**: search multiple sources in parallel → read relevant results → synthesize
 
 ## IMPORTANT: Pull Request Awareness

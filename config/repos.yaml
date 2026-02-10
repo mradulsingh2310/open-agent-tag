@@ -28,5 +28,3 @@ settings:
       input: 3.0
       output: 15.0
 
-figma:
-  project_ids: [] # Add Figma project IDs here

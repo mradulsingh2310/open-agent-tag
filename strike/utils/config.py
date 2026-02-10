@@ -56,9 +56,6 @@ class Settings:
     sync_interval_seconds: int = 900
     stale_threshold_seconds: int = 300
 
-    # Figma
-    figma_project_ids: list[str] = field(default_factory=list)
-
     # Model pricing (USD per million tokens) — used for OTel cost metrics
     model_pricing: dict[str, dict[str, float]] = field(default_factory=dict)
 
@@ -88,7 +85,6 @@ def load_config() -> Settings:
     ]
 
     yaml_settings = raw.get("settings", {})
-    figma_cfg = raw.get("figma", {})
 
     return Settings(
         slack_bot_token=_require_env("SLACK_BOT_TOKEN"),
@@ -107,6 +103,5 @@ def load_config() -> Settings:
         max_tool_rounds=yaml_settings.get("max_tool_rounds", 30),
         sync_interval_seconds=yaml_settings.get("sync_interval_seconds", 900),
         stale_threshold_seconds=yaml_settings.get("stale_threshold_seconds", 300),
-        figma_project_ids=figma_cfg.get("project_ids", []),
         model_pricing=yaml_settings.get("model_pricing", {}),
     )
