@@ -22,5 +22,4 @@ async def start_health_server() -> web.AppRunner:
     await runner.setup()
     site = web.TCPSite(runner, "0.0.0.0", HEALTH_PORT)
     await site.start()
-    log.info("Health server listening on :%s", HEALTH_PORT)
     return runner
