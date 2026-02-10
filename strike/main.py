@@ -3,17 +3,13 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 
 from strike.health import start_health_server
 from strike.slack_handler import start_slack
+from strike.telemetry import setup_otel
 from strike.utils.config import DATA_DIR, REPOS_DIR, load_config
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
-)
-log = logging.getLogger("strike")
+log = setup_otel()
 
 
 async def _start() -> None:

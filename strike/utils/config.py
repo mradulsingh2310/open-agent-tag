@@ -59,6 +59,9 @@ class Settings:
     # Figma
     figma_project_ids: list[str] = field(default_factory=list)
 
+    # Model pricing (USD per million tokens) — used for OTel cost metrics
+    model_pricing: dict[str, dict[str, float]] = field(default_factory=dict)
+
 
 def _require_env(key: str) -> str:
     val = os.getenv(key)
@@ -105,4 +108,5 @@ def load_config() -> Settings:
         sync_interval_seconds=yaml_settings.get("sync_interval_seconds", 900),
         stale_threshold_seconds=yaml_settings.get("stale_threshold_seconds", 300),
         figma_project_ids=figma_cfg.get("project_ids", []),
+        model_pricing=yaml_settings.get("model_pricing", {}),
     )

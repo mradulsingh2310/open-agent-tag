@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import logging
+import time
 from typing import Any
+
+from strike.telemetry import get_instruments
 
 log = logging.getLogger("strike.tools")
 
@@ -343,6 +346,13 @@ class ToolDispatcher:
         self._github = github_client
 
     async def dispatch(self, tool_name: str, tool_input: dict[str, Any]) -> str | list[dict]:
+        instruments = get_instruments()
+        attrs = {"tool_name": tool_name}
+
+        if instruments["tool_calls"]:
+            instruments["tool_calls"].add(1, attrs)
+
+        start = time.monotonic()
         try:
             handler = getattr(self, f"_handle_{tool_name}", None)
             if not handler:
@@ -351,6 +361,10 @@ class ToolDispatcher:
         except Exception as e:
             log.exception("Tool %s failed", tool_name)
             return f"Error executing {tool_name}: {e}"
+        finally:
+            if instruments["tool_duration"]:
+                elapsed_ms = (time.monotonic() - start) * 1000
+                instruments["tool_duration"].record(elapsed_ms, attrs)
 
     # ── Code tools ────────────────────────────────────────────────────
 
