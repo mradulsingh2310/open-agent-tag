@@ -77,74 +77,62 @@ class FigmaClient:
             )
             return self._cached_projects
 
+    async def _fetch_project_files(self, pid: str) -> tuple[str, list[dict]]:
+        """Fetch files for a single project. Returns (project_id, files)."""
+        resp = await self._get_with_retry(f"{FIGMA_API}/projects/{pid}/files")
+        async with resp:
+            if resp.status != 200:
+                log.warning("Figma project %s fetch failed: %d", pid, resp.status)
+                return pid, []
+            data = await resp.json()
+        return pid, data.get("files", [])
+
     async def _get_all_files(self) -> dict[str, list[dict]]:
-        """Fetch file listings for all projects. Cached after first call."""
+        """Fetch file listings for all projects in parallel. Cached after first call."""
         async with self._files_lock:
             if self._cached_files is not None:
                 return self._cached_files
 
             projects = await self._get_team_projects()
 
-            self._cached_files = {}
-            for p in projects:
-                pid = p["id"]
-                resp = await self._get_with_retry(
-                    f"{FIGMA_API}/projects/{pid}/files"
-                )
-                async with resp:
-                    if resp.status != 200:
-                        log.warning("Figma project %s fetch failed: %d", pid, resp.status)
-                        continue
-                    data = await resp.json()
-                self._cached_files[pid] = data.get("files", [])
+            results = await asyncio.gather(
+                *(self._fetch_project_files(p["id"]) for p in projects)
+            )
+            self._cached_files = {pid: files for pid, files in results}
 
             total = sum(len(files) for files in self._cached_files.values())
             log.info("Cached %d Figma files across %d projects", total, len(self._cached_files))
             return self._cached_files
 
-    async def list_projects(self) -> str:
-        """Return a formatted list of all Figma projects with file counts."""
+    # ── Browse ────────────────────────────────────────────────────────
+
+    async def browse_files(self, project_id: str | None = None) -> str:
+        """Return a compact list of all Figma files for the agent to evaluate.
+
+        No keyword filtering — the agent decides relevance semantically.
+        """
         all_files = await self._get_all_files()
         projects = await self._get_team_projects()
-        if not projects:
-            return "No Figma projects found. Check FIGMA_TEAM_ID and FIGMA_ACCESS_TOKEN."
-
-        lines = []
-        for p in projects:
-            file_count = len(all_files.get(p["id"], []))
-            lines.append(f"• **{p['name']}** (id: {p['id']}, {file_count} files)")
-        return "\n".join(lines)
-
-    # ── Search ────────────────────────────────────────────────────────
-
-    async def search(self, query: str, project_id: str | None = None) -> str:
-        """Search Figma files by name. Uses cached file listings — no extra API calls."""
-        all_files = await self._get_all_files()
-        query_lower = query.lower()
+        project_names = {p["id"]: p["name"] for p in projects}
 
         if project_id:
-            search_scope = {project_id: all_files.get(project_id, [])}
+            scope = {project_id: all_files.get(project_id, [])}
         else:
-            search_scope = all_files
+            scope = all_files
 
-        matches = []
-        for files in search_scope.values():
+        lines = []
+        for pid, files in scope.items():
+            proj_name = project_names.get(pid, pid)
             for f in files:
                 name = f.get("name", "")
-                if query_lower in name.lower():
-                    file_key = f.get("key", "?")
-                    last_modified = f.get("last_modified", "?")
-                    figma_url = f"https://www.figma.com/file/{file_key}"
-                    matches.append(
-                        f"• **{name}** (key: {file_key})\n"
-                        f"  Last modified: {last_modified}\n"
-                        f"  {figma_url}"
-                    )
+                file_key = f.get("key", "?")
+                last_mod = f.get("last_modified", "?")[:10]  # date only
+                lines.append(f"- {name} | key: {file_key} | project: {proj_name} | modified: {last_mod}")
 
-        if not matches:
-            return f"No Figma files matching '{query}'"
+        if not lines:
+            return "No Figma files found."
 
-        return "\n\n".join(matches)
+        return f"{len(lines)} files:\n" + "\n".join(lines)
 
     # ── Read File ─────────────────────────────────────────────────────
 
@@ -152,31 +140,54 @@ class FigmaClient:
         self,
         file_key: str,
         node_id: str | None = None,
+        depth: int = 2,
         include_comments: bool = True,
     ) -> str:
-        """Read a Figma file's structure and optionally its comments."""
+        """Read a Figma file's structure and optionally its comments.
+
+        When node_id is provided, uses the /nodes endpoint for efficiency.
+        """
         parts = []
 
-        params = {}
         if node_id:
-            params["ids"] = node_id
+            # Use /nodes endpoint — fetches only the requested subtree
+            resp = await self._get_with_retry(
+                f"{FIGMA_API}/files/{file_key}/nodes",
+                params={"ids": node_id, "depth": depth},
+            )
+            async with resp:
+                if resp.status != 200:
+                    body = await resp.text()
+                    return f"Failed to read node {node_id} in {file_key} ({resp.status}): {body[:200]}"
+                data = await resp.json()
 
-        resp = await self._get_with_retry(
-            f"{FIGMA_API}/files/{file_key}", params=params
-        )
-        async with resp:
-            if resp.status != 200:
-                body = await resp.text()
-                return f"Failed to read Figma file {file_key} ({resp.status}): {body[:200]}"
-            data = await resp.json()
+            file_name = data.get("name", "Untitled")
+            figma_url = f"https://www.figma.com/file/{file_key}?node-id={node_id}"
+            parts.append(f"## {file_name}\n{figma_url}\n")
 
-        file_name = data.get("name", "Untitled")
-        figma_url = f"https://www.figma.com/file/{file_key}"
-        parts.append(f"## {file_name}\n{figma_url}\n")
+            nodes = data.get("nodes", {})
+            for nid, node_data in nodes.items():
+                doc = node_data.get("document", {})
+                tree_lines = _walk_tree(doc, max_depth=depth)
+                parts.append(f"### Node {nid}\n" + "\n".join(tree_lines))
+        else:
+            # Full file fetch with depth limit
+            resp = await self._get_with_retry(
+                f"{FIGMA_API}/files/{file_key}", params={"depth": depth}
+            )
+            async with resp:
+                if resp.status != 200:
+                    body = await resp.text()
+                    return f"Failed to read Figma file {file_key} ({resp.status}): {body[:200]}"
+                data = await resp.json()
 
-        document = data.get("document", {})
-        tree_lines = _walk_tree(document, max_depth=4)
-        parts.append("### Structure\n" + "\n".join(tree_lines))
+            file_name = data.get("name", "Untitled")
+            figma_url = f"https://www.figma.com/file/{file_key}"
+            parts.append(f"## {file_name}\n{figma_url}\n")
+
+            document = data.get("document", {})
+            tree_lines = _walk_tree(document, max_depth=depth)
+            parts.append("### Structure\n" + "\n".join(tree_lines))
 
         if include_comments:
             resp = await self._get_with_retry(

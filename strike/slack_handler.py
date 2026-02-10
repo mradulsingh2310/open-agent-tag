@@ -68,11 +68,8 @@ def _format_tool_status(tool_name: str, tool_input: dict) -> str:
             return "Looking at page images..."
         case "fetch_confluence_image":
             return "Analyzing an image..."
-        case "list_figma_projects":
-            return "Discovering Figma projects..."
-        case "search_figma":
-            query = tool_input.get("query", "")
-            return f"Searching designs for '{query}'..."
+        case "browse_figma_files":
+            return "Browsing Figma files..."
         case "read_figma_file":
             return "Reading a design file..."
         case "memory_search":

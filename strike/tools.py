@@ -162,34 +162,21 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
     },
     # Figma tools
     {
-        "name": "list_figma_projects",
-        "description": "List all Figma projects in the team. Call this first to discover available projects before searching.",
-        "input_schema": {
-            "type": "object",
-            "properties": {},
-        },
-    },
-    {
-        "name": "search_figma",
-        "description": "Search Figma files by name across team projects. Use project_id to narrow search to a specific project.",
+        "name": "browse_figma_files",
+        "description": "List all Figma files as a compact list (name, key, project, date). Review the list yourself and pick relevant files to read with read_figma_file.",
         "input_schema": {
             "type": "object",
             "properties": {
-                "query": {
-                    "type": "string",
-                    "description": "Search query (matched against file/component names)",
-                },
                 "project_id": {
                     "type": "string",
                     "description": "Optional: limit to a specific Figma project ID",
                 },
             },
-            "required": ["query"],
         },
     },
     {
         "name": "read_figma_file",
-        "description": "Read a Figma file's structure, optionally a specific node and its comments.",
+        "description": "Read a Figma file's structure. Default depth=2 gives pages and top-level frames. To drill into a specific section, call again with that node_id and a higher depth.",
         "input_schema": {
             "type": "object",
             "properties": {
@@ -200,6 +187,10 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                 "node_id": {
                     "type": "string",
                     "description": "Optional: specific node ID to focus on",
+                },
+                "depth": {
+                    "type": "integer",
+                    "description": "How deep into the document tree (default 2). Use higher values when drilling into a specific node_id.",
                 },
                 "include_comments": {
                     "type": "boolean",
@@ -420,12 +411,8 @@ class ToolDispatcher:
 
     # ── Figma tools ───────────────────────────────────────────────────
 
-    async def _handle_list_figma_projects(self, inp: dict) -> str:
-        return await self._figma.list_projects()
-
-    async def _handle_search_figma(self, inp: dict) -> str:
-        return await self._figma.search(
-            query=inp["query"],
+    async def _handle_browse_figma_files(self, inp: dict) -> str:
+        return await self._figma.browse_files(
             project_id=inp.get("project_id"),
         )
 
@@ -433,6 +420,7 @@ class ToolDispatcher:
         return await self._figma.read_file(
             file_key=inp["file_key"],
             node_id=inp.get("node_id"),
+            depth=inp.get("depth", 2),
             include_comments=inp.get("include_comments", True),
         )
 
