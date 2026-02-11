@@ -7,12 +7,12 @@ import logging
 
 import aiohttp
 
+from strike.retry import RateLimitError, retry
 from strike.utils.config import Settings
 
 log = logging.getLogger("strike.figma")
 
 FIGMA_API = "https://api.figma.com/v1"
-MAX_RETRIES = 3
 
 
 class FigmaClient:
@@ -36,17 +36,15 @@ class FigmaClient:
         if self._session and not self._session.closed:
             await self._session.close()
 
+    @retry(max_retries=3)
     async def _get_with_retry(self, url: str, **kwargs) -> aiohttp.ClientResponse:
         """GET with retry on 429 using Figma's Retry-After header."""
         session = await self._get_session()
-        for attempt in range(MAX_RETRIES):
-            resp = await session.get(url, **kwargs)
-            if resp.status != 429:
-                return resp
-            retry_after = int(resp.headers.get("Retry-After", 5))
+        resp = await session.get(url, **kwargs)
+        if resp.status == 429:
+            retry_after = float(resp.headers.get("Retry-After", 5))
             resp.release()
-            log.info("Rate limited on %s, retrying in %ds", url, retry_after)
-            await asyncio.sleep(retry_after)
+            raise RateLimitError(f"Figma 429 on {url}", retry_after=retry_after)
         return resp
 
     # ── Team projects ────────────────────────────────────────────────

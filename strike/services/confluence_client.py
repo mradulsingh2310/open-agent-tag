@@ -9,6 +9,7 @@ from typing import Any
 import aiohttp
 from bs4 import BeautifulSoup
 
+from strike.retry import RateLimitError, retry
 from strike.utils.config import Settings
 
 log = logging.getLogger("strike.confluence")
@@ -39,6 +40,7 @@ class ConfluenceClient:
             )
         return self._session
 
+    @retry()
     async def verify(self) -> bool:
         """Verify Confluence credentials by hitting the current-user endpoint.
 
@@ -48,6 +50,7 @@ class ConfluenceClient:
         url = f"{self._base_url}/rest/api/user/current"
         try:
             async with session.get(url) as resp:
+                self._check_rate_limit(resp)
                 if resp.status == 200:
                     data = await resp.json()
                     user = data.get("displayName", data.get("username", "unknown"))
@@ -69,8 +72,16 @@ class ConfluenceClient:
         if self._session and not self._session.closed:
             await self._session.close()
 
+    @staticmethod
+    def _check_rate_limit(resp: aiohttp.ClientResponse) -> None:
+        """Raise RateLimitError on HTTP 429."""
+        if resp.status == 429:
+            retry_after = float(resp.headers.get("Retry-After", 5))
+            raise RateLimitError("Confluence 429", retry_after=retry_after)
+
     # ── Search ────────────────────────────────────────────────────────
 
+    @retry()
     async def search(
         self, query: str, space: str | None = None, limit: int = 10
     ) -> str:
@@ -89,6 +100,7 @@ class ConfluenceClient:
         }
 
         async with session.get(url, params=params) as resp:
+            self._check_rate_limit(resp)
             if resp.status != 200:
                 body = await resp.text()
                 diag = _diagnose_status(resp.status, body)
@@ -122,6 +134,7 @@ class ConfluenceClient:
 
     # ── Read Page ─────────────────────────────────────────────────────
 
+    @retry()
     async def read_page(self, page_id: str) -> str:
         """Fetch a Confluence page by ID, convert HTML body to plain text."""
         session = await self._get_session()
@@ -129,6 +142,7 @@ class ConfluenceClient:
         params = {"expand": "body.storage,space"}
 
         async with session.get(url, params=params) as resp:
+            self._check_rate_limit(resp)
             if resp.status != 200:
                 body = await resp.text()
                 diag = _diagnose_status(resp.status, body)
@@ -152,6 +166,7 @@ class ConfluenceClient:
 
     # ── Write / Publish ─────────────────────────────────────────────
 
+    @retry()
     async def find_page_by_title(self, space_key: str, title: str) -> dict | None:
         """Find a page by exact title in a space. Returns page dict or None."""
         session = await self._get_session()
@@ -163,12 +178,14 @@ class ConfluenceClient:
             "limit": "1",
         }
         async with session.get(url, params=params) as resp:
+            self._check_rate_limit(resp)
             if resp.status != 200:
                 return None
             data = await resp.json()
             results = data.get("results", [])
             return results[0] if results else None
 
+    @retry(max_retries=2)
     async def create_page(
         self,
         space_key: str,
@@ -193,12 +210,14 @@ class ConfluenceClient:
         if parent_page_id:
             payload["ancestors"] = [{"id": parent_page_id}]
         async with session.post(url, json=payload) as resp:
+            self._check_rate_limit(resp)
             if resp.status in (200, 201):
                 return await resp.json()
             body = await resp.text()
             log.error("Confluence create_page failed (%d): %s", resp.status, body[:300])
             return None
 
+    @retry(max_retries=2)
     async def update_page(
         self, page_id: str, title: str, body_html: str, version_number: int,
     ) -> dict | None:
@@ -217,27 +236,32 @@ class ConfluenceClient:
             "version": {"number": version_number},
         }
         async with session.put(url, json=payload) as resp:
+            self._check_rate_limit(resp)
             if resp.status == 200:
                 return await resp.json()
             body = await resp.text()
             log.error("Confluence update_page failed (%d): %s", resp.status, body[:300])
             return None
 
+    @retry()
     async def get_page_with_body(self, page_id: str) -> dict | None:
         """Fetch a page including its storage-format body and version info."""
         session = await self._get_session()
         url = f"{self._base_url}/rest/api/content/{page_id}"
         params = {"expand": "body.storage,version,space"}
         async with session.get(url, params=params) as resp:
+            self._check_rate_limit(resp)
             if resp.status != 200:
                 return None
             return await resp.json()
 
+    @retry()
     async def get_child_pages(self, page_id: str) -> list[dict]:
         """List children of a page."""
         session = await self._get_session()
         url = f"{self._base_url}/rest/api/content/{page_id}/child/page"
         async with session.get(url, params={"limit": "100"}) as resp:
+            self._check_rate_limit(resp)
             if resp.status != 200:
                 return []
             data = await resp.json()
@@ -245,6 +269,7 @@ class ConfluenceClient:
 
     # ── Image Tools ────────────────────────────────────────────────
 
+    @retry()
     async def list_confluence_images(self, page_id: str) -> str:
         """List images on a Confluence page (attachments + external URLs)."""
         session = await self._get_session()
@@ -254,6 +279,7 @@ class ConfluenceClient:
         url = f"{self._base_url}/rest/api/content/{page_id}/child/attachment"
         params = {"limit": "50", "expand": "metadata.mediaType"}
         async with session.get(url, params=params) as resp:
+            self._check_rate_limit(resp)
             if resp.status == 200:
                 data = await resp.json()
                 for att in data.get("results", []):
@@ -274,6 +300,7 @@ class ConfluenceClient:
         # 2. Parse page HTML for external image URLs
         page_url = f"{self._base_url}/rest/api/content/{page_id}"
         async with session.get(page_url, params={"expand": "body.storage"}) as resp:
+            self._check_rate_limit(resp)
             if resp.status == 200:
                 data = await resp.json()
                 html = data.get("body", {}).get("storage", {}).get("value", "")
@@ -304,6 +331,7 @@ class ConfluenceClient:
         lines = [f"{i+1}. {img}" for i, img in enumerate(images)]
         return "\n".join(lines)
 
+    @retry()
     async def fetch_confluence_image(
         self, page_id: str, filename: str
     ) -> list[dict]:
@@ -314,6 +342,7 @@ class ConfluenceClient:
         url = f"{self._base_url}/rest/api/content/{page_id}/child/attachment"
         params = {"filename": filename}
         async with session.get(url, params=params) as resp:
+            self._check_rate_limit(resp)
             if resp.status == 200:
                 data = await resp.json()
                 results = data.get("results", [])
@@ -330,6 +359,7 @@ class ConfluenceClient:
         # 2. Fall back to external URL from page HTML
         page_url = f"{self._base_url}/rest/api/content/{page_id}"
         async with session.get(page_url, params={"expand": "body.storage"}) as resp:
+            self._check_rate_limit(resp)
             if resp.status != 200:
                 return [{"type": "text", "text": f"Error: could not read page {page_id} to find image."}]
             data = await resp.json()
@@ -445,6 +475,7 @@ def _html_to_text(html: str) -> str:
 # ── Image Helpers ──────────────────────────────────────────────────
 
 
+@retry()
 async def _download_and_encode(
     session: aiohttp.ClientSession,
     url: str,

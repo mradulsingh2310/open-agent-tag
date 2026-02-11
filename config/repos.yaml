@@ -21,8 +21,12 @@ repos:
       apps:
         - name: Athena
           staging_workflow: "athena-promote-staging.yaml"
+          staging_url: "https://athena.staging.accoladehq.com/"
+          in_depth_testing: true
         - name: Apollo
           staging_workflow: "apollo-promote-staging.yaml"
+          staging_url: "https://apollo.staging.accoladehq.com/"
+          in_depth_testing: true
   - name: Iris
     url: https://github.com/dealmeridian/iris.git
     branch: main
@@ -38,6 +42,8 @@ settings:
   sync_interval_seconds: 900
   stale_threshold_seconds: 300
   changelog_model: claude-sonnet-4-5-20250929
+  changelog_triage_model: claude-sonnet-4-5-20250929
+  changelog_max_tool_rounds: 15
   confluence_changelog_parent_id: "229965825"
 
   # Cost per million tokens (USD) — used for OTel cost metrics

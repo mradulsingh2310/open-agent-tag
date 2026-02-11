@@ -11,6 +11,7 @@ from typing import Any
 import aiohttp
 import yaml
 
+from strike.retry import RateLimitError, retry
 from strike.utils.config import RepoConfig
 
 log = logging.getLogger("strike.github")
@@ -73,12 +74,16 @@ class GitHubClient:
 
     # ── API helpers ────────────────────────────────────────────────────
 
+    @retry()
     async def _api_get(self, path: str, **params) -> tuple[int, Any, dict[str, str]]:
         """GET from GitHub API, returning (status, json_body, headers)."""
         session = await self._get_session()
         url = f"https://api.github.com{path}"
         async with session.get(url, params=params) as resp:
             headers = dict(resp.headers)
+            if resp.status == 429:
+                retry_after = float(resp.headers.get("Retry-After", 5))
+                raise RateLimitError(f"GitHub 429 on {path}", retry_after=retry_after)
             if resp.status == 200:
                 return resp.status, await resp.json(), headers
             body = await resp.text()

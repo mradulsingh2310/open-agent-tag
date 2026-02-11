@@ -56,10 +56,20 @@ async def _start() -> None:
         log.info("GitHub PR client ready")
 
         from strike.services.release_notes import ReleaseNotesGenerator
+        from strike.tools import ToolDispatcher
+
+        agent_dispatcher = ToolDispatcher(
+            repo_manager=repo_manager,
+            confluence_client=None,
+            figma_client=None,
+            memory=None,
+            github_client=github_client,
+        )
         release_notes_generator = ReleaseNotesGenerator(
             config=config,
             github_client=github_client,
             confluence_client=confluence_client,
+            agent_dispatcher=agent_dispatcher,
         )
         log.info("Release notes generator ready")
     else:

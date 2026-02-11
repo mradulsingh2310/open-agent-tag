@@ -10,6 +10,7 @@ from slack_bolt.adapter.socket_mode.async_handler import AsyncSocketModeHandler
 from slack_bolt.async_app import AsyncApp
 
 from strike.agent import run_agent
+from strike.cost_tracker import CostTracker
 from strike.tools import ToolDispatcher
 from strike.utils.config import Settings
 
@@ -162,13 +163,16 @@ async def _handle_query(
                 client, channel, thread_ts, bot_user_id=bot_user_id
             )
 
+        tracker = CostTracker("slack_agent")
         answer = await run_agent(
             query=user_query,
             config=config,
             dispatcher=dispatcher,
             thread_context=thread_context,
             on_tool_call=on_tool_call,
+            cost_tracker=tracker,
         )
+        tracker.log_summary()
 
         await _deliver_response(client, channel, thread_ts, answer)
 

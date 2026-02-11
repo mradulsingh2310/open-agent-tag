@@ -118,6 +118,7 @@ def _make_workflow_run_payload(
     workflow_path: str = ".github/workflows/promote-staging.yml",
     repo_full_name: str = "dealmeridian/zeus_backend",
     run_id: int = 12345,
+    head_branch: str = "",
 ) -> dict:
     return {
         "action": action,
@@ -125,6 +126,7 @@ def _make_workflow_run_payload(
             "id": run_id,
             "path": workflow_path,
             "conclusion": conclusion,
+            "head_branch": head_branch,
         },
         "repository": {
             "full_name": repo_full_name,
@@ -231,7 +233,6 @@ class TestWebhookHandler:
     async def test_no_release_tag_ignored(self, webhook_app, aiohttp_client):
         repos = _make_repos()
         gh = _make_github_client({"dealmeridian/zeus_backend": "Zeus"})
-        gh.get_workflow_run_inputs = AsyncMock(return_value={})
         config = MagicMock()
         config.repos = repos
 
@@ -240,6 +241,7 @@ class TestWebhookHandler:
         webhook_app["release_notes_generator"] = MagicMock()
 
         client = await aiohttp_client(webhook_app)
+        # head_branch="" → no valid release tag
         payload = _make_workflow_run_payload()
         resp = await client.post(
             "/webhook/github",
@@ -248,12 +250,11 @@ class TestWebhookHandler:
         )
         assert resp.status == 200
         data = await resp.json()
-        assert data["reason"] == "no release_tag in inputs"
+        assert data["reason"] == "no valid release tag in head_branch"
 
     async def test_successful_trigger_returns_accepted(self, webhook_app, aiohttp_client):
         repos = _make_repos()
         gh = _make_github_client({"dealmeridian/zeus_backend": "Zeus"})
-        gh.get_workflow_run_inputs = AsyncMock(return_value={"release_tag": "v1.0.0-alpha.05"})
         config = MagicMock()
         config.repos = repos
         generator = AsyncMock()
@@ -263,7 +264,7 @@ class TestWebhookHandler:
         webhook_app["release_notes_generator"] = generator
 
         client = await aiohttp_client(webhook_app)
-        payload = _make_workflow_run_payload()
+        payload = _make_workflow_run_payload(head_branch="v1.0.0-alpha.05")
         resp = await client.post(
             "/webhook/github",
             json=payload,
@@ -278,7 +279,6 @@ class TestWebhookHandler:
     async def test_monorepo_app_trigger(self, webhook_app, aiohttp_client):
         repos = _make_repos()
         gh = _make_github_client({"dealmeridian/apps-web": "UI Monorepo"})
-        gh.get_workflow_run_inputs = AsyncMock(return_value={"release_tag": "v2.0.0"})
         config = MagicMock()
         config.repos = repos
         generator = AsyncMock()
@@ -291,6 +291,7 @@ class TestWebhookHandler:
         payload = _make_workflow_run_payload(
             workflow_path=".github/workflows/athena-promote-staging.yaml",
             repo_full_name="dealmeridian/apps-web",
+            head_branch="v2.0.0",
         )
         resp = await client.post(
             "/webhook/github",

@@ -2,307 +2,50 @@
 
 from __future__ import annotations
 
+import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from strike.cost_tracker import CostTracker, TrackedAnthropic
 from strike.services.release_notes import (
     ReleaseNotesGenerator,
     _build_index_html,
-    _inline_md,
-    _is_low_priority,
-    _markdown_to_confluence_html,
 )
+from strike.utils.config import ChangelogAppConfig, ChangelogConfig
 
 
-# ── _is_low_priority ──────────────────────────────────────────────────
+# ── Helper to build generator ──────────────────────────────────────────
 
 
-class TestIsLowPriority:
-    def test_test_file(self):
-        assert _is_low_priority("src/auth.test.ts") is True
-
-    def test_spec_file(self):
-        assert _is_low_priority("components/Button.spec.tsx") is True
-
-    def test_python_test(self):
-        assert _is_low_priority("tests/test_handler.py") is True
-
-    def test_python_test_suffix(self):
-        assert _is_low_priority("handlers/auth_test.py") is True
-
-    def test_json_config(self):
-        assert _is_low_priority("package.json") is True
-
-    def test_yaml_config(self):
-        assert _is_low_priority("config/settings.yaml") is True
-
-    def test_lock_file(self):
-        assert _is_low_priority("yarn.lock") is True
-
-    def test_markdown(self):
-        assert _is_low_priority("README.md") is True
-
-    def test_source_file_high_priority(self):
-        assert _is_low_priority("src/auth/handler.py") is False
-
-    def test_tsx_component(self):
-        assert _is_low_priority("components/Dashboard.tsx") is False
-
-    def test_java_file(self):
-        assert _is_low_priority("src/main/Service.java") is False
-
-    def test_nested_path_uses_basename(self):
-        assert _is_low_priority("deeply/nested/path/utils.py") is False
-
-    def test_config_in_name(self):
-        assert _is_low_priority("webpack.config.js") is True
-
-
-# ── _inline_md ─────────────────────────────────────────────────────────
-
-
-class TestInlineMd:
-    def test_bold(self):
-        assert _inline_md("**hello**") == "<strong>hello</strong>"
-
-    def test_italic(self):
-        assert _inline_md("*world*") == "<em>world</em>"
-
-    def test_code(self):
-        assert _inline_md("`foo()`") == "<code>foo()</code>"
-
-    def test_link(self):
-        assert _inline_md("[click](https://example.com)") == '<a href="https://example.com">click</a>'
-
-    def test_mixed(self):
-        result = _inline_md("**bold** and `code`")
-        assert "<strong>bold</strong>" in result
-        assert "<code>code</code>" in result
-
-    def test_plain_text_unchanged(self):
-        assert _inline_md("no formatting here") == "no formatting here"
-
-
-# ── _markdown_to_confluence_html ───────────────────────────────────────
-
-
-class TestMarkdownToConfluenceHtml:
-    def test_heading_h1(self):
-        html = _markdown_to_confluence_html("# Title")
-        assert "<h1>Title</h1>" in html
-
-    def test_heading_h2(self):
-        html = _markdown_to_confluence_html("## Subtitle")
-        assert "<h2>Subtitle</h2>" in html
-
-    def test_heading_h3(self):
-        html = _markdown_to_confluence_html("### Section")
-        assert "<h3>Section</h3>" in html
-
-    def test_unordered_list(self):
-        html = _markdown_to_confluence_html("- item one\n- item two")
-        assert "<ul>" in html
-        assert "<li>item one</li>" in html
-        assert "<li>item two</li>" in html
-        assert "</ul>" in html
-
-    def test_bullet_list_star_syntax(self):
-        html = _markdown_to_confluence_html("* alpha\n* beta")
-        assert "<li>alpha</li>" in html
-        assert "<li>beta</li>" in html
-
-    def test_list_closes_before_paragraph(self):
-        html = _markdown_to_confluence_html("- item\n\nParagraph after")
-        assert "</ul>" in html
-        lines = html.split("\n")
-        ul_close = next(i for i, l in enumerate(lines) if "</ul>" in l)
-        para = next(i for i, l in enumerate(lines) if "Paragraph after" in l)
-        assert ul_close < para
-
-    def test_code_block(self):
-        md = "```python\nprint('hi')\n```"
-        html = _markdown_to_confluence_html(md)
-        assert 'ac:name="code"' in html
-        assert 'ac:name="language">python' in html
-        assert "print('hi')" in html
-        assert "CDATA" in html
-
-    def test_code_block_default_language(self):
-        md = "```\nsome code\n```"
-        html = _markdown_to_confluence_html(md)
-        assert 'ac:name="language">text' in html
-
-    def test_horizontal_rule(self):
-        html = _markdown_to_confluence_html("---")
-        assert "<hr />" in html
-
-    def test_paragraph(self):
-        html = _markdown_to_confluence_html("Just a paragraph.")
-        assert "<p>Just a paragraph.</p>" in html
-
-    def test_empty_line_becomes_p_break(self):
-        html = _markdown_to_confluence_html("line one\n\nline two")
-        assert "<p />" in html
-
-    def test_inline_formatting_in_heading(self):
-        html = _markdown_to_confluence_html("## **Bold** heading")
-        assert "<h2><strong>Bold</strong> heading</h2>" in html
-
-    def test_full_document(self):
-        md = (
-            "# Release v1.0\n"
-            "\n"
-            "## Summary\n"
-            "A brief overview.\n"
-            "\n"
-            "## Changes\n"
-            "- Added auth\n"
-            "- Fixed bug\n"
-            "\n"
-            "Done."
-        )
-        html = _markdown_to_confluence_html(md)
-        assert "<h1>Release v1.0</h1>" in html
-        assert "<h2>Summary</h2>" in html
-        assert "<li>Added auth</li>" in html
-        assert "<p>Done.</p>" in html
-
-
-# ── ReleaseNotesGenerator._build_prompt ────────────────────────────────
-
-
-def _make_generator() -> ReleaseNotesGenerator:
+def _make_generator(*, agent_dispatcher=None) -> ReleaseNotesGenerator:
     """Create a generator with mocked dependencies."""
     config = MagicMock()
     config.repos = []
     config.anthropic_api_key = "test-key"
     config.changelog_model = "claude-sonnet-4-5-20250929"
+    config.changelog_triage_model = "claude-haiku-4-5-20251001"
+    config.changelog_max_tool_rounds = 15
     config.confluence_base_url = "https://test.atlassian.net/wiki"
     config.confluence_changelog_parent_id = "12345"
+    config.model_pricing = {}
     github = MagicMock()
     confluence = MagicMock()
-    with patch("strike.services.release_notes.anthropic"):
-        gen = ReleaseNotesGenerator(config=config, github_client=github, confluence_client=confluence)
+    gen = ReleaseNotesGenerator(
+        config=config,
+        github_client=github,
+        confluence_client=confluence,
+        agent_dispatcher=agent_dispatcher,
+    )
     return gen
 
 
-class TestBuildPrompt:
-    def test_first_pr_includes_structure(self):
-        gen = _make_generator()
-        prompt = gen._build_prompt(
-            display_name="Zeus",
-            tag="v1.0.0",
-            pr_number=42,
-            pr_title="Add auth",
-            pr_url="https://github.com/org/repo/pull/42",
-            pr_body="Implements login",
-            diff_text="some diff",
-            file_contents="some content",
-            accumulated_notes="",
-            is_first=True,
-            is_last=False,
-        )
-        assert "## Summary" in prompt
-        assert "## Testing Guide" in prompt
-        assert "PR #42" in prompt
-        assert "Add auth" in prompt
-        assert "Generate the COMPLETE" in prompt
-        assert "https://github.com/org/repo/pull/42" in prompt
-
-    def test_subsequent_pr_includes_accumulated(self):
-        gen = _make_generator()
-        prompt = gen._build_prompt(
-            display_name="Zeus",
-            tag="v1.0.0",
-            pr_number=99,
-            pr_title="Fix bug",
-            pr_url="https://github.com/org/repo/pull/99",
-            pr_body="Fixes issue",
-            diff_text="diff here",
-            file_contents="",
-            accumulated_notes="Previous notes content",
-            is_first=False,
-            is_last=False,
-        )
-        assert "Previous notes content" in prompt
-        assert "PR #99" in prompt
-        assert "Merge related items" in prompt
-        # Should NOT have structure guide
-        assert "## Summary\nBrief overview" not in prompt
-
-    def test_last_pr_includes_polish(self):
-        gen = _make_generator()
-        prompt = gen._build_prompt(
-            display_name="Zeus",
-            tag="v1.0.0",
-            pr_number=100,
-            pr_title="Last change",
-            pr_url="https://github.com/org/repo/pull/100",
-            pr_body="Final fix",
-            diff_text="diff",
-            file_contents="",
-            accumulated_notes="Existing notes",
-            is_first=False,
-            is_last=True,
-        )
-        assert "LAST PR" in prompt
-        assert "polish" in prompt
-
-    def test_first_and_last_pr(self):
-        """Single PR is both first and last — should get structure, not polish."""
-        gen = _make_generator()
-        prompt = gen._build_prompt(
-            display_name="Zeus",
-            tag="v1.0.0",
-            pr_number=1,
-            pr_title="Only PR",
-            pr_url="",
-            pr_body="The only change",
-            diff_text="diff",
-            file_contents="",
-            accumulated_notes="",
-            is_first=True,
-            is_last=True,
-        )
-        # First PR path takes precedence (is_first branch returns early)
-        assert "## Summary" in prompt
-        assert "Generate the COMPLETE" in prompt
-
-    def test_file_contents_omitted_when_empty(self):
-        gen = _make_generator()
-        prompt = gen._build_prompt(
-            display_name="Zeus",
-            tag="v1.0.0",
-            pr_number=1,
-            pr_title="Change",
-            pr_url="",
-            pr_body="desc",
-            diff_text="diff",
-            file_contents="",
-            accumulated_notes="",
-            is_first=True,
-            is_last=False,
-        )
-        assert "Key files" not in prompt
-
-    def test_file_contents_included_when_present(self):
-        gen = _make_generator()
-        prompt = gen._build_prompt(
-            display_name="Zeus",
-            tag="v1.0.0",
-            pr_number=1,
-            pr_title="Change",
-            pr_url="",
-            pr_body="desc",
-            diff_text="diff",
-            file_contents="=== src/app.py ===\ncode here",
-            accumulated_notes="",
-            is_first=True,
-            is_last=False,
-        )
-        assert "**Key files:**" in prompt
-        assert "src/app.py" in prompt
+def _make_tracker_and_client(config: MagicMock) -> tuple[CostTracker, MagicMock]:
+    """Create a CostTracker and a mock TrackedAnthropic client."""
+    tracker = CostTracker("test")
+    client = MagicMock()
+    client.messages = MagicMock()
+    return tracker, client
 
 
 # ── ReleaseNotesGenerator.generate_for_deploy ──────────────────────────
@@ -312,11 +55,6 @@ class TestBuildPrompt:
 class TestGenerateForDeploy:
     async def test_no_changelog_config(self):
         gen = _make_generator()
-        gen._config.repos = [
-            MagicMock(name="Zeus", changelog=None),
-        ]
-        # _find_repo_config uses r.name which MagicMock sets to "Zeus"
-        # but MagicMock .name is special — need to set it properly
         repo = MagicMock()
         repo.name = "Zeus"
         repo.changelog = None
@@ -381,7 +119,7 @@ class TestGenerateForDeploy:
         result = await gen.generate_for_deploy("Zeus", "v1.0.0")
         assert "No relevant PRs" in result
 
-    async def test_happy_path_calls_analysis_and_publish(self):
+    async def test_happy_path_calls_triage_and_agentic(self):
         gen = _make_generator()
         repo = MagicMock()
         repo.name = "Zeus"
@@ -394,14 +132,22 @@ class TestGenerateForDeploy:
         gen._github.get_prs_for_commits = AsyncMock(return_value=[
             {"number": 10, "title": "Add feature", "merged_at": "2025-01-01", "body": "desc"},
         ])
-        gen._incremental_analysis = AsyncMock(return_value="# Final notes")
+        gen._triage_prs = AsyncMock(return_value=[
+            {"pr_number": 10, "category": "new_feature", "summary": "Added feature", "needs_deeper_analysis": False},
+        ])
+        gen._agentic_generation = AsyncMock(return_value="# Final notes")
         gen._generate_release_title = AsyncMock(return_value="Add new auth feature")
         gen._publish_to_confluence = AsyncMock(return_value="https://confluence/page/999")
 
         result = await gen.generate_for_deploy("Zeus", "v1.0.0")
 
-        gen._incremental_analysis.assert_awaited_once()
-        gen._generate_release_title.assert_awaited_once_with("# Final notes", "Zeus")
+        gen._triage_prs.assert_awaited_once()
+        gen._agentic_generation.assert_awaited_once()
+        # _generate_release_title now receives client + tracker too
+        assert gen._generate_release_title.await_count == 1
+        call_args = gen._generate_release_title.call_args
+        assert call_args.args[0] == "# Final notes"
+        assert call_args.args[1] == "Zeus"
         gen._publish_to_confluence.assert_awaited_once_with(
             "Zeus", "v1.0.0", "# Final notes", "Add new auth feature",
         )
@@ -426,7 +172,10 @@ class TestGenerateForDeploy:
         ]
         gen._github.get_prs_for_commits = AsyncMock(return_value=prs)
         gen._filter_prs_for_app = AsyncMock(return_value=[prs[0]])
-        gen._incremental_analysis = AsyncMock(return_value="notes")
+        gen._triage_prs = AsyncMock(return_value=[
+            {"pr_number": 1, "category": "improvement", "summary": "PR 1", "needs_deeper_analysis": False},
+        ])
+        gen._agentic_generation = AsyncMock(return_value="notes")
         gen._generate_release_title = AsyncMock(return_value="title")
         gen._publish_to_confluence = AsyncMock(return_value="url")
 
@@ -434,8 +183,8 @@ class TestGenerateForDeploy:
 
         gen._filter_prs_for_app.assert_awaited_once_with("UI Monorepo", "Athena", prs)
         # Only 1 PR after filtering
-        analysis_call = gen._incremental_analysis.call_args
-        assert len(analysis_call.args[3]) == 1
+        triage_call = gen._triage_prs.call_args
+        assert len(triage_call.args[0]) == 1
 
     async def test_caps_prs_at_max(self):
         gen = _make_generator()
@@ -447,20 +196,305 @@ class TestGenerateForDeploy:
         gen._github.compare_tags = AsyncMock(return_value={
             "commits": [{"sha": f"sha{i}"} for i in range(50)],
         })
-        # Return 35 PRs (over the cap of 30)
         gen._github.get_prs_for_commits = AsyncMock(return_value=[
             {"number": i, "title": f"PR {i}", "merged_at": f"2025-01-{i:02d}", "body": ""}
             for i in range(1, 36)
         ])
-        gen._incremental_analysis = AsyncMock(return_value="notes")
+        gen._triage_prs = AsyncMock(return_value=[])
+        gen._agentic_generation = AsyncMock(return_value="notes")
         gen._generate_release_title = AsyncMock(return_value="title")
         gen._publish_to_confluence = AsyncMock(return_value="url")
 
         await gen.generate_for_deploy("Zeus", "v1.0.0")
 
         # Should be capped at 30
-        analysis_prs = gen._incremental_analysis.call_args.args[3]
-        assert len(analysis_prs) == 30
+        triage_prs = gen._triage_prs.call_args.args[0]
+        assert len(triage_prs) == 30
+
+
+# ── _triage_prs ────────────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+class TestTriagePrs:
+    async def test_single_chunk(self):
+        gen = _make_generator()
+        tracker, client = _make_tracker_and_client(gen._config)
+        prs = [
+            {"number": 1, "title": "Add auth", "body": "OAuth2 login"},
+            {"number": 2, "title": "Fix bug", "body": "NPE fix"},
+        ]
+
+        triage_response = json.dumps([
+            {"pr_number": 1, "category": "new_feature", "summary": "OAuth2 login", "needs_deeper_analysis": False},
+            {"pr_number": 2, "category": "bug_fix", "summary": "NPE fix", "needs_deeper_analysis": False},
+        ])
+
+        mock_response = MagicMock()
+        mock_response.content = [MagicMock(text=triage_response)]
+        client.messages.create = AsyncMock(return_value=mock_response)
+
+        results = await gen._triage_prs(prs, client, tracker)
+
+        assert len(results) == 2
+        assert results[0]["pr_number"] == 1
+        assert results[0]["category"] == "new_feature"
+        assert results[1]["pr_number"] == 2
+
+    async def test_multiple_chunks_parallel(self):
+        gen = _make_generator()
+        tracker, client = _make_tracker_and_client(gen._config)
+        # 25 PRs → 2 chunks (20 + 5)
+        prs = [
+            {"number": i, "title": f"PR {i}", "body": f"desc {i}"}
+            for i in range(1, 26)
+        ]
+
+        call_count = 0
+
+        async def mock_create(**kwargs):
+            nonlocal call_count
+            call_count += 1
+            # Parse which PRs are in this chunk from the prompt
+            prompt = kwargs["messages"][0]["content"]
+            items = []
+            for pr in prs:
+                if f"PR #{pr['number']}:" in prompt:
+                    items.append({
+                        "pr_number": pr["number"],
+                        "category": "technical",
+                        "summary": pr["title"],
+                        "needs_deeper_analysis": False,
+                    })
+            resp = MagicMock()
+            resp.content = [MagicMock(text=json.dumps(items))]
+            return resp
+
+        client.messages.create = mock_create
+
+        results = await gen._triage_prs(prs, client, tracker)
+
+        assert call_count == 2  # 2 chunks processed
+        assert len(results) == 25
+
+    async def test_haiku_failure_uses_fallback(self):
+        gen = _make_generator()
+        tracker, client = _make_tracker_and_client(gen._config)
+        prs = [
+            {"number": 1, "title": "Add auth", "body": ""},
+        ]
+
+        client.messages.create = AsyncMock(side_effect=Exception("API error"))
+
+        results = await gen._triage_prs(prs, client, tracker)
+
+        assert len(results) == 1
+        assert results[0]["needs_deeper_analysis"] is True
+        assert results[0]["category"] == "unknown"
+
+    async def test_json_with_markdown_fences(self):
+        gen = _make_generator()
+        tracker, client = _make_tracker_and_client(gen._config)
+        prs = [{"number": 1, "title": "Fix", "body": ""}]
+
+        triage_response = '```json\n[{"pr_number": 1, "category": "bug_fix", "summary": "Fix", "needs_deeper_analysis": false}]\n```'
+        mock_response = MagicMock()
+        mock_response.content = [MagicMock(text=triage_response)]
+        client.messages.create = AsyncMock(return_value=mock_response)
+
+        results = await gen._triage_prs(prs, client, tracker)
+        assert len(results) == 1
+        assert results[0]["category"] == "bug_fix"
+
+
+# ── _agentic_generation ───────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+class TestAgenticGeneration:
+    async def test_no_tool_use_single_round(self):
+        gen = _make_generator(agent_dispatcher=MagicMock())
+        tracker, client = _make_tracker_and_client(gen._config)
+        prs = [{"number": 1, "title": "Add auth", "body": "OAuth", "html_url": "https://gh/1", "merged_at": "2025-01-01"}]
+        triage = [{"pr_number": 1, "category": "new_feature", "summary": "OAuth", "needs_deeper_analysis": False}]
+        app_config = ChangelogConfig(enabled=True)
+
+        mock_response = MagicMock()
+        mock_response.stop_reason = "end_turn"
+        mock_response.content = [MagicMock(text="# Release Notes\n\n## Summary\nAdded OAuth")]
+        client.messages.create = AsyncMock(return_value=mock_response)
+
+        result = await gen._agentic_generation(
+            repo_name="Zeus", display_name="Zeus", tag="v1.0.0",
+            prs=prs, triage_results=triage, app_config=app_config,
+            client=client, tracker=tracker,
+        )
+
+        assert "Release Notes" in result
+        client.messages.create.assert_awaited_once()
+
+    async def test_tool_call_flow(self):
+        gen = _make_generator(agent_dispatcher=MagicMock())
+        tracker, client = _make_tracker_and_client(gen._config)
+        prs = [{"number": 1, "title": "Add auth", "body": "OAuth", "html_url": "https://gh/1", "merged_at": "2025-01-01"}]
+        triage = [{"pr_number": 1, "category": "new_feature", "summary": "OAuth", "needs_deeper_analysis": True}]
+        app_config = ChangelogConfig(enabled=True)
+
+        # Round 1: tool call
+        tool_block = MagicMock()
+        tool_block.type = "tool_use"
+        tool_block.name = "fetch_pr_diff"
+        tool_block.input = {"pr_number": 1}
+        tool_block.id = "tool_123"
+
+        round1_response = MagicMock()
+        round1_response.stop_reason = "tool_use"
+        round1_response.content = [tool_block]
+
+        # Round 2: final answer
+        round2_response = MagicMock()
+        round2_response.stop_reason = "end_turn"
+        round2_response.content = [MagicMock(text="# Notes with diff context")]
+
+        client.messages.create = AsyncMock(side_effect=[round1_response, round2_response])
+
+        # Mock the changelog dispatcher's dispatch method
+        with patch("strike.services.release_notes.ChangelogToolDispatcher") as MockDispatcher:
+            mock_dispatcher_instance = MagicMock()
+            mock_dispatcher_instance.dispatch = AsyncMock(return_value="diff content here")
+            MockDispatcher.return_value = mock_dispatcher_instance
+
+            result = await gen._agentic_generation(
+                repo_name="Zeus", display_name="Zeus", tag="v1.0.0",
+                prs=prs, triage_results=triage, app_config=app_config,
+                client=client, tracker=tracker,
+            )
+
+        assert "Notes with diff context" in result
+        assert client.messages.create.await_count == 2
+
+    async def test_max_rounds_wraps_up(self):
+        gen = _make_generator(agent_dispatcher=MagicMock())
+        gen._config.changelog_max_tool_rounds = 2
+        tracker, client = _make_tracker_and_client(gen._config)
+        prs = [{"number": 1, "title": "X", "body": "", "html_url": "", "merged_at": "2025-01-01"}]
+        triage = [{"pr_number": 1, "category": "technical", "summary": "X", "needs_deeper_analysis": True}]
+        app_config = ChangelogConfig(enabled=True)
+
+        # All rounds return tool_use
+        tool_block = MagicMock()
+        tool_block.type = "tool_use"
+        tool_block.name = "fetch_pr_diff"
+        tool_block.input = {"pr_number": 1}
+        tool_block.id = "tool_1"
+
+        tool_response = MagicMock()
+        tool_response.stop_reason = "tool_use"
+        tool_response.content = [tool_block]
+
+        wrap_up_response = MagicMock()
+        wrap_up_response.stop_reason = "end_turn"
+        wrap_up_response.content = [MagicMock(text="# Partial notes")]
+
+        with patch("strike.services.release_notes.ChangelogToolDispatcher") as MockDispatcher:
+            mock_dispatcher_instance = MagicMock()
+            mock_dispatcher_instance.dispatch = AsyncMock(return_value="diff")
+            MockDispatcher.return_value = mock_dispatcher_instance
+
+            client.messages.create = AsyncMock(
+                side_effect=[tool_response, tool_response, wrap_up_response]
+            )
+
+            result = await gen._agentic_generation(
+                repo_name="Zeus", display_name="Zeus", tag="v1.0.0",
+                prs=prs, triage_results=triage, app_config=app_config,
+                client=client, tracker=tracker,
+            )
+
+        assert "Partial notes" in result
+        # 2 tool rounds + 1 wrap-up = 3 calls
+        assert client.messages.create.await_count == 3
+
+
+# ── System prompt tests ──────────────────────────────────────────────
+
+
+class TestChangelogSystemPrompt:
+    def test_standard_prompt(self):
+        gen = _make_generator()
+        app_config = ChangelogConfig(enabled=True)
+        prompt = gen._build_system_prompt(app_config)
+
+        assert "release notes generator" in prompt
+        assert "Summary" in prompt
+        assert "Testing Guide" in prompt
+        assert "In-Depth Testing" not in prompt
+
+    def test_in_depth_testing_prompt(self):
+        gen = _make_generator()
+        app_config = ChangelogAppConfig(
+            name="Athena",
+            staging_workflow="athena-promote-staging.yaml",
+            staging_url="https://athena.staging.accoladehq.com/",
+            in_depth_testing=True,
+        )
+        prompt = gen._build_system_prompt(app_config)
+
+        assert "In-Depth Testing" in prompt
+        assert "athena.staging.accoladehq.com" in prompt
+        assert "step-by-step" in prompt.lower()
+        assert "[Required]" in prompt
+
+    def test_in_depth_without_url_skips_section(self):
+        gen = _make_generator()
+        app_config = ChangelogAppConfig(
+            name="Athena",
+            staging_workflow="athena-promote-staging.yaml",
+            staging_url="",
+            in_depth_testing=True,
+        )
+        prompt = gen._build_system_prompt(app_config)
+        assert "In-Depth Testing" not in prompt
+
+
+# ── _resolve_app_config ──────────────────────────────────────────────
+
+
+class TestResolveAppConfig:
+    def test_app_level_config(self):
+        gen = _make_generator()
+        app = ChangelogAppConfig(
+            name="Athena",
+            staging_workflow="athena-promote-staging.yaml",
+            staging_url="https://athena.staging.accoladehq.com/",
+            in_depth_testing=True,
+        )
+        repo_config = MagicMock()
+        repo_config.changelog = ChangelogConfig(enabled=True, apps=[app])
+
+        result = gen._resolve_app_config(repo_config, "Athena")
+        assert isinstance(result, ChangelogAppConfig)
+        assert result.name == "Athena"
+        assert result.in_depth_testing is True
+
+    def test_repo_level_config_when_no_app(self):
+        gen = _make_generator()
+        changelog = ChangelogConfig(enabled=True, staging_url="https://staging.example.com/")
+        repo_config = MagicMock()
+        repo_config.changelog = changelog
+
+        result = gen._resolve_app_config(repo_config, None)
+        assert isinstance(result, ChangelogConfig)
+        assert result.staging_url == "https://staging.example.com/"
+
+    def test_repo_level_config_when_app_not_found(self):
+        gen = _make_generator()
+        changelog = ChangelogConfig(enabled=True)
+        repo_config = MagicMock()
+        repo_config.changelog = changelog
+
+        result = gen._resolve_app_config(repo_config, "NonExistent")
+        assert isinstance(result, ChangelogConfig)
 
 
 # ── _build_index_html ──────────────────────────────────────────────────
@@ -479,7 +513,6 @@ class TestBuildIndexHtml:
             "</ul>"
         )
         html = _build_index_html(existing, "2025-06-15", "Second deploy", "https://url/2", "v1.1.0")
-        # New entry should come before old one
         pos_new = html.index("Second deploy")
         pos_old = html.index("First deploy")
         assert pos_new < pos_old
@@ -514,5 +547,4 @@ class TestBuildIndexHtml:
         assert "2025-06-15" in html
         assert "2025-06-14" in html
         assert "2025-06-13" in html
-        # Newest first
         assert html.index("2025-06-15") < html.index("2025-06-14") < html.index("2025-06-13")

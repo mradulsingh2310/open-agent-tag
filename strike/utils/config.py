@@ -18,6 +18,8 @@ REPOS_DIR = ROOT_DIR / "repos"
 class ChangelogAppConfig:
     name: str
     staging_workflow: str
+    staging_url: str = ""
+    in_depth_testing: bool = False
 
 
 @dataclass
@@ -25,6 +27,8 @@ class ChangelogConfig:
     enabled: bool = False
     staging_workflow: str = ""
     apps: list[ChangelogAppConfig] = field(default_factory=list)
+    staging_url: str = ""
+    in_depth_testing: bool = False
 
 
 @dataclass
@@ -78,6 +82,8 @@ class Settings:
 
     # Changelog / release notes
     changelog_model: str = "claude-sonnet-4-5-20250929"
+    changelog_triage_model: str = "claude-sonnet-4-5-20250929"
+    changelog_max_tool_rounds: int = 15
     confluence_changelog_parent_id: str = ""
 
 
@@ -101,13 +107,20 @@ def load_config() -> Settings:
         cl_raw = r.get("changelog")
         if cl_raw and cl_raw.get("enabled"):
             apps = [
-                ChangelogAppConfig(name=a["name"], staging_workflow=a["staging_workflow"])
+                ChangelogAppConfig(
+                    name=a["name"],
+                    staging_workflow=a["staging_workflow"],
+                    staging_url=a.get("staging_url", ""),
+                    in_depth_testing=a.get("in_depth_testing", False),
+                )
                 for a in cl_raw.get("apps", [])
             ]
             changelog = ChangelogConfig(
                 enabled=True,
                 staging_workflow=cl_raw.get("staging_workflow", ""),
                 apps=apps,
+                staging_url=cl_raw.get("staging_url", ""),
+                in_depth_testing=cl_raw.get("in_depth_testing", False),
             )
         repos.append(
             RepoConfig(
@@ -141,5 +154,7 @@ def load_config() -> Settings:
         model_pricing=yaml_settings.get("model_pricing", {}),
         webhook_secret=os.getenv("STRIKE_WEBHOOK_SECRET", ""),
         changelog_model=yaml_settings.get("changelog_model", "claude-sonnet-4-5-20250929"),
+        changelog_triage_model=yaml_settings.get("changelog_triage_model", "claude-sonnet-4-5-20250929"),
+        changelog_max_tool_rounds=yaml_settings.get("changelog_max_tool_rounds", 15),
         confluence_changelog_parent_id=yaml_settings.get("confluence_changelog_parent_id", ""),
     )

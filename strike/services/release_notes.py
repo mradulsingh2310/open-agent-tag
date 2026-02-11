@@ -2,128 +2,43 @@
 
 from __future__ import annotations
 
+import asyncio
 import fnmatch
+import json
 import logging
 import re
-import shutil
 from datetime import date
-from pathlib import Path
+from typing import Any
 
 import anthropic
 
+from strike.cost_tracker import CostTracker, TrackedAnthropic
+from strike.services.changelog_tools import (
+    CHANGELOG_TOOL_SCHEMAS,
+    ChangelogToolDispatcher,
+)
 from strike.services.confluence_client import ConfluenceClient
 from strike.services.github_client import GitHubClient
-from strike.utils.config import ROOT_DIR, RepoConfig, Settings
+from strike.tools import ToolDispatcher
+from strike.utils.config import (
+    ChangelogAppConfig,
+    ChangelogConfig,
+    RepoConfig,
+    Settings,
+)
 
 log = logging.getLogger("strike.release_notes")
 
-MAX_DIFF_CHARS_PER_PR = 12_000
-MAX_FILE_CONTENT_CHARS = 8_000
-MAX_ACCUMULATED_NOTES_CHARS = 15_000
 MAX_PRS_TO_PROCESS = 30
-
-RELEASE_NOTES_DIR = ROOT_DIR / "release_notes"
-
-# Files to prioritise when reading changed files for context
-_LOW_PRIORITY_PATTERNS = {
-    "*.test.*", "*.spec.*", "*_test.*", "test_*",
-    "*.config.*", "*.json", "*.yaml", "*.yml",
-    "*.lock", "*.md", "*.txt",
-}
-
-
-def _is_low_priority(filename: str) -> bool:
-    base = filename.rsplit("/", 1)[-1]
-    return any(fnmatch.fnmatch(base, p) for p in _LOW_PRIORITY_PATTERNS)
-
-
-def _markdown_to_confluence_html(md: str) -> str:
-    """Convert markdown to Confluence storage-format HTML (lightweight)."""
-    html_lines: list[str] = []
-    in_list = False
-    in_code_block = False
-
-    for line in md.split("\n"):
-        # Code blocks
-        if line.strip().startswith("```"):
-            if in_code_block:
-                html_lines.append("</ac:plain-text-body></ac:structured-macro>")
-                in_code_block = False
-            else:
-                lang = line.strip().removeprefix("```").strip() or "text"
-                html_lines.append(
-                    f'<ac:structured-macro ac:name="code">'
-                    f'<ac:parameter ac:name="language">{lang}</ac:parameter>'
-                    f"<ac:plain-text-body><![CDATA["
-                )
-                in_code_block = True
-            continue
-
-        if in_code_block:
-            html_lines.append(line)
-            continue
-
-        stripped = line.strip()
-
-        # Close list if needed
-        if in_list and not stripped.startswith(("- ", "* ", "• ")):
-            html_lines.append("</ul>")
-            in_list = False
-
-        # Headings
-        if m := re.match(r"^(#{1,6})\s+(.+)$", stripped):
-            level = len(m.group(1))
-            text = _inline_md(m.group(2))
-            html_lines.append(f"<h{level}>{text}</h{level}>")
-        # List items
-        elif stripped.startswith(("- ", "* ", "• ")):
-            if not in_list:
-                html_lines.append("<ul>")
-                in_list = True
-            text = _inline_md(stripped.lstrip("-*• ").strip())
-            html_lines.append(f"<li>{text}</li>")
-        # Horizontal rule
-        elif stripped in ("---", "***", "___"):
-            html_lines.append("<hr />")
-        # Empty line → paragraph break
-        elif not stripped:
-            html_lines.append("<p />")
-        else:
-            html_lines.append(f"<p>{_inline_md(stripped)}</p>")
-
-    if in_list:
-        html_lines.append("</ul>")
-    if in_code_block:
-        html_lines.append("]]></ac:plain-text-body></ac:structured-macro>")
-
-    return "\n".join(html_lines)
-
-
-def _inline_md(text: str) -> str:
-    """Convert inline markdown (bold, italic, code, links) to HTML."""
-    text = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", text)
-    text = re.sub(r"\*(.+?)\*", r"<em>\1</em>", text)
-    text = re.sub(r"`(.+?)`", r"<code>\1</code>", text)
-    text = re.sub(r"\[(.+?)\]\((.+?)\)", r'<a href="\2">\1</a>', text)
-    return text
+_TRIAGE_CHUNK_SIZE = 20
 
 
 def _build_index_html(
     existing_html: str, entry_date: str, title: str, url: str, tag: str,
 ) -> str:
-    """Build a date-grouped index page in Confluence storage HTML.
-
-    Parses the controlled format ``<h2>DATE</h2><ul><li>…</li></ul>`` and
-    inserts a new entry.  Dates are sorted descending (newest first), and
-    new items within a date group are prepended so the latest deploy appears
-    on top.
-
-    If *existing_html* doesn't match the expected format (e.g. old static
-    text), it is discarded and a fresh index is started.
-    """
+    """Build a date-grouped index page in Confluence storage HTML."""
     new_li = f'<li><a href="{url}">{title}</a> — {tag}</li>'
 
-    # Parse existing date sections
     pattern = re.compile(
         r"<h2>(\d{4}-\d{2}-\d{2})</h2>\s*<ul>(.*?)</ul>",
         re.DOTALL,
@@ -134,13 +49,11 @@ def _build_index_html(
         items = re.findall(r"<li>.*?</li>", m.group(2), re.DOTALL)
         sections[d] = items
 
-    # Insert the new entry
     if entry_date in sections:
         sections[entry_date].insert(0, new_li)
     else:
         sections[entry_date] = [new_li]
 
-    # Rebuild HTML sorted by date descending
     parts: list[str] = []
     for d in sorted(sections, reverse=True):
         items_html = "\n".join(sections[d])
@@ -157,11 +70,12 @@ class ReleaseNotesGenerator:
         config: Settings,
         github_client: GitHubClient,
         confluence_client: ConfluenceClient,
+        agent_dispatcher: ToolDispatcher | None = None,
     ) -> None:
         self._config = config
         self._github = github_client
         self._confluence = confluence_client
-        self._anthropic = anthropic.AsyncAnthropic(api_key=config.anthropic_api_key)
+        self._agent_dispatcher = agent_dispatcher
         self._workflow_paths_cache: dict[str, list[str]] = {}
 
     def _find_repo_config(self, repo_name: str) -> RepoConfig | None:
@@ -169,6 +83,16 @@ class ReleaseNotesGenerator:
             if r.name == repo_name:
                 return r
         return None
+
+    def _resolve_app_config(
+        self, repo_config: RepoConfig, app_name: str | None,
+    ) -> ChangelogAppConfig | ChangelogConfig:
+        """Return the app-level config if it exists, else the repo-level changelog config."""
+        if app_name and repo_config.changelog:
+            for a in repo_config.changelog.apps:
+                if a.name == app_name:
+                    return a
+        return repo_config.changelog  # type: ignore[return-value]
 
     async def generate_for_deploy(
         self, repo_name: str, tag: str, app_name: str | None = None,
@@ -186,7 +110,7 @@ class ReleaseNotesGenerator:
         if not prev_tag:
             log.info("No previous tag found for %s — creating initial release note", tag)
             return await self._publish_to_confluence(
-                display_name, tag, f"# {display_name} {tag} Staging Release\n\nInitial release.",
+                display_name, tag, f"<h1>{display_name} {tag} Staging Release</h1><p>Initial release.</p>",
                 release_title="Initial release",
             )
 
@@ -222,15 +146,42 @@ class ReleaseNotesGenerator:
         # Sort PRs chronologically (by merged_at)
         prs.sort(key=lambda p: p.get("merged_at", ""))
 
-        # Run incremental analysis
-        final_notes = await self._incremental_analysis(repo_name, display_name, tag, prs)
+        # Set up cost tracking for this operation
+        tracker = CostTracker(f"release_notes:{display_name}:{tag}")
+        client = TrackedAnthropic(
+            api_key=self._config.anthropic_api_key,
+            tracker=tracker,
+            model_pricing=self._config.model_pricing,
+        )
+
+        # Phase 1: Triage with Haiku
+        app_config = self._resolve_app_config(repo_config, app_name)
+        triage_results = await self._triage_prs(prs, client, tracker)
+
+        # Phase 2: Agentic generation with Sonnet
+        final_notes = await self._agentic_generation(
+            repo_name=repo_name,
+            display_name=display_name,
+            tag=tag,
+            prs=prs,
+            triage_results=triage_results,
+            app_config=app_config,
+            client=client,
+            tracker=tracker,
+        )
 
         # Generate AI title from the notes
-        release_title = await self._generate_release_title(final_notes, display_name)
+        release_title = await self._generate_release_title(
+            final_notes, display_name, client, tracker,
+        )
+
+        tracker.log_summary()
 
         # Publish to Confluence
         url = await self._publish_to_confluence(display_name, tag, final_notes, release_title)
         return url
+
+    # ── PR filtering (monorepo) ──────────────────────────────────────
 
     async def _filter_prs_for_app(
         self, repo_name: str, app_name: str, prs: list[dict],
@@ -260,7 +211,6 @@ class ReleaseNotesGenerator:
         if not repo_config or not repo_config.changelog:
             return []
 
-        # Find the app config to get its staging_workflow
         app_config = None
         for a in repo_config.changelog.apps:
             if a.name == app_name:
@@ -269,7 +219,6 @@ class ReleaseNotesGenerator:
         if not app_config:
             return []
 
-        # Convention: replace '-promote-staging' with '-pr' to get PR workflow filename
         pr_workflow = re.sub(
             r"-promote-staging\.(ya?ml)$", r"-pr.\1", app_config.staging_workflow,
         )
@@ -278,216 +227,312 @@ class ReleaseNotesGenerator:
         log.info("Resolved paths for %s/%s from %s: %d patterns", repo_name, app_name, pr_workflow, len(paths))
         return paths
 
-    async def _incremental_analysis(
-        self, repo_name: str, display_name: str, tag: str, prs: list[dict],
-    ) -> str:
-        """Process PRs one-by-one, accumulating notes on disk."""
-        run_dir = RELEASE_NOTES_DIR / f"{display_name}_{tag}".replace(" ", "_")
-        run_dir.mkdir(parents=True, exist_ok=True)
+    # ── Phase 1: Triage ──────────────────────────────────────────────
 
-        accumulated_notes = ""
-        last_file: Path | None = None
-
-        for i, pr in enumerate(prs):
-            pr_number = pr["number"]
-            pr_title = pr.get("title", "")
-            is_last = i == len(prs) - 1
-
-            log.info("Processing PR #%d (%d/%d): %s", pr_number, i + 1, len(prs), pr_title)
-
-            # Read latest accumulated notes from disk (for crash recovery)
-            if last_file and last_file.exists():
-                accumulated_notes = last_file.read_text()
-
-            # Get PR diff
-            diff_text = await self._get_pr_diff_text(repo_name, pr_number)
-
-            # Read key changed files for deeper context
-            file_contents = await self._get_key_file_contents(repo_name, pr_number, tag)
-
-            # Build prompt
-            prompt = self._build_prompt(
-                display_name=display_name,
-                tag=tag,
-                pr_number=pr_number,
-                pr_title=pr_title,
-                pr_url=pr.get("html_url", ""),
-                pr_body=pr.get("body") or "",
-                diff_text=diff_text,
-                file_contents=file_contents,
-                accumulated_notes=accumulated_notes,
-                is_first=i == 0,
-                is_last=is_last,
-            )
-
-            # Call Claude
-            try:
-                response = await self._anthropic.messages.create(
-                    model=self._config.changelog_model,
-                    max_tokens=4096,
-                    messages=[{"role": "user", "content": prompt}],
-                )
-                new_notes = response.content[0].text
-            except Exception:
-                log.exception("Claude API failed for PR #%d — skipping", pr_number)
-                continue
-
-            # Auto-summarize if too long
-            if len(new_notes) > MAX_ACCUMULATED_NOTES_CHARS:
-                new_notes = await self._condense_notes(new_notes, display_name, tag)
-
-            # Write to disk
-            note_file = run_dir / f"change_notes_PR_{pr_number}.md"
-            note_file.write_text(new_notes)
-            accumulated_notes = new_notes
-            last_file = note_file
-
-        # Write final polished version
-        final_file = run_dir / f"final_note_{tag}.md"
-        final_file.write_text(accumulated_notes)
-
-        # Clean up run directory after we're done (Confluence is the permanent record)
-        try:
-            shutil.rmtree(run_dir)
-        except Exception:
-            log.warning("Failed to clean up %s", run_dir)
-
-        return accumulated_notes
-
-    async def _get_pr_diff_text(self, repo_name: str, pr_number: int) -> str:
-        """Get truncated diff text for a PR."""
-        files = await self._github.get_pr_files_list(repo_name, pr_number)
-        lines = []
-        total = 0
-        for f in files:
-            patch = f.get("patch", "")
-            if not patch:
-                continue
-            entry = f"--- {f['filename']} ({f.get('status', '?')}, +{f.get('additions', 0)}/−{f.get('deletions', 0)})\n{patch}"
-            total += len(entry)
-            if total > MAX_DIFF_CHARS_PER_PR:
-                lines.append("... (diff truncated)")
-                break
-            lines.append(entry)
-        return "\n\n".join(lines) if lines else "(no diff available)"
-
-    async def _get_key_file_contents(
-        self, repo_name: str, pr_number: int, ref: str,
-    ) -> str:
-        """Read up to 5 key changed files for deeper context."""
-        files = await self._github.get_pr_files_list(repo_name, pr_number)
-        if not files:
-            return ""
-
-        # Sort: high-priority (non-test, non-config) first
-        sorted_files = sorted(files, key=lambda f: _is_low_priority(f["filename"]))
-        selected = sorted_files[:5]
-
-        contents: list[str] = []
-        total_chars = 0
-        for f in selected:
-            if total_chars >= MAX_FILE_CONTENT_CHARS:
-                break
-            text = await self._github.get_file_content_at_ref(repo_name, f["filename"], ref)
-            if not text:
-                continue
-            remaining = MAX_FILE_CONTENT_CHARS - total_chars
-            if len(text) > remaining:
-                text = text[:remaining] + "\n... (file truncated)"
-            contents.append(f"=== {f['filename']} ===\n{text}")
-            total_chars += len(text)
-
-        return "\n\n".join(contents)
-
-    def _build_prompt(
-        self,
-        *,
-        display_name: str,
-        tag: str,
-        pr_number: int,
-        pr_title: str,
-        pr_url: str,
-        pr_body: str,
-        diff_text: str,
-        file_contents: str,
-        accumulated_notes: str,
-        is_first: bool,
-        is_last: bool,
-    ) -> str:
-        sections_guide = (
-            "## Summary\nBrief overview of what changed in this release.\n\n"
-            "## New Features\nNew functionality added.\n\n"
-            "## Improvements\nEnhancements to existing features (include before/after context where helpful).\n\n"
-            "## Bug Fixes\nBugs that were fixed.\n\n"
-            "## Technical Changes\nRefactors, dependency updates, infrastructure changes.\n\n"
-            "## Testing Guide\nWhat QA should focus on testing — specific flows, edge cases, regression areas.\n\n"
-            "## Related PRs\nList of PRs included with links."
+    async def _triage_prs(
+        self, prs: list[dict], client: TrackedAnthropic, tracker: CostTracker,
+    ) -> list[dict[str, Any]]:
+        """Categorize PRs using Haiku in parallel chunks."""
+        tracker.set_phase("triage")
+        chunks = [
+            prs[i : i + _TRIAGE_CHUNK_SIZE]
+            for i in range(0, len(prs), _TRIAGE_CHUNK_SIZE)
+        ]
+        results = await asyncio.gather(
+            *(self._triage_chunk(chunk, client) for chunk in chunks),
+            return_exceptions=True,
         )
 
-        if is_first:
-            return (
-                f"You are generating release notes for **{display_name} {tag}** staging deployment.\n\n"
-                f"Your audience is QA testers, product managers, and engineers. "
-                f"Be specific about WHAT changed and HOW to test it. Avoid vague descriptions.\n\n"
-                f"Use this document structure:\n{sections_guide}\n\n"
-                f"---\n\n"
-                f"### PR #{pr_number}: {pr_title}\n"
-                + (f"**URL:** {pr_url}\n" if pr_url else "")
-                + f"**Description:** {pr_body[:1000]}\n\n"
-                f"**Diff:**\n```\n{diff_text}\n```\n\n"
-                + (f"**Key files:**\n{file_contents}\n\n" if file_contents else "")
-                + f"Generate the COMPLETE release notes document with all sections. "
-                f"Only include sections that have content."
+        all_triage: list[dict[str, Any]] = []
+        for i, result in enumerate(results):
+            if isinstance(result, Exception):
+                log.warning("Triage chunk %d failed: %s — using fallback", i, result)
+                all_triage.extend(self._triage_fallback(chunks[i]))
+            else:
+                all_triage.extend(result)
+
+        return all_triage
+
+    async def _triage_chunk(
+        self, prs: list[dict], client: TrackedAnthropic,
+    ) -> list[dict[str, Any]]:
+        """Send a chunk of PRs to Haiku for categorization."""
+        pr_summaries = []
+        for pr in prs:
+            pr_summaries.append(
+                f"PR #{pr['number']}: {pr.get('title', '')}\n"
+                f"Description: {pr.get('body') or ''}"
             )
 
-        polish_note = ""
-        if is_last:
-            polish_note = (
-                "\n\nThis is the LAST PR. After incorporating it, polish the entire document: "
-                "ensure consistency, remove duplicates, improve flow, and make the Testing Guide comprehensive."
+        prompt = (
+            "Categorize each PR below. Return a JSON array with one object per PR:\n"
+            '{"pr_number": <int>, "category": "<string>", "summary": "<one-line>", "needs_deeper_analysis": <bool>}\n\n'
+            "Categories: new_feature, improvement, bug_fix, technical, documentation, dependency\n\n"
+            "Set needs_deeper_analysis=true if:\n"
+            "- The title/description is vague or unclear\n"
+            "- It seems like a large change\n"
+            "- It touches security, auth, payments, or data models\n"
+            "- You can't confidently summarize it from the title+description alone\n\n"
+            "Return ONLY the JSON array, no markdown fences.\n\n"
+            + "\n\n---\n\n".join(pr_summaries)
+        )
+
+        response = await client.messages.create(
+            model=self._config.changelog_triage_model,
+            max_tokens=2048,
+            messages=[{"role": "user", "content": prompt}],
+        )
+        text = response.content[0].text.strip()
+
+        # Strip markdown fences if present
+        if text.startswith("```"):
+            text = re.sub(r"^```\w*\n?", "", text)
+            text = re.sub(r"\n?```$", "", text)
+
+        return json.loads(text)
+
+    @staticmethod
+    def _triage_fallback(prs: list[dict]) -> list[dict[str, Any]]:
+        """Fallback triage when Haiku fails — mark everything for deeper analysis."""
+        return [
+            {
+                "pr_number": pr["number"],
+                "category": "unknown",
+                "summary": pr.get("title", ""),
+                "needs_deeper_analysis": True,
+            }
+            for pr in prs
+        ]
+
+    # ── Phase 2: Agentic generation ──────────────────────────────────
+
+    async def _agentic_generation(
+        self,
+        *,
+        repo_name: str,
+        display_name: str,
+        tag: str,
+        prs: list[dict],
+        triage_results: list[dict[str, Any]],
+        app_config: ChangelogAppConfig | ChangelogConfig,
+        client: TrackedAnthropic,
+        tracker: CostTracker,
+    ) -> str:
+        """Run the Sonnet agent loop with tools to generate release notes."""
+        tracker.set_phase("generation")
+        # Build tool dispatcher
+        changelog_dispatcher = ChangelogToolDispatcher(
+            github_client=self._github,
+            repo_name=repo_name,
+            config=self._config,
+            agent_dispatcher=self._agent_dispatcher,
+            parent_tracker=tracker,
+        ) if self._agent_dispatcher else None
+
+        system = self._build_system_prompt(app_config)
+        user_msg = self._build_user_message(display_name, tag, prs, triage_results)
+
+        messages: list[dict[str, Any]] = [{"role": "user", "content": user_msg}]
+        tools = CHANGELOG_TOOL_SCHEMAS if changelog_dispatcher else []
+        max_rounds = self._config.changelog_max_tool_rounds
+
+        for round_num in range(1, max_rounds + 1):
+            log.info("Changelog agent round %d/%d", round_num, max_rounds)
+
+            response = await client.messages.create(
+                model=self._config.changelog_model,
+                max_tokens=8192,
+                system=system,
+                tools=tools if tools else anthropic.NOT_GIVEN,
+                messages=messages,
+            )
+
+            if response.stop_reason == "end_turn":
+                return self._extract_text(response)
+
+            if response.stop_reason == "tool_use" and changelog_dispatcher:
+                messages.append({"role": "assistant", "content": response.content})
+
+                tool_blocks = [b for b in response.content if b.type == "tool_use"]
+                for b in tool_blocks:
+                    log.info("Changelog tool call: %s(%s)", b.name, b.input)
+
+                results = await asyncio.gather(
+                    *(changelog_dispatcher.dispatch(b.name, b.input) for b in tool_blocks)
+                )
+
+                tool_results = [
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": b.id,
+                        "content": result,
+                    }
+                    for b, result in zip(tool_blocks, results)
+                ]
+                messages.append({"role": "user", "content": tool_results})
+                continue
+
+            # Unexpected stop or no dispatcher
+            return self._extract_text(response)
+
+        # Hit max rounds — force a final answer without tools
+        log.warning("Changelog agent hit max rounds (%d) — wrapping up", max_rounds)
+        messages.append({
+            "role": "user",
+            "content": (
+                "You have used all your tool rounds. Write the COMPLETE release notes "
+                "now based on everything you have gathered so far. Do NOT call any tools. "
+                "Start directly with <h1>Summary</h1> — no preamble."
+            ),
+        })
+        wrap_up = await client.messages.create(
+            model=self._config.changelog_model,
+            max_tokens=8192,
+            system=system,
+            messages=messages,
+        )
+        return self._extract_text(wrap_up)
+
+    def _build_system_prompt(
+        self, app_config: ChangelogAppConfig | ChangelogConfig,
+    ) -> str:
+        """Build the system prompt for the changelog Sonnet agent."""
+        # Determine testing mode
+        in_depth = False
+        staging_url = ""
+        if isinstance(app_config, ChangelogAppConfig):
+            in_depth = app_config.in_depth_testing
+            staging_url = app_config.staging_url
+        elif isinstance(app_config, ChangelogConfig):
+            in_depth = app_config.in_depth_testing
+            staging_url = app_config.staging_url
+
+        testing_section = ""
+        if in_depth and staging_url:
+            testing_section = (
+                "\n\n## IMPORTANT: In-Depth Testing Instructions\n"
+                f"The staging URL is: {staging_url}\n"
+                "For the Testing Guide section, provide DETAILED step-by-step testing instructions:\n"
+                "- Exact URLs/pages to navigate to (use the staging URL as base)\n"
+                "- Specific screens, buttons, fields to interact with\n"
+                "- Step-by-step flows (e.g., '1. Go to /settings, 2. Click Edit Profile, 3. ...')\n"
+                "- Mark fields/steps as [Required] or [Optional]\n"
+                "- Include edge cases (empty state, error state, boundary values)\n"
+                "- Include both happy path and error path testing\n"
+                "- Group tests by feature/PR when possible"
             )
 
         return (
-            f"You are updating release notes for **{display_name} {tag}** staging deployment.\n\n"
-            f"Here are the accumulated release notes so far:\n\n"
-            f"---\n{accumulated_notes}\n---\n\n"
-            f"Now incorporate the following PR:\n\n"
-            f"### PR #{pr_number}: {pr_title}\n"
-            + (f"**URL:** {pr_url}\n" if pr_url else "")
-            + f"**Description:** {pr_body[:1000]}\n\n"
-            f"**Diff:**\n```\n{diff_text}\n```\n\n"
-            + (f"**Key files:**\n{file_contents}\n\n" if file_contents else "")
-            + f"Update the release notes to include changes from this PR. "
-            f"Merge related items, don't just append. "
-            f"Return the COMPLETE updated document."
-            + polish_note
+            "You are a release notes generator for staging deployments. "
+            "Your audience is QA testers, product managers, and engineers.\n\n"
+            "## CRITICAL Formatting Rules\n"
+            "- Output ONLY Confluence storage-format HTML. No markdown.\n"
+            "- Do NOT wrap output in <html> or <body> tags — just the content.\n"
+            "- Do NOT include a title heading — the Confluence page title already serves as the title.\n"
+            "- Your VERY FIRST character must be `<h1>`. No text, no preamble, no commentary before or after the HTML.\n"
+            "- Use <h1> for top-level sections, <h2> for subsections, <h3> for sub-subsections.\n"
+            "- Use <ul><li> for lists, <strong> for bold, <em> for italic, <code> for inline code.\n"
+            "- Use <a href=\"\"> for links, <hr /> for dividers, <p> for paragraphs.\n\n"
+            "Example snippet:\n"
+            "<h1>Summary</h1>\n"
+            "<p>This release adds <strong>OAuth2 login</strong> and fixes a caching bug.</p>\n"
+            "<h1>New Features</h1>\n"
+            "<ul>\n"
+            "<li><strong>OAuth2 Login</strong> — Users can now sign in via Google. "
+            "(<a href=\"https://github.com/org/repo/pull/42\">#42</a>)</li>\n"
+            "</ul>\n\n"
+            "## Document Structure\n"
+            "Use these sections (only include sections with content):\n"
+            "- Summary: Brief overview of what changed in this release\n"
+            "- Breaking Changes: Any changes that break existing behavior\n"
+            "- New Features: New functionality added\n"
+            "- Improvements: Enhancements to existing features\n"
+            "- Bug Fixes: Bugs that were fixed\n"
+            "- Technical Changes: Refactors, dependency updates, infrastructure\n"
+            "- Testing Guide: What QA should focus on testing\n"
+            "- Related PRs: List of PRs included with links\n\n"
+            "## Tools\n"
+            "You have access to tools:\n"
+            "- **fetch_pr_diff(pr_number)**: Get the full diff for a PR. Use this when "
+            "the triage flagged needs_deeper_analysis=true or when the summary is unclear.\n"
+            "- **call_strike_agent(prompt)**: Search the codebase to understand impact. "
+            "Use sparingly — only when you need to understand how a feature works.\n\n"
+            "## Strategy\n"
+            "1. Read all PR data and triage results provided in the user message\n"
+            "2. For PRs flagged with needs_deeper_analysis=true, fetch their diffs\n"
+            "3. For complex or unclear changes, use call_strike_agent to explore\n"
+            "4. Write comprehensive release notes based on everything gathered\n"
+            "5. Be specific about WHAT changed and HOW to test it\n"
+            "6. Merge related PRs into coherent feature descriptions"
+            + testing_section
         )
 
-    async def _condense_notes(self, notes: str, display_name: str, tag: str) -> str:
-        """Summarize notes if they exceed the max length."""
-        try:
-            response = await self._anthropic.messages.create(
-                model=self._config.changelog_model,
-                max_tokens=4096,
-                messages=[{
-                    "role": "user",
-                    "content": (
-                        f"These release notes for {display_name} {tag} are too long ({len(notes)} chars). "
-                        f"Condense them to under {MAX_ACCUMULATED_NOTES_CHARS} chars while preserving "
-                        f"all important information, the document structure, and the Testing Guide.\n\n"
-                        f"{notes}"
-                    ),
-                }],
-            )
-            return response.content[0].text
-        except Exception:
-            log.exception("Failed to condense notes — truncating instead")
-            return notes[:MAX_ACCUMULATED_NOTES_CHARS]
+    @staticmethod
+    def _build_user_message(
+        display_name: str,
+        tag: str,
+        prs: list[dict],
+        triage_results: list[dict[str, Any]],
+    ) -> str:
+        """Build the initial user message with all PR data + triage results."""
+        # Build triage lookup
+        triage_by_pr: dict[int, dict] = {
+            t["pr_number"]: t for t in triage_results
+        }
 
-    async def _generate_release_title(self, notes_md: str, display_name: str) -> str:
+        lines = [
+            f"Generate release notes for **{display_name} {tag}** staging deployment.\n",
+            f"This release contains {len(prs)} PRs:\n",
+        ]
+
+        for pr in prs:
+            pr_num = pr["number"]
+            triage = triage_by_pr.get(pr_num, {})
+            category = triage.get("category", "unknown")
+            summary = triage.get("summary", "")
+            needs_analysis = triage.get("needs_deeper_analysis", False)
+
+            lines.append(
+                f"### PR #{pr_num}: {pr.get('title', '')}\n"
+                f"- **URL**: {pr.get('html_url', '')}\n"
+                f"- **Category**: {category}\n"
+                f"- **Triage summary**: {summary}\n"
+                f"- **Needs deeper analysis**: {needs_analysis}\n"
+                f"- **Description**: {pr.get('body') or 'No description'}\n"
+            )
+
+        lines.append(
+            "\nReview the above PRs and generate comprehensive release notes. "
+            "Use fetch_pr_diff for PRs that need deeper analysis."
+        )
+        return "\n".join(lines)
+
+    @staticmethod
+    def _extract_text(response: Any) -> str:
+        parts = []
+        for block in response.content:
+            if hasattr(block, "text"):
+                parts.append(block.text)
+        text = "\n".join(parts) if parts else ""
+        # Strip any preamble the LLM emitted before the first HTML tag
+        idx = text.find("<h1>")
+        if idx > 0:
+            text = text[idx:]
+        return text
+
+    # ── Shared helpers ───────────────────────────────────────────────
+
+    async def _generate_release_title(
+        self,
+        notes_html: str,
+        display_name: str,
+        client: TrackedAnthropic,
+        tracker: CostTracker,
+    ) -> str:
         """Use Claude to produce a short descriptive title from the release notes."""
+        tracker.set_phase("title")
         try:
-            response = await self._anthropic.messages.create(
+            response = await client.messages.create(
                 model=self._config.changelog_model,
                 max_tokens=100,
                 messages=[{
@@ -496,7 +541,7 @@ class ReleaseNotesGenerator:
                         "Below are release notes for a staging deployment. "
                         "Write a concise 5-10 word title that summarizes the main changes. "
                         "Return ONLY the title text, no quotes or extra formatting.\n\n"
-                        f"{notes_md[:3000]}"
+                        f"{notes_html[:3000]}"
                     ),
                 }],
             )
@@ -507,29 +552,36 @@ class ReleaseNotesGenerator:
             return f"{display_name} release"
 
     async def _publish_to_confluence(
-        self, display_name: str, tag: str, notes_md: str, release_title: str = "",
+        self, display_name: str, tag: str, notes_html: str, release_title: str = "",
     ) -> str:
         """Publish notes to Confluence. Returns page URL or error message."""
         parent_id = self._config.confluence_changelog_parent_id
         if not parent_id:
             return "Error: confluence_changelog_parent_id not configured"
 
-        # Discover space_key from parent page
         space_key = await self._get_space_key(parent_id)
         if not space_key:
             return "Error: could not determine Confluence space key from parent page"
 
         release_title = release_title or f"{display_name} {tag} Staging Release"
 
-        # Check if summary/index page exists
+        # Ensure the app's summary/subfolder page exists under the main Changelog parent.
+        # This MUST happen before creating the release page so it nests correctly.
         summary_title = f"{display_name} Changelog"
         summary_page = await self._confluence.find_page_by_title(space_key, summary_title)
-        summary_page_id = summary_page["id"] if summary_page else None
+        if not summary_page:
+            new_summary = await self._confluence.create_page(
+                space_key, summary_title, "", parent_page_id=parent_id,
+            )
+            if not new_summary:
+                return f"Error: failed to create summary page '{summary_title}'"
+            summary_page_id = new_summary["id"]
+            log.info("Created summary page: %s (id: %s)", summary_title, summary_page_id)
+        else:
+            summary_page_id = summary_page["id"]
 
-        # Create or update the release page
-        body_html = _markdown_to_confluence_html(notes_md)
-        release_parent = summary_page_id or parent_id
-
+        # Create or update the release page under the app's subfolder
+        body_html = notes_html
         existing = await self._confluence.find_page_by_title(space_key, release_title)
         if existing:
             version = existing.get("version", {}).get("number", 1)
@@ -542,47 +594,35 @@ class ReleaseNotesGenerator:
             log.info("Updated existing release page: %s", release_title)
         else:
             result = await self._confluence.create_page(
-                space_key, release_title, body_html, parent_page_id=release_parent,
+                space_key, release_title, body_html, parent_page_id=summary_page_id,
             )
             if not result:
                 return f"Error: failed to create release page '{release_title}'"
             page_id = result["id"]
             log.info("Created release page: %s (id: %s)", release_title, page_id)
 
+        # Update the summary/index page with a link to this release
         base_url = self._config.confluence_base_url.rstrip("/")
         release_url = f"{base_url}/spaces/{space_key}/pages/{page_id}/{release_title.replace(' ', '+')}"
 
-        # Update or create the index page
         today = date.today().isoformat()
-        if summary_page:
-            full_page = await self._confluence.get_page_with_body(summary_page["id"])
-            existing_html = (
-                full_page.get("body", {}).get("storage", {}).get("value", "")
-                if full_page else ""
-            )
-            index_html = _build_index_html(existing_html, today, release_title, release_url, tag)
-            version = full_page.get("version", {}).get("number", 1) if full_page else 1
-            await self._confluence.update_page(
-                summary_page["id"], summary_title, index_html, version + 1,
-            )
-            log.info("Updated index page: %s", summary_title)
-        else:
-            index_html = _build_index_html("", today, release_title, release_url, tag)
-            new_summary = await self._confluence.create_page(
-                space_key, summary_title, index_html, parent_page_id=parent_id,
-            )
-            if new_summary:
-                log.info("Created index page: %s (id: %s)", summary_title, new_summary["id"])
+        full_page = await self._confluence.get_page_with_body(summary_page_id)
+        existing_html = (
+            full_page.get("body", {}).get("storage", {}).get("value", "")
+            if full_page else ""
+        )
+        index_html = _build_index_html(existing_html, today, release_title, release_url, tag)
+        version = full_page.get("version", {}).get("number", 1) if full_page else 1
+        await self._confluence.update_page(
+            summary_page_id, summary_title, index_html, version + 1,
+        )
+        log.info("Updated index page: %s", summary_title)
 
         return release_url
 
     async def _get_space_key(self, page_id: str) -> str | None:
         """Get the space key for a page."""
-        session = await self._confluence._get_session()
-        base = self._config.confluence_base_url.rstrip("/")
-        url = f"{base}/rest/api/content/{page_id}"
-        async with session.get(url, params={"expand": "space"}) as resp:
-            if resp.status != 200:
-                return None
-            data = await resp.json()
-            return data.get("space", {}).get("key")
+        page = await self._confluence.get_page_with_body(page_id)
+        if not page:
+            return None
+        return page.get("space", {}).get("key")

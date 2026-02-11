@@ -10,7 +10,7 @@ build/
 
 # Runtime data
 data/
-# repos/
+repos/
 release_notes/
 
 # IDE

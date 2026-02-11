@@ -94,9 +94,9 @@ async def _github_webhook(request: web.Request) -> web.Response:
     # payload or REST API. The workflow must be triggered from a tag
     # ref so that head_branch contains the tag name.
     release_tag = workflow_run.get("head_branch", "")
-    if not release_tag:
-        log.warning("No release tag in head_branch for run %d", run_id)
-        return web.json_response({"status": "ignored", "reason": "no release_tag in head_branch"})
+    if not release_tag or release_tag == "main":
+        log.info("Skipping release notes: head_branch='%s' for run %d", release_tag, run_id)
+        return web.json_response({"status": "ignored", "reason": "no valid release tag in head_branch"})
 
     log.info("Triggering release notes: repo=%s app=%s tag=%s", repo_name, app_name, release_tag)
 
