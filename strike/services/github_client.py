@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import logging
 import re
 from typing import Any
 
 import aiohttp
+import yaml
 
 from strike.utils.config import RepoConfig
 
@@ -253,3 +255,129 @@ class GitHubClient:
         if truncated:
             result += f"\n\n... (truncated at {MAX_FILE_LINES} lines)"
         return result
+
+    # ── Release-notes helpers ──────────────────────────────────────────
+
+    def resolve_by_slug(self, full_name: str) -> str | None:
+        """Reverse lookup: GitHub 'owner/repo' slug → friendly repo name."""
+        for name, (owner, slug) in self._repo_map.items():
+            if f"{owner}/{slug}" == full_name:
+                return name
+        return None
+
+    async def list_tags(self, repo: str, per_page: int = 100) -> list[dict]:
+        """List tags for a repo, most recent first."""
+        owner, slug = self._resolve(repo)
+        status, data, headers = await self._api_get(
+            f"/repos/{owner}/{slug}/tags", per_page=str(per_page),
+        )
+        if status != 200:
+            log.error("Failed to list tags for %s: %s", repo, self._format_error(status, data, headers))
+            return []
+        return data
+
+    async def get_previous_tag(self, repo: str, current_tag: str) -> str | None:
+        """Find the tag immediately before current_tag in the tag list."""
+        tags = await self.list_tags(repo)
+        tag_names = [t["name"] for t in tags]
+        if current_tag not in tag_names:
+            return tag_names[0] if tag_names else None
+        idx = tag_names.index(current_tag)
+        if idx + 1 < len(tag_names):
+            return tag_names[idx + 1]
+        return None
+
+    async def compare_tags(self, repo: str, base: str, head: str) -> dict | None:
+        """Get commits + files between two refs via the compare API."""
+        owner, slug = self._resolve(repo)
+        status, data, headers = await self._api_get(
+            f"/repos/{owner}/{slug}/compare/{base}...{head}",
+        )
+        if status != 200:
+            log.error("Failed to compare %s...%s: %s", base, head, self._format_error(status, data, headers))
+            return None
+        return data
+
+    async def get_prs_for_commits(self, repo: str, shas: list[str]) -> list[dict]:
+        """Map commit SHAs to merged PRs (deduplicated, preserving order)."""
+        owner, slug = self._resolve(repo)
+        seen_pr_numbers: set[int] = set()
+        prs: list[dict] = []
+        batch_size = 10
+        for i in range(0, len(shas), batch_size):
+            batch = shas[i : i + batch_size]
+            tasks = [
+                self._api_get(f"/repos/{owner}/{slug}/commits/{sha}/pulls")
+                for sha in batch
+            ]
+            results = await asyncio.gather(*tasks)
+            for status, data, headers in results:
+                if status != 200 or not isinstance(data, list):
+                    continue
+                for pr in data:
+                    if pr.get("merged_at") and pr["number"] not in seen_pr_numbers:
+                        seen_pr_numbers.add(pr["number"])
+                        prs.append(pr)
+            remaining = headers.get("X-RateLimit-Remaining", "")
+            if remaining and int(remaining) < 50:
+                log.warning("GitHub rate limit low (%s remaining), pausing", remaining)
+                await asyncio.sleep(2)
+        return prs
+
+    async def get_pr_files_list(self, repo: str, pr_number: int) -> list[dict]:
+        """Get the raw file list for a PR."""
+        owner, slug = self._resolve(repo)
+        status, data, headers = await self._api_get(
+            f"/repos/{owner}/{slug}/pulls/{pr_number}/files", per_page="100",
+        )
+        if status != 200:
+            return []
+        return data
+
+    async def get_file_content_at_ref(self, repo: str, path: str, ref: str) -> str | None:
+        """Read a file's content at a specific ref (tag/SHA). Returns decoded text or None."""
+        owner, slug = self._resolve(repo)
+        status, data, headers = await self._api_get(
+            f"/repos/{owner}/{slug}/contents/{path}", ref=ref,
+        )
+        if status != 200:
+            return None
+        content_b64 = data.get("content", "")
+        try:
+            return base64.b64decode(content_b64).decode("utf-8", errors="replace")
+        except Exception:
+            return None
+
+    async def get_workflow_run_inputs(self, repo: str, run_id: int) -> dict:
+        """Fetch the workflow_dispatch inputs for a specific workflow run."""
+        owner, slug = self._resolve(repo)
+        status, data, headers = await self._api_get(
+            f"/repos/{owner}/{slug}/actions/runs/{run_id}",
+        )
+        if status != 200:
+            log.error("Failed to get workflow run %d: %s", run_id, self._format_error(status, data, headers))
+            return {}
+        # GitHub stores workflow_dispatch inputs under event payload
+        event = data.get("event", "")
+        if event == "workflow_dispatch":
+            return data.get("inputs") or {}
+        # For non-dispatch events, try head_branch as fallback context
+        return {}
+
+    async def get_workflow_file_paths(self, repo: str, workflow_file: str) -> list[str]:
+        """Fetch a workflow YAML from the repo and extract on.pull_request.paths."""
+        content = await self.get_file_content_at_ref(
+            repo, f".github/workflows/{workflow_file}", "HEAD",
+        )
+        if not content:
+            return []
+        try:
+            wf = yaml.safe_load(content)
+            pr_trigger = wf.get(True, {})  # yaml parses `on` as True
+            if not isinstance(pr_trigger, dict):
+                return []
+            paths = pr_trigger.get("pull_request", {}).get("paths", [])
+            return paths if isinstance(paths, list) else []
+        except Exception:
+            log.warning("Failed to parse workflow YAML %s", workflow_file)
+            return []

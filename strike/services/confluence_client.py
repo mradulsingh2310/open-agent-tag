@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from base64 import b64encode
+from typing import Any
 
 import aiohttp
 from bs4 import BeautifulSoup
@@ -148,6 +149,99 @@ class ConfluenceClient:
 
         page_url = f"{self._base_url}/spaces/{space_key}/pages/{page_id}"
         return f"## {title}\nSpace: {space_key} | URL: {page_url}\n\n{text}"
+
+    # ── Write / Publish ─────────────────────────────────────────────
+
+    async def find_page_by_title(self, space_key: str, title: str) -> dict | None:
+        """Find a page by exact title in a space. Returns page dict or None."""
+        session = await self._get_session()
+        url = f"{self._base_url}/rest/api/content"
+        params = {
+            "title": title,
+            "spaceKey": space_key,
+            "expand": "version",
+            "limit": "1",
+        }
+        async with session.get(url, params=params) as resp:
+            if resp.status != 200:
+                return None
+            data = await resp.json()
+            results = data.get("results", [])
+            return results[0] if results else None
+
+    async def create_page(
+        self,
+        space_key: str,
+        title: str,
+        body_html: str,
+        parent_page_id: str | None = None,
+    ) -> dict | None:
+        """Create a new Confluence page. Returns the created page dict or None."""
+        session = await self._get_session()
+        url = f"{self._base_url}/rest/api/content"
+        payload: dict[str, Any] = {
+            "type": "page",
+            "title": title,
+            "space": {"key": space_key},
+            "body": {
+                "storage": {
+                    "value": body_html,
+                    "representation": "storage",
+                }
+            },
+        }
+        if parent_page_id:
+            payload["ancestors"] = [{"id": parent_page_id}]
+        async with session.post(url, json=payload) as resp:
+            if resp.status in (200, 201):
+                return await resp.json()
+            body = await resp.text()
+            log.error("Confluence create_page failed (%d): %s", resp.status, body[:300])
+            return None
+
+    async def update_page(
+        self, page_id: str, title: str, body_html: str, version_number: int,
+    ) -> dict | None:
+        """Update an existing Confluence page. Returns updated page dict or None."""
+        session = await self._get_session()
+        url = f"{self._base_url}/rest/api/content/{page_id}"
+        payload = {
+            "type": "page",
+            "title": title,
+            "body": {
+                "storage": {
+                    "value": body_html,
+                    "representation": "storage",
+                }
+            },
+            "version": {"number": version_number},
+        }
+        async with session.put(url, json=payload) as resp:
+            if resp.status == 200:
+                return await resp.json()
+            body = await resp.text()
+            log.error("Confluence update_page failed (%d): %s", resp.status, body[:300])
+            return None
+
+    async def get_page_with_body(self, page_id: str) -> dict | None:
+        """Fetch a page including its storage-format body and version info."""
+        session = await self._get_session()
+        url = f"{self._base_url}/rest/api/content/{page_id}"
+        params = {"expand": "body.storage,version,space"}
+        async with session.get(url, params=params) as resp:
+            if resp.status != 200:
+                return None
+            return await resp.json()
+
+    async def get_child_pages(self, page_id: str) -> list[dict]:
+        """List children of a page."""
+        session = await self._get_session()
+        url = f"{self._base_url}/rest/api/content/{page_id}/child/page"
+        async with session.get(url, params={"limit": "100"}) as resp:
+            if resp.status != 200:
+                return []
+            data = await resp.json()
+            return data.get("results", [])
 
     # ── Image Tools ────────────────────────────────────────────────
 

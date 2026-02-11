@@ -50,14 +50,28 @@ async def _start() -> None:
     log.info("Figma client ready")
 
     github_client = None
+    release_notes_generator = None
     if config.github_token:
         github_client = GitHubClient(config.repos, config.github_token)
         log.info("GitHub PR client ready")
+
+        from strike.services.release_notes import ReleaseNotesGenerator
+        release_notes_generator = ReleaseNotesGenerator(
+            config=config,
+            github_client=github_client,
+            confluence_client=confluence_client,
+        )
+        log.info("Release notes generator ready")
     else:
         log.warning("GITHUB_TOKEN not set — PR tools will be unavailable")
 
-    # Start health-check server (used by ECS Fargate)
-    health_runner = await start_health_server()
+    # Start health-check + webhook server (used by ECS Fargate)
+    health_runner = await start_health_server(
+        webhook_secret=config.webhook_secret,
+        release_notes_generator=release_notes_generator,
+        github_client=github_client,
+        config=config,
+    )
 
     # Start Slack
     log.info("Starting Slack listener...")

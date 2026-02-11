@@ -3,14 +3,33 @@ repos:
     url: https://github.com/dealmeridian/zeus_backend.git
     branch: main
     description: "This is the main backend repo - zeus. The repo holds all the Grpc impl and business logic for main apis."
+    changelog:
+      enabled: true
+      staging_workflow: "promote-staging.yml"
+
   - name: Proto models
     url: https://github.com/dealmeridian/api.git
     branch: main
     description: "This repo defines all gRPC APIs and Kafka event schemas which is used by other services like zeus, iris, athena; zeus (and other clients like iris, athena, etc) consume it via Buf to implement and call services and to publish/consume events—so treat it as the contract layer only, and enforce backward compatibility and validation rules."
+
   - name: UI Monorepo
     url: https://github.com/dealmeridian/apps-web.git
     branch: main
     description: "This is the monorepo which holds UI code for two of our UI - Athena and Apollo. Athena contains the main UI for property management app which our users would interact with. Apollo contains UI for resident portal which residents would interact with."
+    changelog:
+      enabled: true
+      apps:
+        - name: Athena
+          staging_workflow: "athena-promote-staging.yaml"
+        - name: Apollo
+          staging_workflow: "apollo-promote-staging.yaml"
+  - name: Iris
+    url: https://github.com/dealmeridian/iris.git
+    branch: main
+    description: "This is the stateless repo for our agentic services mainly used by Zeus."
+    changelog:
+      enabled: true
+      staging_workflow: "promote-staging.yml"
 
 settings:
   claude_model: claude-haiku-4-5-20251001
@@ -18,6 +37,8 @@ settings:
   max_tool_rounds: 30
   sync_interval_seconds: 900
   stale_threshold_seconds: 300
+  changelog_model: claude-sonnet-4-5-20250929
+  confluence_changelog_parent_id: "229965825"
 
   # Cost per million tokens (USD) — used for OTel cost metrics
   model_pricing:
@@ -27,4 +48,3 @@ settings:
     claude-sonnet-4-5-20250929:
       input: 3.0
       output: 15.0
-

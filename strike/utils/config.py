@@ -15,11 +15,25 @@ REPOS_DIR = ROOT_DIR / "repos"
 
 
 @dataclass
+class ChangelogAppConfig:
+    name: str
+    staging_workflow: str
+
+
+@dataclass
+class ChangelogConfig:
+    enabled: bool = False
+    staging_workflow: str = ""
+    apps: list[ChangelogAppConfig] = field(default_factory=list)
+
+
+@dataclass
 class RepoConfig:
     name: str
     url: str
     branch: str
     description: str
+    changelog: ChangelogConfig | None = None
 
 
 @dataclass
@@ -59,6 +73,13 @@ class Settings:
     # Model pricing (USD per million tokens) — used for OTel cost metrics
     model_pricing: dict[str, dict[str, float]] = field(default_factory=dict)
 
+    # Webhook
+    webhook_secret: str = ""
+
+    # Changelog / release notes
+    changelog_model: str = "claude-sonnet-4-5-20250929"
+    confluence_changelog_parent_id: str = ""
+
 
 def _require_env(key: str) -> str:
     val = os.getenv(key)
@@ -74,15 +95,29 @@ def load_config() -> Settings:
     with open(repos_yaml) as f:
         raw = yaml.safe_load(f)
 
-    repos = [
-        RepoConfig(
-            name=r["name"],
-            url=r["url"],
-            branch=r.get("branch", "main"),
-            description=r.get("description", ""),
+    repos = []
+    for r in raw.get("repos", []):
+        changelog = None
+        cl_raw = r.get("changelog")
+        if cl_raw and cl_raw.get("enabled"):
+            apps = [
+                ChangelogAppConfig(name=a["name"], staging_workflow=a["staging_workflow"])
+                for a in cl_raw.get("apps", [])
+            ]
+            changelog = ChangelogConfig(
+                enabled=True,
+                staging_workflow=cl_raw.get("staging_workflow", ""),
+                apps=apps,
+            )
+        repos.append(
+            RepoConfig(
+                name=r["name"],
+                url=r["url"],
+                branch=r.get("branch", "main"),
+                description=r.get("description", ""),
+                changelog=changelog,
+            )
         )
-        for r in raw.get("repos", [])
-    ]
 
     yaml_settings = raw.get("settings", {})
 
@@ -104,4 +139,7 @@ def load_config() -> Settings:
         sync_interval_seconds=yaml_settings.get("sync_interval_seconds", 900),
         stale_threshold_seconds=yaml_settings.get("stale_threshold_seconds", 300),
         model_pricing=yaml_settings.get("model_pricing", {}),
+        webhook_secret=os.getenv("STRIKE_WEBHOOK_SECRET", ""),
+        changelog_model=yaml_settings.get("changelog_model", "claude-sonnet-4-5-20250929"),
+        confluence_changelog_parent_id=yaml_settings.get("confluence_changelog_parent_id", ""),
     )
