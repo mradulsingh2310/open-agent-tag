@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from strike.cost_tracker import CostTracker
+from strike.common.cost import CostTracker
 from strike.services.changelog_tools import (
     CODE_SEARCH_TOOL_SCHEMAS,
     ChangelogToolDispatcher,
@@ -44,7 +44,7 @@ class TestChangelogToolDispatcher:
     async def test_call_strike_agent(self):
         dispatcher = _make_dispatcher()
 
-        with patch("strike.agent.run_agent", new_callable=AsyncMock) as mock_run:
+        with patch("strike.agents.run_code_search_agent", new_callable=AsyncMock) as mock_run:
             mock_run.return_value = "Code search results"
 
             result = await dispatcher.dispatch(
@@ -55,17 +55,16 @@ class TestChangelogToolDispatcher:
         assert result == "Code search results"
         mock_run.assert_awaited_once()
         call_kwargs = mock_run.call_args.kwargs
-        assert call_kwargs["tools"] == CODE_SEARCH_TOOL_SCHEMAS
-        assert call_kwargs["max_rounds"] == 8
-        assert "code-search" in call_kwargs["system_prompt"].lower()
-        # No parent tracker → no child tracker passed
-        assert call_kwargs["cost_tracker"] is None
+        assert call_kwargs["prompt"] == "How does auth work?"
+        assert call_kwargs["repo_name"] == "Zeus"
+        # No parent tracker → no parent_tracker passed
+        assert call_kwargs["parent_tracker"] is None
 
     async def test_call_strike_agent_with_parent_tracker(self):
         parent = CostTracker("parent")
         dispatcher = _make_dispatcher(parent_tracker=parent)
 
-        with patch("strike.agent.run_agent", new_callable=AsyncMock) as mock_run:
+        with patch("strike.agents.run_code_search_agent", new_callable=AsyncMock) as mock_run:
             mock_run.return_value = "Code search results"
 
             await dispatcher.dispatch(
@@ -74,16 +73,13 @@ class TestChangelogToolDispatcher:
             )
 
         call_kwargs = mock_run.call_args.kwargs
-        # Should create and pass a child tracker
-        assert call_kwargs["cost_tracker"] is not None
-        assert call_kwargs["cost_tracker"].name == "code_search:Zeus"
-        # Child should be rolled up into parent
-        assert len(parent._children) == 1
+        # Should pass parent_tracker
+        assert call_kwargs["parent_tracker"] is parent
 
     async def test_call_strike_agent_with_repo_hint(self):
         dispatcher = _make_dispatcher()
 
-        with patch("strike.agent.run_agent", new_callable=AsyncMock) as mock_run:
+        with patch("strike.agents.run_code_search_agent", new_callable=AsyncMock) as mock_run:
             mock_run.return_value = "Results"
 
             await dispatcher.dispatch(
@@ -92,7 +88,7 @@ class TestChangelogToolDispatcher:
             )
 
         call_kwargs = mock_run.call_args.kwargs
-        assert "Iris" in call_kwargs["query"]
+        assert call_kwargs["repo_name"] == "Iris"
 
     async def test_unknown_tool(self):
         dispatcher = _make_dispatcher()

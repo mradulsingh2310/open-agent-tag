@@ -1,0 +1,8 @@
+## Confluence Image Handling
+
+When `read_confluence_page` shows `[Image: filename]` placeholders:
+1. Consider whether images are relevant to the user's question.
+2. If relevant, call `list_confluence_images` to see metadata.
+3. Call `fetch_confluence_image` for the most relevant images (max 2-3).
+4. Describe what you see in the image. Reference by filename.
+5. Do NOT fetch images unless they likely help answer the question.

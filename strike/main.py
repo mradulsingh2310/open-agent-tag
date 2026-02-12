@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import asyncio
 
-from strike.health import start_health_server
-from strike.slack_handler import start_slack
-from strike.telemetry import setup_otel
-from strike.utils.config import DATA_DIR, REPOS_DIR, load_config
+from strike.handlers.slack import start_slack
+from strike.infra.health import start_health_server
+from strike.infra.telemetry import setup_otel
+from strike.common.config import DATA_DIR, REPOS_DIR, load_config
 
 log = setup_otel()
 
@@ -21,11 +21,11 @@ async def _start() -> None:
     REPOS_DIR.mkdir(exist_ok=True)
 
     # Boot services
-    from strike.services.confluence_client import ConfluenceClient
-    from strike.services.figma_client import FigmaClient
-    from strike.services.github_client import GitHubClient
+    from strike.services.confluence import ConfluenceClient
+    from strike.services.figma import FigmaClient
+    from strike.services.github import GitHubClient
     from strike.services.memory import MemoryStore
-    from strike.services.repo_manager import RepoManager
+    from strike.services.repos import RepoManager
 
     memory = MemoryStore(DATA_DIR / "strike.db")
     await memory.initialize()

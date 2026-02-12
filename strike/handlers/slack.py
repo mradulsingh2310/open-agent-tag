@@ -9,10 +9,10 @@ from typing import Any
 from slack_bolt.adapter.socket_mode.async_handler import AsyncSocketModeHandler
 from slack_bolt.async_app import AsyncApp
 
-from strike.agent import run_agent
-from strike.cost_tracker import CostTracker
+from strike.agents.slack import run_slack_agent
+from strike.common.cost import CostTracker
 from strike.tools import ToolDispatcher
-from strike.utils.config import Settings
+from strike.common.config import Settings
 
 log = logging.getLogger("strike.slack")
 
@@ -164,7 +164,7 @@ async def _handle_query(
             )
 
         tracker = CostTracker("slack_agent")
-        answer = await run_agent(
+        answer = await run_slack_agent(
             query=user_query,
             config=config,
             dispatcher=dispatcher,

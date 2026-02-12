@@ -11,8 +11,8 @@ from typing import Any
 import aiohttp
 import yaml
 
-from strike.retry import RateLimitError, retry
-from strike.utils.config import RepoConfig
+from strike.common.retry import RateLimitError, retry
+from strike.common.config import RepoConfig
 
 log = logging.getLogger("strike.github")
 

@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from strike.retry import RateLimitError, retry
+from strike.common.retry import RateLimitError, retry
 
 
 # ── Async tests ──────────────────────────────────────────────────────
@@ -38,7 +38,7 @@ async def test_async_retries_then_succeeds():
             raise ConnectionError("boom")
         return "recovered"
 
-    with patch("strike.retry.retry.asyncio.sleep", new_callable=AsyncMock) as mock_sleep:
+    with patch("strike.common.retry.decorator.asyncio.sleep", new_callable=AsyncMock) as mock_sleep:
         result = await flaky()
 
     assert result == "recovered"
@@ -52,7 +52,7 @@ async def test_async_exhausts_retries():
     async def always_fail():
         raise RuntimeError("permanent")
 
-    with patch("strike.retry.retry.asyncio.sleep", new_callable=AsyncMock):
+    with patch("strike.common.retry.decorator.asyncio.sleep", new_callable=AsyncMock):
         with pytest.raises(RuntimeError, match="permanent"):
             await always_fail()
 
@@ -86,7 +86,7 @@ async def test_async_rate_limit_uses_retry_after():
             raise RateLimitError("slow down", retry_after=7.5)
         return "ok"
 
-    with patch("strike.retry.retry.asyncio.sleep", new_callable=AsyncMock) as mock_sleep:
+    with patch("strike.common.retry.decorator.asyncio.sleep", new_callable=AsyncMock) as mock_sleep:
         result = await rate_limited()
 
     assert result == "ok"
@@ -120,7 +120,7 @@ def test_sync_retries_then_succeeds():
             raise ConnectionError("boom")
         return "recovered"
 
-    with patch("strike.retry.retry.time.sleep") as mock_sleep:
+    with patch("strike.common.retry.decorator.time.sleep") as mock_sleep:
         result = flaky()
 
     assert result == "recovered"
@@ -133,7 +133,7 @@ def test_sync_exhausts_retries():
     def always_fail():
         raise RuntimeError("permanent")
 
-    with patch("strike.retry.retry.time.sleep"):
+    with patch("strike.common.retry.decorator.time.sleep"):
         with pytest.raises(RuntimeError, match="permanent"):
             always_fail()
 
@@ -204,7 +204,7 @@ async def test_async_backoff_delays():
         call_count += 1
         raise ConnectionError("down")
 
-    with patch("strike.retry.retry.asyncio.sleep", new_callable=AsyncMock) as mock_sleep:
+    with patch("strike.common.retry.decorator.asyncio.sleep", new_callable=AsyncMock) as mock_sleep:
         with pytest.raises(ConnectionError):
             await always_fail()
 

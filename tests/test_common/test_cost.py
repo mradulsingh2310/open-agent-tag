@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from strike.cost_tracker import CostEntry, CostTracker, TrackedAnthropic, TrackedMessages
+from strike.common.cost import CostEntry, CostTracker, TrackedAnthropic, TrackedMessages
 
 PRICING = {
     "claude-haiku-4-5-20251001": {"input": 1.0, "output": 5.0},

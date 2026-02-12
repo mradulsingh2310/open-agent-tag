@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from strike.utils.config import Settings
+from strike.common.config import Settings
 
 
 def build_system_prompt(config: Settings) -> str:

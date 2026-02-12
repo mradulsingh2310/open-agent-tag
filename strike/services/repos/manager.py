@@ -8,7 +8,7 @@ import logging
 import time
 from pathlib import Path
 
-from strike.utils.config import RepoConfig
+from strike.common.config import RepoConfig
 
 log = logging.getLogger("strike.repo_manager")
 

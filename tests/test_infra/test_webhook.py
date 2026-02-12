@@ -11,8 +11,8 @@ import pytest
 import pytest_asyncio
 from aiohttp import web
 
-from strike.health import _match_workflow
-from strike.utils.config import ChangelogAppConfig, ChangelogConfig, RepoConfig
+from strike.infra.health import _match_workflow
+from strike.common.config import ChangelogAppConfig, ChangelogConfig, RepoConfig
 
 
 # ── _match_workflow ────────────────────────────────────────────────────
@@ -137,7 +137,7 @@ def _make_workflow_run_payload(
 @pytest_asyncio.fixture
 async def webhook_app():
     """Create a test aiohttp app with the webhook routes."""
-    from strike.health import _github_webhook, _health
+    from strike.infra.health import _github_webhook, _health
 
     app = web.Application()
     app.router.add_get("/health", _health)

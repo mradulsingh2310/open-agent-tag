@@ -7,14 +7,14 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from strike.cost_tracker import CostTracker, TrackedAnthropic
+from strike.common.cost import CostTracker, TrackedAnthropic
 from strike.services.changelog_tools import _filter_diff_files
 from strike.services.release_notes import (
     ReleaseNotesGenerator,
     _build_index_html,
     _classify_pr_files,
 )
-from strike.utils.config import ChangelogAppConfig, ChangelogConfig
+from strike.common.config import ChangelogAppConfig, ChangelogConfig
 
 
 # ── Helper to build generator ──────────────────────────────────────────

@@ -8,11 +8,11 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from strike.cost_tracker import CostTracker, TrackedAnthropic
-from strike.system_prompt import build_system_prompt
-from strike.telemetry import get_instruments
+from strike.agents.base import AgentBase
+from strike.common.cost import CostTracker
+from strike.prompts.builder import build_system_prompt
 from strike.tools import TOOL_SCHEMAS, ToolDispatcher
-from strike.utils.config import Settings
+from strike.common.config import Settings
 
 log = logging.getLogger("strike.agent")
 
@@ -44,46 +44,21 @@ async def run_agent(
     Returns:
         The agent's final text answer (Slack mrkdwn formatted).
     """
-    instruments = get_instruments()
-    if instruments["query_count"]:
-        instruments["query_count"].add(1)
+    # Use AgentBase utilities
+    AgentBase.increment_query_counter()
 
     tracker = cost_tracker or CostTracker("agent")
     tracker.set_phase("agent")
-    client = TrackedAnthropic(
-        api_key=config.anthropic_api_key,
-        tracker=tracker,
-        model_pricing=config.model_pricing,
-    )
+    client = AgentBase.create_tracked_client(config, tracker)
     system = system_prompt or build_system_prompt(config)
     effective_tools = tools if tools is not None else TOOL_SCHEMAS
     effective_max_rounds = max_rounds or config.max_tool_rounds
 
-    # Build messages — thread context first, then the new question
-    messages: list[dict[str, Any]] = []
-    if thread_context:
-        for entry in thread_context:
-            messages.append({"role": entry["role"], "content": entry["content"]})
-
-    messages.append({"role": "user", "content": query})
+    # Build messages using AgentBase
+    messages = AgentBase.build_messages(query, thread_context)
 
     use_vision_model = False
     start_time = time.monotonic()
-
-    def _emit_metrics(round_count: int) -> None:
-        if not instruments["agent_duration"]:
-            return
-        elapsed_ms = (time.monotonic() - start_time) * 1000
-        entries = tracker.entries
-        input_cost = sum(e.input_cost_usd for e in entries)
-        output_cost = sum(e.output_cost_usd for e in entries)
-        instruments["agent_duration"].record(elapsed_ms)
-        instruments["agent_rounds"].record(round_count)
-        instruments["tokens_input"].add(tracker.total_input_tokens(include_children=False))
-        instruments["tokens_output"].add(tracker.total_output_tokens(include_children=False))
-        instruments["cost_input"].add(input_cost)
-        instruments["cost_output"].add(output_cost)
-        instruments["cost_total"].add(input_cost + output_cost)
 
     try:
         for round_num in range(1, effective_max_rounds + 1):
@@ -101,9 +76,9 @@ async def run_agent(
 
             # Check if Claude is done (final text answer)
             if response.stop_reason == "end_turn":
-                _emit_metrics(round_num)
+                AgentBase.emit_metrics(tracker, start_time, round_num)
                 tracker.log_summary()
-                return _extract_text(response)
+                return AgentBase.extract_text(response)
 
             # Claude wants to use tools
             if response.stop_reason == "tool_use":
@@ -141,9 +116,9 @@ async def run_agent(
 
             # Unexpected stop reason — return whatever text we have
             log.warning("Unexpected stop_reason: %s", response.stop_reason)
-            _emit_metrics(round_num)
+            AgentBase.emit_metrics(tracker, start_time, round_num)
             tracker.log_summary()
-            return _extract_text(response)
+            return AgentBase.extract_text(response)
 
         # Hit max rounds — ask Claude to summarize findings so far (no tools)
         log.warning("Hit max tool rounds (%d)", effective_max_rounds)
@@ -165,21 +140,11 @@ async def run_agent(
             system=system,
             messages=messages,
         )
-        _emit_metrics(effective_max_rounds)
+        AgentBase.emit_metrics(tracker, start_time, effective_max_rounds)
         tracker.log_summary()
-        return _extract_text(wrap_up)
+        return AgentBase.extract_text(wrap_up)
 
     except Exception:
-        if instruments["query_errors"]:
-            instruments["query_errors"].add(1)
-        _emit_metrics(0)
+        AgentBase.increment_error_counter()
+        AgentBase.emit_metrics(tracker, start_time, 0)
         raise
-
-
-def _extract_text(response) -> str:
-    """Pull text blocks out of a Claude response."""
-    parts = []
-    for block in response.content:
-        if hasattr(block, "text"):
-            parts.append(block.text)
-    return "\n".join(parts) if parts else ""

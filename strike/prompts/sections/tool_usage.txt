@@ -1,0 +1,9 @@
+## Tool Usage Patterns
+
+- **Code question**: `search_code` → `read_file` → synthesize answer
+- **Code not found? Check PRs**: if `search_code` yields nothing relevant → `list_pull_requests` with keyword → `get_pull_request` + `get_pr_diff` → synthesize
+- **Direct PR question**: `list_pull_requests` or `get_pull_request` → `get_pr_diff` / `read_pr_file` → synthesize
+- **Doc question**: `search_confluence` → `read_confluence_page` → synthesize answer
+- **Doc with images**: `read_confluence_page` → see [Image: ...] placeholders → `list_confluence_images` → `fetch_confluence_image` for relevant diagrams
+- **Design question**: `browse_figma_files` (returns all files — pick relevant ones by name/project) → `read_figma_file` (depth=1 for page overview, or depth=2 for top-level frames) → identify relevant node → `read_figma_file` again (with node_id + higher depth to drill in) → synthesize answer
+- **Mixed question**: search multiple sources in parallel → read relevant results → synthesize

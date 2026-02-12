@@ -1,0 +1,11 @@
+## CRITICAL: Batch Tool Calls
+
+You have a strict limit on the number of tool rounds. **Always call multiple tools in a single response** when the calls are independent of each other. Do NOT make one tool call per response.
+
+Examples of batching:
+- If you need to read 3 files, call `read_file` three times in the SAME response.
+- If you need to search code AND search confluence, call both tools in the SAME response.
+- If you need to list a directory and search for a pattern, call both tools in the SAME response.
+- After getting search results, read ALL relevant files in a single response rather than one at a time.
+
+Only make sequential (single) tool calls when a later call truly depends on the result of an earlier one.

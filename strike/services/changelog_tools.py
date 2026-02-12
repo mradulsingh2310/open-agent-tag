@@ -6,9 +6,9 @@ import fnmatch
 import logging
 from typing import Any
 
-from strike.cost_tracker import CostTracker
+from strike.common.cost import CostTracker
 from strike.tools import TOOL_SCHEMAS, ToolDispatcher
-from strike.utils.config import Settings
+from strike.common.config import Settings
 
 log = logging.getLogger("strike.changelog_tools")
 
@@ -163,32 +163,16 @@ class ChangelogToolDispatcher:
         return "\n\n".join(lines)
 
     async def _handle_call_strike_agent(self, inp: dict) -> str:
-        from strike.agent import run_agent
+        from strike.agents import run_code_search_agent
 
         repo_hint = inp.get("repo", self._repo_name)
-        prompt = (
-            f"You are a code-search assistant helping generate release notes. "
-            f"Focus on the '{repo_hint}' repo. Answer concisely.\n\n"
-            f"{inp['prompt']}"
-        )
 
-        child_tracker = CostTracker(f"code_search:{repo_hint}") if self._parent_tracker else None
-
-        result = await run_agent(
-            query=prompt,
+        result = await run_code_search_agent(
+            prompt=inp['prompt'],
+            repo_name=repo_hint,
             config=self._config,
             dispatcher=self._agent_dispatcher,
-            tools=CODE_SEARCH_TOOL_SCHEMAS,
-            system_prompt=(
-                "You are a code-search assistant. You have access to search_code, "
-                "read_file, and list_files tools. Answer questions about the codebase "
-                "concisely and factually. Do not speculate."
-            ),
-            max_rounds=8,
-            cost_tracker=child_tracker,
+            parent_tracker=self._parent_tracker,
         )
-
-        if child_tracker and self._parent_tracker:
-            self._parent_tracker.add_child(child_tracker)
 
         return result

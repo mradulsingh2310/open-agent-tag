@@ -12,15 +12,16 @@ from typing import Any
 
 import anthropic
 
-from strike.cost_tracker import CostTracker, TrackedAnthropic
+from strike.agents import run_release_notes_agent
+from strike.common.cost import CostTracker, TrackedAnthropic
 from strike.services.changelog_tools import (
     CHANGELOG_TOOL_SCHEMAS,
     ChangelogToolDispatcher,
 )
-from strike.services.confluence_client import ConfluenceClient
-from strike.services.github_client import GitHubClient
+from strike.services.confluence import ConfluenceClient
+from strike.services.github import GitHubClient
 from strike.tools import ToolDispatcher
-from strike.utils.config import (
+from strike.common.config import (
     ChangelogAppConfig,
     ChangelogConfig,
     RepoConfig,
@@ -334,7 +335,7 @@ class ReleaseNotesGenerator:
             for pr in prs
         ]
 
-    # ── Phase 2: Agentic generation ──────────────────────────────────
+    # ── Phase 2: Agentic generation (now delegated to agent) ─────────
 
     async def _agentic_generation(
         self,
@@ -348,8 +349,10 @@ class ReleaseNotesGenerator:
         client: TrackedAnthropic,
         tracker: CostTracker,
     ) -> str:
-        """Run the Sonnet agent loop with tools to generate release notes."""
-        tracker.set_phase("generation")
+        """Thin wrapper for backward compatibility with tests.
+
+        Delegates to run_release_notes_agent.
+        """
         # Compute path context for monorepo filtering
         app_paths = self._get_app_paths(repo_name, display_name)
         all_app_paths = self._get_all_app_paths(repo_name)
@@ -365,69 +368,23 @@ class ReleaseNotesGenerator:
             all_app_paths=all_app_paths,
         ) if self._agent_dispatcher else None
 
-        system = self._build_system_prompt(app_config)
-        user_msg = self._build_user_message(display_name, tag, prs, triage_results)
+        system_prompt = self._build_system_prompt(app_config)
+        user_message = self._build_user_message(display_name, tag, prs, triage_results)
 
-        messages: list[dict[str, Any]] = [{"role": "user", "content": user_msg}]
-        tools = CHANGELOG_TOOL_SCHEMAS if changelog_dispatcher else []
-        max_rounds = self._config.changelog_max_tool_rounds
-
-        for round_num in range(1, max_rounds + 1):
-            log.info("Changelog agent round %d/%d", round_num, max_rounds)
-
-            response = await client.messages.create(
-                model=self._config.changelog_model,
-                max_tokens=8192,
-                system=system,
-                tools=tools if tools else anthropic.NOT_GIVEN,
-                messages=messages,
-            )
-
-            if response.stop_reason == "end_turn":
-                return self._extract_text(response)
-
-            if response.stop_reason == "tool_use" and changelog_dispatcher:
-                messages.append({"role": "assistant", "content": response.content})
-
-                tool_blocks = [b for b in response.content if b.type == "tool_use"]
-                for b in tool_blocks:
-                    log.info("Changelog tool call: %s(%s)", b.name, b.input)
-
-                results = await asyncio.gather(
-                    *(changelog_dispatcher.dispatch(b.name, b.input) for b in tool_blocks)
-                )
-
-                tool_results = [
-                    {
-                        "type": "tool_result",
-                        "tool_use_id": b.id,
-                        "content": result,
-                    }
-                    for b, result in zip(tool_blocks, results)
-                ]
-                messages.append({"role": "user", "content": tool_results})
-                continue
-
-            # Unexpected stop or no dispatcher
-            return self._extract_text(response)
-
-        # Hit max rounds — force a final answer without tools
-        log.warning("Changelog agent hit max rounds (%d) — wrapping up", max_rounds)
-        messages.append({
-            "role": "user",
-            "content": (
-                "You have used all your tool rounds. Write the COMPLETE release notes "
-                "now based on everything you have gathered so far. Do NOT call any tools. "
-                "Start directly with <h1>Summary</h1> — no preamble."
-            ),
-        })
-        wrap_up = await client.messages.create(
-            model=self._config.changelog_model,
-            max_tokens=8192,
-            system=system,
-            messages=messages,
+        return await run_release_notes_agent(
+            repo_name=repo_name,
+            display_name=display_name,
+            tag=tag,
+            prs=prs,
+            triage_results=triage_results,
+            app_config=app_config,
+            config=self._config,
+            client=client,
+            tracker=tracker,
+            changelog_dispatcher=changelog_dispatcher,
+            system_prompt=system_prompt,
+            user_message=user_message,
         )
-        return self._extract_text(wrap_up)
 
     def _build_system_prompt(
         self, app_config: ChangelogAppConfig | ChangelogConfig,
@@ -542,19 +499,6 @@ class ReleaseNotesGenerator:
             "Use fetch_pr_diff for PRs that need deeper analysis."
         )
         return "\n".join(lines)
-
-    @staticmethod
-    def _extract_text(response: Any) -> str:
-        parts = []
-        for block in response.content:
-            if hasattr(block, "text"):
-                parts.append(block.text)
-        text = "\n".join(parts) if parts else ""
-        # Strip any preamble the LLM emitted before the first HTML tag
-        idx = text.find("<h1>")
-        if idx > 0:
-            text = text[idx:]
-        return text
 
     # ── Shared helpers ───────────────────────────────────────────────
 

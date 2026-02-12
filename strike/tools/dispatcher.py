@@ -1,0 +1,154 @@
+"""Tool dispatcher for routing tool calls to appropriate services."""
+
+from __future__ import annotations
+
+import logging
+import time
+from typing import Any
+
+from strike.infra.telemetry import get_instruments
+
+log = logging.getLogger("strike.tools")
+
+
+class ToolDispatcher:
+    """Routes tool calls to the appropriate service."""
+
+    def __init__(self, *, repo_manager, confluence_client, figma_client, memory, github_client=None):
+        self._repo_manager = repo_manager
+        self._confluence = confluence_client
+        self._figma = figma_client
+        self._memory = memory
+        self._github = github_client
+
+    async def dispatch(self, tool_name: str, tool_input: dict[str, Any]) -> str | list[dict]:
+        instruments = get_instruments()
+        attrs = {"tool_name": tool_name}
+
+        if instruments["tool_calls"]:
+            instruments["tool_calls"].add(1, attrs)
+
+        start = time.monotonic()
+        try:
+            handler = getattr(self, f"_handle_{tool_name}", None)
+            if not handler:
+                return f"Unknown tool: {tool_name}"
+            return await handler(tool_input)
+        except Exception as e:
+            log.exception("Tool %s failed", tool_name)
+            return f"Error executing {tool_name}: {e}"
+        finally:
+            if instruments["tool_duration"]:
+                elapsed_ms = (time.monotonic() - start) * 1000
+                instruments["tool_duration"].record(elapsed_ms, attrs)
+
+    # ── Code tools ────────────────────────────────────────────────────
+
+    async def _handle_search_code(self, inp: dict) -> str:
+        return await self._repo_manager.search(
+            pattern=inp["pattern"],
+            repo=inp.get("repo"),
+            file_glob=inp.get("file_glob"),
+        )
+
+    async def _handle_read_file(self, inp: dict) -> str:
+        return await self._repo_manager.read_file(
+            repo=inp["repo"],
+            path=inp["path"],
+            start_line=inp.get("start_line"),
+            end_line=inp.get("end_line"),
+        )
+
+    async def _handle_list_files(self, inp: dict) -> str:
+        return await self._repo_manager.list_files(
+            repo=inp["repo"],
+            path=inp.get("path"),
+            glob_pattern=inp.get("glob_pattern"),
+        )
+
+    # ── Confluence tools ──────────────────────────────────────────────
+
+    async def _handle_search_confluence(self, inp: dict) -> str:
+        return await self._confluence.search(
+            query=inp["query"],
+            space=inp.get("space"),
+            limit=inp.get("limit", 10),
+        )
+
+    async def _handle_read_confluence_page(self, inp: dict) -> str:
+        return await self._confluence.read_page(page_id=inp["page_id"])
+
+    async def _handle_list_confluence_images(self, inp: dict) -> str:
+        return await self._confluence.list_confluence_images(page_id=inp["page_id"])
+
+    async def _handle_fetch_confluence_image(self, inp: dict) -> list[dict]:
+        return await self._confluence.fetch_confluence_image(
+            page_id=inp["page_id"], filename=inp["filename"]
+        )
+
+    # ── Figma tools ───────────────────────────────────────────────────
+
+    async def _handle_browse_figma_files(self, inp: dict) -> str:
+        return await self._figma.browse_files(
+            project_id=inp.get("project_id"),
+        )
+
+    async def _handle_read_figma_file(self, inp: dict) -> str:
+        return await self._figma.read_file(
+            file_key=inp["file_key"],
+            node_id=inp.get("node_id"),
+            depth=inp.get("depth", 2),
+            include_comments=inp.get("include_comments", True),
+        )
+
+    # ── Memory tools ──────────────────────────────────────────────────
+
+    async def _handle_memory_search(self, inp: dict) -> str:
+        return await self._memory.search(
+            query=inp["query"],
+            limit=inp.get("limit", 5),
+        )
+
+    async def _handle_memory_store(self, inp: dict) -> str:
+        return await self._memory.store(
+            content=inp["content"],
+            category=inp["category"],
+            source=inp["source"],
+            related_query=inp.get("related_query"),
+        )
+
+    # ── Pull Request tools ────────────────────────────────────────────
+
+    async def _handle_list_pull_requests(self, inp: dict) -> str:
+        if not self._github:
+            return "PR tools not available — GITHUB_TOKEN is not configured."
+        return await self._github.list_open_prs(
+            repo=inp["repo"],
+            keyword=inp.get("keyword"),
+        )
+
+    async def _handle_get_pull_request(self, inp: dict) -> str:
+        if not self._github:
+            return "PR tools not available — GITHUB_TOKEN is not configured."
+        return await self._github.get_pr(
+            repo=inp["repo"],
+            pr_number=inp["pr_number"],
+        )
+
+    async def _handle_get_pr_diff(self, inp: dict) -> str:
+        if not self._github:
+            return "PR tools not available — GITHUB_TOKEN is not configured."
+        return await self._github.get_pr_diff(
+            repo=inp["repo"],
+            pr_number=inp["pr_number"],
+            path_filter=inp.get("path_filter"),
+        )
+
+    async def _handle_read_pr_file(self, inp: dict) -> str:
+        if not self._github:
+            return "PR tools not available — GITHUB_TOKEN is not configured."
+        return await self._github.read_pr_file(
+            repo=inp["repo"],
+            pr_number=inp["pr_number"],
+            path=inp["path"],
+        )

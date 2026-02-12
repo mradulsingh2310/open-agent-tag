@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from strike.slack_handler import _format_tool_status, _handle_query, _should_handle_dm
+from strike.handlers.slack import _format_tool_status, _handle_query, _should_handle_dm
 
 BOT_ID = "U1234BOT"
 
@@ -119,7 +119,7 @@ class TestHandleQuery:
         assert "Ask me a question" in say.call_args.kwargs["text"]
         client.chat_postMessage.assert_not_awaited()
 
-    @patch("strike.slack_handler.run_agent", new_callable=AsyncMock)
+    @patch("strike.handlers.slack.run_slack_agent", new_callable=AsyncMock)
     async def test_normal_query(self, mock_run_agent):
         mock_run_agent.return_value = "Here is the answer"
         say, client, config, dispatcher = _make_mocks()
@@ -144,7 +144,7 @@ class TestHandleQuery:
         client.chat_postMessage.assert_awaited_once()
         assert client.chat_postMessage.call_args.kwargs["text"] == "Here is the answer"
 
-    @patch("strike.slack_handler.run_agent", new_callable=AsyncMock)
+    @patch("strike.handlers.slack.run_slack_agent", new_callable=AsyncMock)
     async def test_thread_followup_builds_context(self, mock_run_agent):
         mock_run_agent.return_value = "answer"
         say, client, config, dispatcher = _make_mocks()
@@ -172,7 +172,7 @@ class TestHandleQuery:
         # run_agent should receive thread_context
         assert mock_run_agent.call_args.kwargs["thread_context"] is not None
 
-    @patch("strike.slack_handler.run_agent", new_callable=AsyncMock)
+    @patch("strike.handlers.slack.run_slack_agent", new_callable=AsyncMock)
     async def test_agent_exception_shows_error(self, mock_run_agent):
         mock_run_agent.side_effect = RuntimeError("boom")
         say, client, config, dispatcher = _make_mocks()

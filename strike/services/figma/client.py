@@ -7,8 +7,8 @@ import logging
 
 import aiohttp
 
-from strike.retry import RateLimitError, retry
-from strike.utils.config import Settings
+from strike.common.retry import RateLimitError, retry
+from strike.common.config import Settings
 
 log = logging.getLogger("strike.figma")
 
