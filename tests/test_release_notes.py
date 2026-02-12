@@ -8,9 +8,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from strike.cost_tracker import CostTracker, TrackedAnthropic
+from strike.services.changelog_tools import _filter_diff_files
 from strike.services.release_notes import (
     ReleaseNotesGenerator,
     _build_index_html,
+    _classify_pr_files,
 )
 from strike.utils.config import ChangelogAppConfig, ChangelogConfig
 
@@ -548,3 +550,233 @@ class TestBuildIndexHtml:
         assert "2025-06-14" in html
         assert "2025-06-13" in html
         assert html.index("2025-06-15") < html.index("2025-06-14") < html.index("2025-06-13")
+
+
+# ── _classify_pr_files ────────────────────────────────────────────────
+
+
+ALL_APP_PATHS = {
+    "Athena": ["apps/athena/**"],
+    "Apollo": ["apps/apollo/**"],
+}
+
+
+class TestClassifyPrFiles:
+    def test_this_app_only(self):
+        files = ["apps/athena/src/index.ts"]
+        this, other, shared = _classify_pr_files(
+            files, ALL_APP_PATHS["Athena"], ALL_APP_PATHS, "Athena",
+        )
+        assert this is True
+        assert other is False
+        assert shared is False
+
+    def test_other_app_only(self):
+        files = ["apps/apollo/src/main.ts"]
+        this, other, shared = _classify_pr_files(
+            files, ALL_APP_PATHS["Athena"], ALL_APP_PATHS, "Athena",
+        )
+        assert this is False
+        assert other is True
+        assert shared is False
+
+    def test_shared_only(self):
+        files = ["packages/utils/helper.ts", "package.json"]
+        this, other, shared = _classify_pr_files(
+            files, ALL_APP_PATHS["Athena"], ALL_APP_PATHS, "Athena",
+        )
+        assert this is False
+        assert other is False
+        assert shared is True
+
+    def test_all_three_mixed(self):
+        files = [
+            "apps/athena/src/index.ts",
+            "apps/apollo/src/main.ts",
+            "packages/shared/lib.ts",
+        ]
+        this, other, shared = _classify_pr_files(
+            files, ALL_APP_PATHS["Athena"], ALL_APP_PATHS, "Athena",
+        )
+        assert this is True
+        assert other is True
+        assert shared is True
+
+    def test_this_app_plus_shared(self):
+        files = ["apps/athena/src/page.tsx", "packages/ui/button.tsx"]
+        this, other, shared = _classify_pr_files(
+            files, ALL_APP_PATHS["Athena"], ALL_APP_PATHS, "Athena",
+        )
+        assert this is True
+        assert other is False
+        assert shared is True
+
+    def test_other_app_plus_shared(self):
+        files = ["apps/apollo/src/page.tsx", "packages/ui/button.tsx"]
+        this, other, shared = _classify_pr_files(
+            files, ALL_APP_PATHS["Athena"], ALL_APP_PATHS, "Athena",
+        )
+        assert this is False
+        assert other is True
+        assert shared is True
+
+
+# ── _filter_prs_for_app (integration) ────────────────────────────────
+
+
+def _make_repo_with_apps() -> tuple:
+    """Set up a generator with Athena+Apollo monorepo config."""
+    gen = _make_generator()
+
+    athena = ChangelogAppConfig(
+        name="Athena",
+        staging_workflow="athena-promote-staging.yaml",
+        paths=["apps/athena/**"],
+    )
+    apollo = ChangelogAppConfig(
+        name="Apollo",
+        staging_workflow="apollo-promote-staging.yaml",
+        paths=["apps/apollo/**"],
+    )
+    repo = MagicMock()
+    repo.name = "UI Monorepo"
+    repo.changelog = ChangelogConfig(enabled=True, apps=[athena, apollo])
+    gen._config.repos = [repo]
+    return gen
+
+
+@pytest.mark.asyncio
+class TestFilterPrsForApp:
+    async def test_pr_touching_only_this_app_included(self):
+        gen = _make_repo_with_apps()
+        gen._github.get_pr_files_list = AsyncMock(return_value=[
+            {"filename": "apps/athena/src/index.ts"},
+        ])
+        prs = [{"number": 1}]
+
+        result = await gen._filter_prs_for_app("UI Monorepo", "Athena", prs)
+        assert len(result) == 1
+
+    async def test_pr_touching_only_other_app_excluded(self):
+        gen = _make_repo_with_apps()
+        gen._github.get_pr_files_list = AsyncMock(return_value=[
+            {"filename": "apps/apollo/src/main.ts"},
+        ])
+        prs = [{"number": 1}]
+
+        result = await gen._filter_prs_for_app("UI Monorepo", "Athena", prs)
+        assert len(result) == 0
+
+    async def test_pr_touching_only_shared_included(self):
+        gen = _make_repo_with_apps()
+        gen._github.get_pr_files_list = AsyncMock(return_value=[
+            {"filename": "packages/utils/helper.ts"},
+            {"filename": "package.json"},
+        ])
+        prs = [{"number": 1}]
+
+        result = await gen._filter_prs_for_app("UI Monorepo", "Athena", prs)
+        assert len(result) == 1
+
+    async def test_pr_touching_other_app_plus_shared_excluded(self):
+        """Key fix: Apollo PR that also touches shared packages is excluded from Athena."""
+        gen = _make_repo_with_apps()
+        gen._github.get_pr_files_list = AsyncMock(return_value=[
+            {"filename": "apps/apollo/src/feature.ts"},
+            {"filename": "packages/shared/utils.ts"},
+        ])
+        prs = [{"number": 1}]
+
+        result = await gen._filter_prs_for_app("UI Monorepo", "Athena", prs)
+        assert len(result) == 0
+
+    async def test_pr_touching_both_apps_included(self):
+        gen = _make_repo_with_apps()
+        gen._github.get_pr_files_list = AsyncMock(return_value=[
+            {"filename": "apps/athena/src/shared.ts"},
+            {"filename": "apps/apollo/src/shared.ts"},
+        ])
+        prs = [{"number": 1}]
+
+        result = await gen._filter_prs_for_app("UI Monorepo", "Athena", prs)
+        assert len(result) == 1
+
+    async def test_no_paths_configured_returns_all(self):
+        gen = _make_generator()
+        # No paths on the app config
+        app = ChangelogAppConfig(name="Athena", staging_workflow="x.yaml", paths=[])
+        repo = MagicMock()
+        repo.name = "UI Monorepo"
+        repo.changelog = ChangelogConfig(enabled=True, apps=[app])
+        gen._config.repos = [repo]
+
+        prs = [{"number": 1}, {"number": 2}, {"number": 3}]
+        result = await gen._filter_prs_for_app("UI Monorepo", "Athena", prs)
+        assert len(result) == 3
+
+    async def test_mixed_batch_correct_subset(self):
+        gen = _make_repo_with_apps()
+
+        async def files_for_pr(repo, pr_num):
+            if pr_num == 1:
+                return [{"filename": "apps/athena/src/a.ts"}]
+            elif pr_num == 2:
+                return [{"filename": "apps/apollo/src/b.ts"}]
+            elif pr_num == 3:
+                return [{"filename": "packages/shared/c.ts"}]
+            elif pr_num == 4:
+                return [
+                    {"filename": "apps/apollo/src/d.ts"},
+                    {"filename": "packages/shared/e.ts"},
+                ]
+            return []
+
+        gen._github.get_pr_files_list = AsyncMock(side_effect=files_for_pr)
+        prs = [{"number": i} for i in range(1, 5)]
+
+        result = await gen._filter_prs_for_app("UI Monorepo", "Athena", prs)
+        # PR 1 (Athena) ✓, PR 2 (Apollo) ✗, PR 3 (shared) ✓, PR 4 (Apollo+shared) ✗
+        assert [pr["number"] for pr in result] == [1, 3]
+
+
+# ── _filter_diff_files ────────────────────────────────────────────────
+
+
+class TestDiffFiltering:
+    def test_filters_other_app_keeps_shared(self):
+        files = [
+            {"filename": "apps/athena/src/page.tsx", "status": "modified", "patch": "+x"},
+            {"filename": "apps/apollo/src/main.ts", "status": "modified", "patch": "+y"},
+            {"filename": "packages/ui/button.tsx", "status": "modified", "patch": "+z"},
+            {"filename": "package.json", "status": "modified", "patch": "+w"},
+        ]
+        result = _filter_diff_files(
+            files,
+            app_paths=["apps/athena/**"],
+            all_app_paths=ALL_APP_PATHS,
+        )
+        names = [f["filename"] for f in result]
+        assert "apps/athena/src/page.tsx" in names
+        assert "packages/ui/button.tsx" in names
+        assert "package.json" in names
+        assert "apps/apollo/src/main.ts" not in names
+
+    def test_no_app_paths_returns_all(self):
+        files = [
+            {"filename": "src/main.ts", "status": "modified", "patch": "+a"},
+            {"filename": "tests/test.ts", "status": "added", "patch": "+b"},
+        ]
+        result = _filter_diff_files(files, app_paths=[], all_app_paths={})
+        assert len(result) == 2
+
+    def test_all_files_from_other_app_returns_empty(self):
+        files = [
+            {"filename": "apps/apollo/src/x.ts", "status": "modified", "patch": "+a"},
+            {"filename": "apps/apollo/src/y.ts", "status": "modified", "patch": "+b"},
+        ]
+        result = _filter_diff_files(
+            files,
+            app_paths=["apps/athena/**"],
+            all_app_paths=ALL_APP_PATHS,
+        )
+        assert len(result) == 0

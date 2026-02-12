@@ -23,10 +23,14 @@ repos:
           staging_workflow: "athena-promote-staging.yaml"
           staging_url: "https://athena.staging.accoladehq.com/"
           in_depth_testing: true
+          paths:
+            - "apps/athena/**"
         - name: Apollo
           staging_workflow: "apollo-promote-staging.yaml"
           staging_url: "https://apollo.staging.accoladehq.com/"
           in_depth_testing: true
+          paths:
+            - "apps/apollo/**"
   - name: Iris
     url: https://github.com/dealmeridian/iris.git
     branch: main

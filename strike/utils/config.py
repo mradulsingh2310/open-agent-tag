@@ -20,6 +20,7 @@ class ChangelogAppConfig:
     staging_workflow: str
     staging_url: str = ""
     in_depth_testing: bool = False
+    paths: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -112,6 +113,7 @@ def load_config() -> Settings:
                     staging_workflow=a["staging_workflow"],
                     staging_url=a.get("staging_url", ""),
                     in_depth_testing=a.get("in_depth_testing", False),
+                    paths=a.get("paths", []),
                 )
                 for a in cl_raw.get("apps", [])
             ]

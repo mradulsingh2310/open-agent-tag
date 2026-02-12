@@ -33,6 +33,38 @@ MAX_PRS_TO_PROCESS = 30
 _TRIAGE_CHUNK_SIZE = 20
 
 
+def _classify_pr_files(
+    filenames: list[str],
+    app_paths: list[str],
+    all_app_paths: dict[str, list[str]],
+    app_name: str,
+) -> tuple[bool, bool, bool]:
+    """Classify a PR's files relative to *app_name*.
+
+    Returns (touches_this_app, touches_other_app, has_shared_files).
+    A file is "shared" if it matches no app's paths.
+    """
+    touches_this = False
+    touches_other = False
+    has_shared = False
+
+    for fname in filenames:
+        matched_this = any(fnmatch.fnmatch(fname, p) for p in app_paths)
+        matched_any_other = any(
+            any(fnmatch.fnmatch(fname, p) for p in paths)
+            for name, paths in all_app_paths.items()
+            if name != app_name
+        )
+        if matched_this:
+            touches_this = True
+        elif matched_any_other:
+            touches_other = True
+        else:
+            has_shared = True
+
+    return touches_this, touches_other, has_shared
+
+
 def _build_index_html(
     existing_html: str, entry_date: str, title: str, url: str, tag: str,
 ) -> str:
@@ -76,7 +108,6 @@ class ReleaseNotesGenerator:
         self._github = github_client
         self._confluence = confluence_client
         self._agent_dispatcher = agent_dispatcher
-        self._workflow_paths_cache: dict[str, list[str]] = {}
 
     def _find_repo_config(self, repo_name: str) -> RepoConfig | None:
         for r in self._config.repos:
@@ -183,49 +214,48 @@ class ReleaseNotesGenerator:
 
     # ── PR filtering (monorepo) ──────────────────────────────────────
 
+    def _get_app_paths(self, repo_name: str, app_name: str) -> list[str]:
+        """Get the configured file-path globs for a monorepo app."""
+        repo_config = self._find_repo_config(repo_name)
+        if not repo_config or not repo_config.changelog:
+            return []
+        for a in repo_config.changelog.apps:
+            if a.name == app_name:
+                return a.paths
+        return []
+
+    def _get_all_app_paths(self, repo_name: str) -> dict[str, list[str]]:
+        """Return {app_name: paths} for every app in the repo's changelog config."""
+        repo_config = self._find_repo_config(repo_name)
+        if not repo_config or not repo_config.changelog:
+            return {}
+        return {a.name: a.paths for a in repo_config.changelog.apps if a.paths}
+
     async def _filter_prs_for_app(
         self, repo_name: str, app_name: str, prs: list[dict],
     ) -> list[dict]:
-        """Filter PRs to only those touching the app's file paths (for monorepos)."""
-        paths = await self._get_app_paths(repo_name, app_name)
-        if not paths:
-            log.warning("No paths found for app %s — returning all PRs unfiltered", app_name)
+        """Filter PRs to only those relevant to *app_name* using three-way classification."""
+        app_paths = self._get_app_paths(repo_name, app_name)
+        if not app_paths:
+            log.warning("No paths configured for app %s — returning all PRs unfiltered", app_name)
             return prs
+
+        all_app_paths = self._get_all_app_paths(repo_name)
 
         filtered = []
         for pr in prs:
             pr_files = await self._github.get_pr_files_list(repo_name, pr["number"])
-            for f in pr_files:
-                if any(fnmatch.fnmatch(f["filename"], p) for p in paths):
-                    filtered.append(pr)
-                    break
+            filenames = [f["filename"] for f in pr_files]
+            touches_this, touches_other, _ = _classify_pr_files(
+                filenames, app_paths, all_app_paths, app_name,
+            )
+            if touches_this:
+                filtered.append(pr)
+            elif not touches_other:
+                # Shared-only PR (no app-specific files) — include for all apps
+                filtered.append(pr)
+            # else: touches another app but not this one — exclude
         return filtered
-
-    async def _get_app_paths(self, repo_name: str, app_name: str) -> list[str]:
-        """Get the file paths for a monorepo app from its PR workflow file."""
-        cache_key = f"{repo_name}:{app_name}"
-        if cache_key in self._workflow_paths_cache:
-            return self._workflow_paths_cache[cache_key]
-
-        repo_config = self._find_repo_config(repo_name)
-        if not repo_config or not repo_config.changelog:
-            return []
-
-        app_config = None
-        for a in repo_config.changelog.apps:
-            if a.name == app_name:
-                app_config = a
-                break
-        if not app_config:
-            return []
-
-        pr_workflow = re.sub(
-            r"-promote-staging\.(ya?ml)$", r"-pr.\1", app_config.staging_workflow,
-        )
-        paths = await self._github.get_workflow_file_paths(repo_name, pr_workflow)
-        self._workflow_paths_cache[cache_key] = paths
-        log.info("Resolved paths for %s/%s from %s: %d patterns", repo_name, app_name, pr_workflow, len(paths))
-        return paths
 
     # ── Phase 1: Triage ──────────────────────────────────────────────
 
@@ -320,6 +350,10 @@ class ReleaseNotesGenerator:
     ) -> str:
         """Run the Sonnet agent loop with tools to generate release notes."""
         tracker.set_phase("generation")
+        # Compute path context for monorepo filtering
+        app_paths = self._get_app_paths(repo_name, display_name)
+        all_app_paths = self._get_all_app_paths(repo_name)
+
         # Build tool dispatcher
         changelog_dispatcher = ChangelogToolDispatcher(
             github_client=self._github,
@@ -327,6 +361,8 @@ class ReleaseNotesGenerator:
             config=self._config,
             agent_dispatcher=self._agent_dispatcher,
             parent_tracker=tracker,
+            app_paths=app_paths,
+            all_app_paths=all_app_paths,
         ) if self._agent_dispatcher else None
 
         system = self._build_system_prompt(app_config)
