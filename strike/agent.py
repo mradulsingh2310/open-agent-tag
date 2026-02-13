@@ -14,8 +14,24 @@ from strike.prompts.builder import build_system_prompt
 from strike.tools import TOOL_SCHEMAS, ToolDispatcher
 from strike.common.config import Settings
 
+try:
+    import mlflow
+
+    HAS_MLFLOW = True
+except ImportError:
+    HAS_MLFLOW = False
+
 log = logging.getLogger("strike.agent")
 
+
+def _trace_decorator(func):
+    """Apply @mlflow.trace if available, otherwise return function unchanged."""
+    if HAS_MLFLOW:
+        return mlflow.trace(func)
+    return func
+
+
+@_trace_decorator
 async def run_agent(
     query: str,
     config: Settings,
@@ -62,7 +78,9 @@ async def run_agent(
 
     try:
         for round_num in range(1, effective_max_rounds + 1):
-            model = config.claude_vision_model if use_vision_model else config.claude_model
+            model = (
+                config.claude_vision_model if use_vision_model else config.claude_model
+            )
             log.info("Agent round %d (model: %s)", round_num, model)
             use_vision_model = False  # reset after use
 

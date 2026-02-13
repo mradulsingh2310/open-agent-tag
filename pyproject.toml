@@ -22,6 +22,7 @@ dependencies = [
     "opentelemetry-sdk>=1.25.0",
     "opentelemetry-exporter-otlp>=1.25.0",
     "opentelemetry-instrumentation-logging>=0.46b0",
+    "mlflow[databricks]>=2.20.0",
 ]
 
 [project.optional-dependencies]

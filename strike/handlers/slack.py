@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import logging
 import re
+import time
+from collections import OrderedDict
 from typing import Any
 
 from slack_bolt.adapter.socket_mode.async_handler import AsyncSocketModeHandler
@@ -16,6 +18,24 @@ from strike.common.config import Settings
 
 log = logging.getLogger("strike.slack")
 
+_PROCESSED_EVENTS: OrderedDict[str, float] = OrderedDict()
+_TTL_SECONDS = 300
+
+
+def _is_already_processed(event_ts: str) -> bool:
+    now = time.time()
+
+    expired = [ts for ts, t in _PROCESSED_EVENTS.items() if now - t > _TTL_SECONDS]
+    for ts in expired:
+        del _PROCESSED_EVENTS[ts]
+
+    if event_ts in _PROCESSED_EVENTS:
+        return True
+
+    _PROCESSED_EVENTS[event_ts] = now
+    return False
+
+
 # Regex to strip <@BOT_ID> mentions from the message text
 _MENTION_RE = re.compile(r"<@[A-Z0-9]+>\s*")
 
@@ -24,7 +44,7 @@ _MENTION_RE = re.compile(r"<@[A-Z0-9]+>\s*")
 # Slack recommends ≤4,000 chars for best rendering.
 #
 # Delivery tiers (based on character count):
-_SHORT_LIMIT = 4_000   # Single message — within Slack's recommended limit
+_SHORT_LIMIT = 4_000  # Single message — within Slack's recommended limit
 _MEDIUM_LIMIT = 30_000  # Split into thread replies
 # Above _MEDIUM_LIMIT → upload as file
 _SLACK_CHAR_LIMIT = 40_000  # Slack's hard cap per message
@@ -33,10 +53,10 @@ _SLACK_CHAR_LIMIT = 40_000  # Slack's hard cap per message
 # Order matters: we prefer splitting at headings > bullet/numbered items > paragraphs > sentences.
 _POINT_RE = re.compile(
     r"\n(?="
-    r"#{1,6}\s"       # markdown headings
-    r"|\d+[\.\)]\s"   # numbered list items: "1. " or "1) "
-    r"|[-*+]\s"       # bullet list items
-    r"|\n"            # paragraph break (blank line)
+    r"#{1,6}\s"  # markdown headings
+    r"|\d+[\.\)]\s"  # numbered list items: "1. " or "1) "
+    r"|[-*+]\s"  # bullet list items
+    r"|\n"  # paragraph break (blank line)
     r")"
 )
 
@@ -213,6 +233,8 @@ async def start_slack(
     # Register app_mention BEFORE message so it takes priority
     @app.event("app_mention")
     async def handle_mention(event: dict[str, Any], say, client) -> None:
+        if _is_already_processed(event.get("ts", "")):
+            return
         raw_text = event.get("text", "")
         user_query = _MENTION_RE.sub("", raw_text).strip()
         await _handle_query(
@@ -229,6 +251,8 @@ async def start_slack(
 
     @app.event("message")
     async def handle_dm(event: dict[str, Any], say, client) -> None:
+        if _is_already_processed(event.get("ts", "")):
+            return
         if not _should_handle_dm(event, bot_user_id):
             return
         raw_text = event.get("text", "")
@@ -251,9 +275,8 @@ async def start_slack(
 
 # ── Delivery logic ─────────────────────────────────────────────────────
 
-async def _deliver_response(
-    client, channel: str, thread_ts: str, answer: str
-) -> None:
+
+async def _deliver_response(client, channel: str, thread_ts: str, answer: str) -> None:
     """Pick the right delivery tier and send the response.
 
     Slack counts characters with len(text). Hard cap is 40,000 chars.
@@ -263,9 +286,7 @@ async def _deliver_response(
 
     if length <= _SHORT_LIMIT:
         # Tier 1 — single message (≤4k chars, within Slack's recommended limit)
-        await client.chat_postMessage(
-            channel=channel, thread_ts=thread_ts, text=answer
-        )
+        await client.chat_postMessage(channel=channel, thread_ts=thread_ts, text=answer)
 
     elif length <= _MEDIUM_LIMIT:
         # Tier 2 — split into thread replies at logical boundaries
@@ -292,6 +313,7 @@ async def _deliver_response(
 
 
 # ── Splitting helpers ──────────────────────────────────────────────────
+
 
 def _split_at_points(text: str, max_len: int) -> list[str]:
     """Split *text* into chunks of at most *max_len* characters.
@@ -369,13 +391,12 @@ def _extract_summary(text: str, max_lines: int = 8) -> str:
 
 # ── Thread context ─────────────────────────────────────────────────────
 
+
 async def _build_thread_context(
     client, channel: str, thread_ts: str, bot_user_id: str | None
 ) -> list[dict[str, str]]:
     """Fetch thread history and build conversation context for the agent."""
-    result = await client.conversations_replies(
-        channel=channel, ts=thread_ts, limit=50
-    )
+    result = await client.conversations_replies(channel=channel, ts=thread_ts, limit=50)
     messages = result.get("messages", [])
 
     context = []
