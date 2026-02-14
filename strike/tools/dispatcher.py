@@ -6,6 +6,7 @@ import logging
 import time
 from typing import Any
 
+from strike.common.retry import retry
 from strike.infra.telemetry import get_instruments
 
 log = logging.getLogger("strike.tools")
@@ -14,14 +15,25 @@ log = logging.getLogger("strike.tools")
 class ToolDispatcher:
     """Routes tool calls to the appropriate service."""
 
-    def __init__(self, *, repo_manager, confluence_client, figma_client, memory, github_client=None):
+    def __init__(
+        self,
+        *,
+        repo_manager,
+        confluence_client,
+        figma_client,
+        memory,
+        github_client=None,
+    ):
         self._repo_manager = repo_manager
         self._confluence = confluence_client
         self._figma = figma_client
         self._memory = memory
         self._github = github_client
 
-    async def dispatch(self, tool_name: str, tool_input: dict[str, Any]) -> str | list[dict]:
+    @retry(max_retries=3, soft_fail=True)
+    async def dispatch(
+        self, tool_name: str, tool_input: dict[str, Any]
+    ) -> str | list[dict]:
         instruments = get_instruments()
         attrs = {"tool_name": tool_name}
 
@@ -34,9 +46,6 @@ class ToolDispatcher:
             if not handler:
                 return f"Unknown tool: {tool_name}"
             return await handler(tool_input)
-        except Exception as e:
-            log.exception("Tool %s failed", tool_name)
-            return f"Error executing {tool_name}: {e}"
         finally:
             if instruments["tool_duration"]:
                 elapsed_ms = (time.monotonic() - start) * 1000

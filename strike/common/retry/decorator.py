@@ -14,7 +14,9 @@ log = logging.getLogger("strike.retry")
 class RateLimitError(Exception):
     """Raised when an HTTP 429 is received. Carries the server's retry-after hint."""
 
-    def __init__(self, message: str = "Rate limited", retry_after: float | None = None) -> None:
+    def __init__(
+        self, message: str = "Rate limited", retry_after: float | None = None
+    ) -> None:
         super().__init__(message)
         self.retry_after = retry_after
 
@@ -23,6 +25,7 @@ def retry(
     max_retries: int = 3,
     backoff_base: float = 2.0,
     exclude: list[type[BaseException]] | None = None,
+    soft_fail: bool = False,
 ) -> Callable:
     """Decorator that retries on failure with exponential backoff.
 
@@ -30,6 +33,7 @@ def retry(
     - Retries on all exceptions except those in *exclude*.
     - For ``RateLimitError`` the decorator sleeps for ``retry_after`` seconds
       (if provided) instead of using exponential backoff.
+    - If ``soft_fail=True``, returns an error string instead of raising after all retries exhausted.
     """
     excluded = tuple(exclude) if exclude else ()
 
@@ -50,9 +54,15 @@ def retry(
                             delay = _pick_delay(exc, attempt, backoff_base)
                             log.warning(
                                 "Retry %d/%d for %s after %s — sleeping %.1fs",
-                                attempt + 1, max_retries, fn.__name__, exc, delay,
+                                attempt + 1,
+                                max_retries,
+                                fn.__name__,
+                                exc,
+                                delay,
                             )
                             await asyncio.sleep(delay)
+                if soft_fail:
+                    return f"Error after {max_retries} retries: {last_exc}"
                 raise last_exc  # type: ignore[misc]
 
             return async_wrapper
@@ -72,9 +82,15 @@ def retry(
                             delay = _pick_delay(exc, attempt, backoff_base)
                             log.warning(
                                 "Retry %d/%d for %s after %s — sleeping %.1fs",
-                                attempt + 1, max_retries, fn.__name__, exc, delay,
+                                attempt + 1,
+                                max_retries,
+                                fn.__name__,
+                                exc,
+                                delay,
                             )
                             time.sleep(delay)
+                if soft_fail:
+                    return f"Error after {max_retries} retries: {last_exc}"
                 raise last_exc  # type: ignore[misc]
 
             return sync_wrapper

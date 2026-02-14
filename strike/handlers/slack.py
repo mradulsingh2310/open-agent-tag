@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import time
@@ -13,6 +14,8 @@ from slack_bolt.async_app import AsyncApp
 
 from strike.agents.slack import run_slack_agent
 from strike.common.cost import CostTracker
+from strike.common.models import QueuedMessage
+from strike.common.session import get_session_manager
 from strike.tools import ToolDispatcher
 from strike.common.config import Settings
 
@@ -20,6 +23,10 @@ log = logging.getLogger("strike.slack")
 
 _PROCESSED_EVENTS: OrderedDict[str, float] = OrderedDict()
 _TTL_SECONDS = 300
+
+_HOURGLASS_REACTION = "hourglass_flowing_sand"
+_AGENT_MAX_RETRIES = 3
+_AGENT_BACKOFF_BASE = 2.0
 
 
 def _is_already_processed(event_ts: str) -> bool:
@@ -36,27 +43,18 @@ def _is_already_processed(event_ts: str) -> bool:
     return False
 
 
-# Regex to strip <@BOT_ID> mentions from the message text
 _MENTION_RE = re.compile(r"<@[A-Z0-9]+>\s*")
 
-# ── Slack character limits ─────────────────────────────────────────────
-# Slack counts characters via len(text), hard cap is 40,000.
-# Slack recommends ≤4,000 chars for best rendering.
-#
-# Delivery tiers (based on character count):
-_SHORT_LIMIT = 4_000  # Single message — within Slack's recommended limit
-_MEDIUM_LIMIT = 30_000  # Split into thread replies
-# Above _MEDIUM_LIMIT → upload as file
-_SLACK_CHAR_LIMIT = 40_000  # Slack's hard cap per message
+_SHORT_LIMIT = 4_000
+_MEDIUM_LIMIT = 30_000
+_SLACK_CHAR_LIMIT = 40_000
 
-# Patterns that mark the start of a logical "point" or section.
-# Order matters: we prefer splitting at headings > bullet/numbered items > paragraphs > sentences.
 _POINT_RE = re.compile(
     r"\n(?="
-    r"#{1,6}\s"  # markdown headings
-    r"|\d+[\.\)]\s"  # numbered list items: "1. " or "1) "
-    r"|[-*+]\s"  # bullet list items
-    r"|\n"  # paragraph break (blank line)
+    r"#{1,6}\s"
+    r"|\d+[\.\)]\s"
+    r"|[-*+]\s"
+    r"|\n"
     r")"
 )
 
@@ -141,7 +139,6 @@ def _should_handle_dm(event: dict[str, Any], bot_user_id: str) -> bool:
         return False
     if event.get("bot_id") or event.get("subtype"):
         return False
-    # Skip messages with @mention — app_mention handler covers those
     if f"<@{bot_user_id}>" in event.get("text", ""):
         return False
     return True
@@ -167,43 +164,148 @@ async def _handle_query(
         )
         return
 
-    # Show native Slack spinner
-    await _set_status(client, channel, thread_ts, "is thinking...")
+    session_manager = get_session_manager()
 
-    async def on_tool_call(tool_calls: list[tuple[str, dict]]) -> None:
-        name, inp = tool_calls[0]
-        status = _format_tool_status(name, inp)
-        await _set_status(client, channel, thread_ts, status)
-
-    try:
-        # Build thread context for follow-ups
-        thread_context = None
-        if thread_ts != ts:
-            thread_context = await _build_thread_context(
-                client, channel, thread_ts, bot_user_id=bot_user_id
-            )
-
-        tracker = CostTracker("slack_agent")
-        answer = await run_slack_agent(
-            query=user_query,
-            config=config,
-            dispatcher=dispatcher,
-            thread_context=thread_context,
-            on_tool_call=on_tool_call,
-            cost_tracker=tracker,
+    if await session_manager.is_active(thread_ts):
+        await _enqueue_message(
+            session_manager=session_manager,
+            user_query=user_query,
+            channel=channel,
+            ts=ts,
+            thread_ts=thread_ts,
+            user_id=bot_user_id or "",
+            client=client,
         )
-        tracker.log_summary()
+        return
 
-        await _deliver_response(client, channel, thread_ts, answer)
-
-    except Exception:
-        log.exception("Agent failed for query: %s", user_query)
-        await _set_status(client, channel, thread_ts, "")
-        await client.chat_postMessage(
+    task = asyncio.create_task(
+        _run_agent_session(
+            user_query=user_query,
             channel=channel,
             thread_ts=thread_ts,
-            text=":warning: Sorry, I hit an error while searching. Please try again.",
+            bot_user_id=bot_user_id,
+            config=config,
+            dispatcher=dispatcher,
+            client=client,
+            session_manager=session_manager,
         )
+    )
+    session_manager.register_session(thread_ts, task)
+
+
+async def _enqueue_message(
+    *,
+    session_manager,
+    user_query: str,
+    channel: str,
+    ts: str,
+    thread_ts: str,
+    user_id: str,
+    client,
+) -> None:
+    queued_msg = QueuedMessage(
+        text=user_query,
+        user_id=user_id,
+        ts=ts,
+        channel=channel,
+    )
+    queue_size = await session_manager.enqueue(thread_ts, queued_msg)
+
+    try:
+        await client.reactions_add(
+            channel=channel,
+            timestamp=ts,
+            name=_HOURGLASS_REACTION,
+        )
+    except Exception:
+        log.debug("Failed to add hourglass reaction")
+
+    try:
+        await client.chat_postEphemeral(
+            channel=channel,
+            user=user_id,
+            text=f"Message queued (position: {queue_size})",
+        )
+    except Exception:
+        log.debug("Failed to post ephemeral confirmation")
+
+
+async def _run_agent_session(
+    *,
+    user_query: str,
+    channel: str,
+    thread_ts: str,
+    bot_user_id: str | None,
+    config: Settings,
+    dispatcher: ToolDispatcher,
+    client,
+    session_manager,
+) -> None:
+    for attempt in range(_AGENT_MAX_RETRIES + 1):
+        try:
+            checkpoint = await session_manager.load_checkpoint(thread_ts)
+
+            if checkpoint:
+                messages = checkpoint.messages
+                start_round = checkpoint.round_num
+                thread_context = checkpoint.thread_context
+            else:
+                messages = None
+                start_round = 1
+                thread_context = None
+                if thread_ts != thread_ts:
+                    thread_context = await _build_thread_context(
+                        client, channel, thread_ts, bot_user_id=bot_user_id
+                    )
+
+            await _set_status(client, channel, thread_ts, "is thinking...")
+
+            async def on_tool_call(tool_calls: list[tuple[str, dict]]) -> None:
+                name, inp = tool_calls[0]
+                status = _format_tool_status(name, inp)
+                await _set_status(client, channel, thread_ts, status)
+
+            tracker = CostTracker("slack_agent")
+            answer = await run_slack_agent(
+                query=user_query,
+                config=config,
+                dispatcher=dispatcher,
+                thread_context=thread_context,
+                on_tool_call=on_tool_call,
+                cost_tracker=tracker,
+                session_manager=session_manager,
+                thread_ts=thread_ts,
+                client=client,
+                channel=channel,
+                initial_messages=messages,
+                start_round=start_round,
+            )
+            tracker.log_summary()
+
+            await session_manager.clear_checkpoint(thread_ts)
+            await _deliver_response(client, channel, thread_ts, answer)
+            return
+
+        except Exception:
+            log.exception(
+                "Agent failed for query: %s (attempt %d)", user_query, attempt
+            )
+
+            if attempt == _AGENT_MAX_RETRIES:
+                await session_manager.clear_checkpoint(thread_ts)
+                await _set_status(client, channel, thread_ts, "")
+                await client.chat_postMessage(
+                    channel=channel,
+                    thread_ts=thread_ts,
+                    text=":warning: Sorry, I hit an error while searching. Please try again.",
+                )
+                return
+
+            delay = _AGENT_BACKOFF_BASE**attempt
+            await asyncio.sleep(delay)
+
+        finally:
+            await session_manager.unregister_session(thread_ts)
 
 
 async def start_slack(
@@ -218,7 +320,6 @@ async def start_slack(
     """Boot the Slack app and start listening via Socket Mode."""
     app = AsyncApp(token=config.slack_bot_token)
 
-    # Resolve the bot's own user ID so we can detect mentions in DMs
     auth_response = await app.client.auth_test()
     bot_user_id: str = auth_response["user_id"]
 
@@ -230,7 +331,6 @@ async def start_slack(
         github_client=github_client,
     )
 
-    # Register app_mention BEFORE message so it takes priority
     @app.event("app_mention")
     async def handle_mention(event: dict[str, Any], say, client) -> None:
         if _is_already_processed(event.get("ts", "")):
@@ -273,9 +373,6 @@ async def start_slack(
     await handler.start_async()
 
 
-# ── Delivery logic ─────────────────────────────────────────────────────
-
-
 async def _deliver_response(client, channel: str, thread_ts: str, answer: str) -> None:
     """Pick the right delivery tier and send the response.
 
@@ -285,11 +382,9 @@ async def _deliver_response(client, channel: str, thread_ts: str, answer: str) -
     length = len(answer)
 
     if length <= _SHORT_LIMIT:
-        # Tier 1 — single message (≤4k chars, within Slack's recommended limit)
         await client.chat_postMessage(channel=channel, thread_ts=thread_ts, text=answer)
 
     elif length <= _MEDIUM_LIMIT:
-        # Tier 2 — split into thread replies at logical boundaries
         chunks = _split_at_points(answer, _SLACK_CHAR_LIMIT)
         for chunk in chunks:
             await client.chat_postMessage(
@@ -297,7 +392,6 @@ async def _deliver_response(client, channel: str, thread_ts: str, answer: str) -
             )
 
     else:
-        # Tier 3 — upload full response as a file
         summary = _extract_summary(answer)
         await client.chat_postMessage(
             channel=channel, thread_ts=thread_ts, text=summary
@@ -310,9 +404,6 @@ async def _deliver_response(client, channel: str, thread_ts: str, answer: str) -
             title="Full response",
             initial_comment=":page_facing_up: Full response attached below.",
         )
-
-
-# ── Splitting helpers ──────────────────────────────────────────────────
 
 
 def _split_at_points(text: str, max_len: int) -> list[str]:
@@ -344,31 +435,24 @@ def _find_split_point(text: str, max_len: int) -> int:
     """Find the best position to split *text* within *max_len* chars."""
     window = text[:max_len]
 
-    # 1. Try splitting at the last point/section boundary.
-    #    _POINT_RE matches \n followed by a heading, bullet, number, or blank line.
     best = -1
     for m in _POINT_RE.finditer(window):
         best = m.start()
     if best > 0:
         return best
 
-    # 2. Last paragraph break (double newline).
     pos = window.rfind("\n\n")
     if pos > 0:
         return pos
 
-    # 3. Last sentence ending.
-    #    Look for ". " or ".\n" — avoids splitting inside "e.g." by preferring late matches.
     pos = max(window.rfind(". "), window.rfind(".\n"))
     if pos > 0:
-        return pos + 1  # include the period in the first chunk
+        return pos + 1
 
-    # 4. Last word boundary.
     pos = window.rfind(" ")
     if pos > 0:
         return pos
 
-    # 5. Hard cut (shouldn't happen with normal text).
     return max_len
 
 
@@ -387,9 +471,6 @@ def _extract_summary(text: str, max_lines: int = 8) -> str:
     if len(text) > len(summary):
         summary += "\n\n:point_down: _See the full response in the attached file._"
     return summary
-
-
-# ── Thread context ─────────────────────────────────────────────────────
 
 
 async def _build_thread_context(

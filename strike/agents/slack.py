@@ -6,15 +6,31 @@ import asyncio
 import logging
 import time
 from collections.abc import Awaitable, Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from strike.agents.base import AgentBase
 from strike.common.cost import CostTracker
+from strike.common.models import AgentCheckpoint, QueuedMessage
+from strike.common.session import AgentSessionManager
 from strike.prompts.builder import build_system_prompt
 from strike.tools import TOOL_SCHEMAS, ToolDispatcher
 from strike.common.config import Settings
 
+if TYPE_CHECKING:
+    pass
+
 log = logging.getLogger("strike.agents.slack")
+
+
+def _format_queued_messages(messages: list[QueuedMessage]) -> str:
+    if len(messages) == 1:
+        return f"[NEW MESSAGE from user: {messages[0].text}]"
+
+    lines = [f"[{len(messages)} NEW MESSAGES from user:]"]
+    for i, msg in enumerate(messages, 1):
+        lines.append(f"  {i}. {msg.text}")
+    return "\n".join(lines)
+
 
 async def run_slack_agent(
     query: str,
@@ -26,47 +42,39 @@ async def run_slack_agent(
     system_prompt: str | None = None,
     max_rounds: int | None = None,
     cost_tracker: CostTracker | None = None,
+    session_manager: AgentSessionManager | None = None,
+    thread_ts: str | None = None,
+    client: Any = None,
+    channel: str | None = None,
+    initial_messages: list[dict[str, Any]] | None = None,
+    start_round: int = 1,
 ) -> str:
-    """Run the agent loop and return the final text response.
-
-    Args:
-        query: The user's question (with @strike mention stripped).
-        config: Application settings.
-        dispatcher: Tool dispatcher wired to all services.
-        thread_context: Optional previous Q&A pairs from the Slack thread.
-        on_tool_call: Optional async callback invoked with (name, input) pairs
-            before each batch of tool calls is dispatched.
-        tools: Optional subset of tool schemas. Defaults to TOOL_SCHEMAS.
-        system_prompt: Optional custom system prompt. Defaults to build_system_prompt().
-        max_rounds: Optional override for max tool rounds.
-        cost_tracker: Optional cost tracker for aggregating costs.
-
-    Returns:
-        The agent's final text answer (Slack mrkdwn formatted).
-    """
-    # Use AgentBase utilities
     AgentBase.increment_query_counter()
 
     tracker = cost_tracker or CostTracker("agent")
     tracker.set_phase("agent")
-    client = AgentBase.create_tracked_client(config, tracker)
+    tracked_client = AgentBase.create_tracked_client(config, tracker)
     system = system_prompt or build_system_prompt(config)
     effective_tools = tools if tools is not None else TOOL_SCHEMAS
     effective_max_rounds = max_rounds or config.max_tool_rounds
 
-    # Build messages using AgentBase
-    messages = AgentBase.build_messages(query, thread_context)
+    if initial_messages:
+        messages = initial_messages
+    else:
+        messages = AgentBase.build_messages(query, thread_context)
 
     use_vision_model = False
     start_time = time.monotonic()
 
     try:
-        for round_num in range(1, effective_max_rounds + 1):
-            model = config.claude_vision_model if use_vision_model else config.claude_model
+        for round_num in range(start_round, effective_max_rounds + 1):
+            model = (
+                config.claude_vision_model if use_vision_model else config.claude_model
+            )
             log.info("Agent round %d (model: %s)", round_num, model)
-            use_vision_model = False  # reset after use
+            use_vision_model = False
 
-            response = await client.messages.create(
+            response = await tracked_client.messages.create(
                 model=model,
                 max_tokens=4096,
                 system=system,
@@ -74,18 +82,14 @@ async def run_slack_agent(
                 messages=messages,
             )
 
-            # Check if Claude is done (final text answer)
             if response.stop_reason == "end_turn":
                 AgentBase.emit_metrics(tracker, start_time, round_num)
                 tracker.log_summary()
                 return AgentBase.extract_text(response)
 
-            # Claude wants to use tools
             if response.stop_reason == "tool_use":
-                # Append the full assistant response (text + tool_use blocks)
                 messages.append({"role": "assistant", "content": response.content})
 
-                # Execute all tool calls concurrently
                 tool_blocks = [b for b in response.content if b.type == "tool_use"]
                 for b in tool_blocks:
                     log.info("Tool call: %s(%s)", b.name, b.input)
@@ -106,21 +110,51 @@ async def run_slack_agent(
                     for b, result in zip(tool_blocks, results)
                 ]
 
+                if session_manager and thread_ts:
+                    queued = await session_manager.dequeue_all(thread_ts)
+                    if queued:
+                        if client and channel:
+                            for msg in queued:
+                                try:
+                                    await client.reactions_remove(
+                                        channel=channel,
+                                        timestamp=msg.ts,
+                                        name="hourglass_flowing_sand",
+                                    )
+                                except Exception:
+                                    log.debug(
+                                        "Failed to remove reaction from queued message"
+                                    )
+
+                        queued_content = _format_queued_messages(queued)
+                        tool_results.append(
+                            {
+                                "type": "text",
+                                "text": queued_content,
+                            }
+                        )
+
                 messages.append({"role": "user", "content": tool_results})
 
-                # If any tool returned image content, switch to vision model next round
+                if session_manager and thread_ts:
+                    checkpoint = AgentCheckpoint(
+                        messages=list(messages),
+                        round_num=round_num + 1,
+                        original_query=query,
+                        thread_context=thread_context,
+                    )
+                    await session_manager.save_checkpoint(thread_ts, checkpoint)
+
                 if any(b.name == "fetch_confluence_image" for b in tool_blocks):
                     use_vision_model = True
 
                 continue
 
-            # Unexpected stop reason — return whatever text we have
             log.warning("Unexpected stop_reason: %s", response.stop_reason)
             AgentBase.emit_metrics(tracker, start_time, round_num)
             tracker.log_summary()
             return AgentBase.extract_text(response)
 
-        # Hit max rounds — ask Claude to summarize findings so far (no tools)
         log.warning("Hit max tool rounds (%d)", effective_max_rounds)
         messages.append(
             {
@@ -134,7 +168,7 @@ async def run_slack_agent(
                 ),
             }
         )
-        wrap_up = await client.messages.create(
+        wrap_up = await tracked_client.messages.create(
             model=config.claude_model,
             max_tokens=4096,
             system=system,

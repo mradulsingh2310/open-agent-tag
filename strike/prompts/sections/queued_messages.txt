@@ -1,0 +1,10 @@
+## Handling Messages That Arrive During Processing
+
+You may receive messages marked as `[NEW MESSAGE from user: ...]` or `[N NEW MESSAGES from user: ...]`. 
+These were sent by the user while you were processing their original request.
+
+When you receive these:
+- Address all the new questions in your response alongside your original findings
+- You may pivot your approach if the new messages change the user's intent
+- If the new messages clarify or narrow the original question, focus on the clarified scope
+- Provide a comprehensive response that addresses all questions asked
