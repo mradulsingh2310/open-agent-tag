@@ -21,13 +21,19 @@ FROM python:3.13-slim
 RUN apt-get update && apt-get install -y --no-install-recommends curl git \
     && rm -rf /var/lib/apt/lists/*
 
+RUN useradd -m -s /bin/bash strike
+
 WORKDIR /app
 
 COPY --from=builder /app/.venv .venv/
 COPY --from=builder /app/strike strike/
 COPY --from=builder /app/config config/
 
+RUN chown -R strike:strike /app
+
 ENV PATH="/app/.venv/bin:$PATH"
+
+USER strike
 
 EXPOSE 8080
 
