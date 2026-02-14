@@ -1,8 +1,10 @@
 """Build the system prompt from text files.
 
-Supports both Q&A mode (original) and coding-agent mode (with optional
-plan-mode constraint).  The prompt is assembled by concatenating text
-sections from the ``sections/`` directory.
+Supports both Q&A mode (original) and coding-agent mode.  The prompt is
+assembled by concatenating text sections from the ``sections/`` directory.
+
+Plan-mode text is prepended to the *user message* (not the system prompt)
+so that it can be toggled mid-session without rebuilding options.
 """
 
 from __future__ import annotations
@@ -19,17 +21,11 @@ def _read(name: str) -> str:
     return (_SECTIONS_DIR / name).read_text()
 
 
-def build_system_prompt(
-    config: Settings,
-    *,
-    plan_mode: bool = False,
-) -> str:
+def build_system_prompt(config: Settings) -> str:
     """Assemble the full system prompt.
 
     Args:
         config: Application settings (repos, company name, etc.).
-        plan_mode: If True, append the plan-mode constraint section that
-            forces the agent to present a plan before writing code.
     """
     repo_lines = "\n".join(
         f"  - **{r.name}**: {r.description}" for r in config.repos
@@ -50,7 +46,9 @@ def build_system_prompt(
         _read("git_workflow.txt"),
     ]
 
-    if plan_mode:
-        sections.append(_read("plan_mode.txt"))
-
     return "\n\n".join(sections)
+
+
+def get_plan_mode_prefix() -> str:
+    """Return the plan-mode text to prepend to the user's first message."""
+    return _read("plan_mode.txt")

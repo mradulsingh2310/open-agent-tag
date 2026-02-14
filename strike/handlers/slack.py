@@ -9,19 +9,15 @@ import time
 from collections import OrderedDict
 from typing import Any
 
-from claude_agent_sdk import ClaudeAgentOptions
-from claude_agent_sdk.types import AssistantMessage, TextBlock
 from slack_bolt.adapter.socket_mode.async_handler import AsyncSocketModeHandler
 from slack_bolt.async_app import AsyncApp
 
-from strike.agents.definitions import ALL_SUB_AGENTS
-from strike.agents.sdk_hooks import build_hooks
 from strike.agents.sdk_session import SDKSessionManager
 from strike.common.config import Settings
 from strike.common.flags import MessageFlags, parse_message_flags
 from strike.common.models import QueuedMessage
 from strike.common.session import get_session_manager
-from strike.prompts.builder import build_system_prompt
+from strike.handlers.agent_runner import run_agent_session
 from strike.services.git_ops import GitOpsService
 from strike.services.worktree import WorktreeManager
 from strike.tools.mcp_server import create_strike_mcp_server
@@ -35,30 +31,7 @@ _PROCESSED_EVENTS: OrderedDict[str, float] = OrderedDict()
 _TTL_SECONDS = 300
 
 _HOURGLASS_REACTION = "hourglass_flowing_sand"
-_AGENT_MAX_RETRIES = 3
-_AGENT_BACKOFF_BASE = 2.0
-
 _MENTION_RE = re.compile(r"<@[A-Z0-9]+>\s*")
-
-_SHORT_LIMIT = 4_000
-_MEDIUM_LIMIT = 30_000
-_SLACK_CHAR_LIMIT = 40_000
-
-_POINT_RE = re.compile(
-    r"\n(?="
-    r"#{1,6}\s"
-    r"|\d+[\.\)]\s"
-    r"|[-*+]\s"
-    r"|\n"
-    r")"
-)
-
-# Model alias → full model ID mapping
-_MODEL_ALIASES: dict[str, str] = {
-    "opus": "claude-opus-4-6",
-    "sonnet": "claude-sonnet-4-5-20250929",
-    "haiku": "claude-haiku-4-5-20251001",
-}
 
 # ── Module-level state (initialized via start_slack) ─────────────────
 
@@ -82,21 +55,6 @@ def _is_already_processed(event_ts: str) -> bool:
 
     _PROCESSED_EVENTS[event_ts] = now
     return False
-
-
-# ── Slack status helper ──────────────────────────────────────────────
-
-
-async def _set_status(client, channel: str, thread_ts: str, status: str) -> None:
-    """Set the assistant typing status in a thread."""
-    try:
-        await client.assistant_threads_setStatus(
-            channel_id=channel,
-            thread_ts=thread_ts,
-            status=status,
-        )
-    except Exception:
-        log.debug("assistant.threads.setStatus not supported in this context")
 
 
 # ── DM filter ────────────────────────────────────────────────────────
@@ -151,21 +109,33 @@ async def _handle_query(
         )
         return
 
+    if _sdk_manager is None or _mcp_server is None:
+        log.error("SDK manager not initialized — ignoring query")
+        return
+
     # Parse flags from the message
     flags = parse_message_flags(user_query)
     clean_query = flags.raw_query or user_query
 
+    # Handle --exit-plan: flip plan_mode off on the existing session
+    if flags.exit_plan:
+        session = _sdk_manager.get_session(thread_ts)
+        if session is not None and session.plan_mode:
+            session.plan_mode = False
+            clean_query = "Plan approved. Proceed with implementation.\n\n" + clean_query
+
     task = asyncio.create_task(
-        _run_agent_session(
+        run_agent_session(
             user_query=clean_query,
             flags=flags,
             channel=channel,
             thread_ts=thread_ts,
             bot_user_id=bot_user_id,
             config=config,
-            dispatcher=dispatcher,
             client=client,
             session_manager=session_manager,
+            sdk_manager=_sdk_manager,
+            mcp_server=_mcp_server,
         )
     )
     session_manager.register_session(thread_ts, task)
@@ -206,115 +176,11 @@ async def _enqueue_message(
         log.debug("Failed to post ephemeral confirmation")
 
 
-# ── Agent session (SDK-based) ────────────────────────────────────────
-
-
-def _resolve_model(flags: MessageFlags, config: Settings) -> str:
-    """Resolve the model to use based on flags and config."""
-    if flags.model:
-        return _MODEL_ALIASES.get(flags.model, config.claude_model)
-    return config.claude_model
-
-
-def _build_options(
-    flags: MessageFlags,
-    config: Settings,
-    channel: str,
-    thread_ts: str,
-    client,
-) -> ClaudeAgentOptions:
-    """Build ClaudeAgentOptions for a new SDK session."""
-    model = _resolve_model(flags, config)
-    system_prompt = build_system_prompt(config, plan_mode=flags.plan_mode)
-
-    # Build hooks with Slack status callback
-    async def set_status(status: str) -> None:
-        await _set_status(client, channel, thread_ts, status)
-
-    hooks = build_hooks(set_status=set_status)
-
-    return ClaudeAgentOptions(
-        mcp_servers={"strike": _mcp_server},
-        allowed_tools=[
-            "mcp__strike__*",
-            "Read", "Write", "Edit", "Bash", "Glob", "Grep", "Task",
-        ],
-        permission_mode="bypassPermissions",
-        model=model,
-        system_prompt=system_prompt,
-        hooks=hooks,
-        agents=ALL_SUB_AGENTS,
-    )
-
-
-async def _run_agent_session(
-    *,
-    user_query: str,
-    flags: MessageFlags,
-    channel: str,
-    thread_ts: str,
-    bot_user_id: str | None,
-    config: Settings,
-    dispatcher: ToolDispatcher,
-    client,
-    session_manager,
-) -> None:
-    """Run a query through the Claude Agent SDK session."""
-    for attempt in range(_AGENT_MAX_RETRIES + 1):
-        try:
-            await _set_status(client, channel, thread_ts, "is thinking...")
-
-            # Get or create an SDK session for this thread
-            def options_factory():
-                return _build_options(flags, config, channel, thread_ts, client)
-
-            session = await _sdk_manager.get_or_create(
-                thread_ts, flags, options_factory
-            )
-
-            # Send the query and collect the response
-            response_parts: list[str] = []
-            await session.client.query(user_query)
-            async for msg in session.client.receive_response():
-                if isinstance(msg, AssistantMessage):
-                    for block in msg.content:
-                        if isinstance(block, TextBlock):
-                            response_parts.append(block.text)
-
-            answer = "\n".join(response_parts) if response_parts else ""
-
-            if not answer:
-                answer = "I processed your request but didn't generate a text response. The action may have been completed through tool calls."
-
-            await _deliver_response(client, channel, thread_ts, answer)
-            return
-
-        except Exception:
-            log.exception(
-                "Agent failed for query: %s (attempt %d)", user_query, attempt
-            )
-
-            if attempt == _AGENT_MAX_RETRIES:
-                await _set_status(client, channel, thread_ts, "")
-                await client.chat_postMessage(
-                    channel=channel,
-                    thread_ts=thread_ts,
-                    text=":warning: Sorry, I hit an error while processing your request. Please try again.",
-                )
-                return
-
-            delay = _AGENT_BACKOFF_BASE**attempt
-            await asyncio.sleep(delay)
-
-        finally:
-            await session_manager.unregister_session(thread_ts)
-
-
 # ── Cancel via emoji reaction ────────────────────────────────────────
 
 
 async def _handle_cancel_reaction(event: dict[str, Any], client) -> None:
-    """Handle ❌ reaction to cancel an active session."""
+    """Handle reaction to cancel an active session."""
     item = event.get("item", {})
     channel = item.get("channel", "")
     thread_ts = item.get("ts", "")
@@ -329,10 +195,9 @@ async def _handle_cancel_reaction(event: dict[str, Any], client) -> None:
     if session is None:
         return
 
-    log.info("Cancel requested via ❌ reaction for thread %s", thread_ts)
+    log.info("Cancel requested via reaction for thread %s", thread_ts)
     await _sdk_manager.cancel(thread_ts)
 
-    # Also clean up any worktrees for this task
     if _worktree_manager is not None:
         try:
             await _worktree_manager.cleanup_task(thread_ts)
@@ -447,98 +312,108 @@ async def start_slack(
         if event.get("reaction") == "x":
             await _handle_cancel_reaction(event, client)
 
-    handler = AsyncSocketModeHandler(app, config.slack_app_token)
-    await handler.start_async()
+    # ── Plan mode button actions ─────────────────────────────────
 
+    @app.action("plan_proceed")
+    async def handle_plan_proceed(ack, body, client) -> None:
+        await ack()
+        if _sdk_manager is None or _mcp_server is None:
+            return
+        channel = body["channel"]["id"]
+        thread_ts = body["message"].get("thread_ts") or body["message"]["ts"]
 
-# ── Response delivery (unchanged from original) ──────────────────────
+        session = _sdk_manager.get_session(thread_ts)
+        if session is None:
+            return
 
+        session.plan_mode = False
 
-async def _deliver_response(client, channel: str, thread_ts: str, answer: str) -> None:
-    """Pick the right delivery tier and send the response."""
-    length = len(answer)
-
-    if length <= _SHORT_LIMIT:
-        await client.chat_postMessage(channel=channel, thread_ts=thread_ts, text=answer)
-
-    elif length <= _MEDIUM_LIMIT:
-        chunks = _split_at_points(answer, _SLACK_CHAR_LIMIT)
-        for chunk in chunks:
-            await client.chat_postMessage(
-                channel=channel, thread_ts=thread_ts, text=chunk
-            )
-
-    else:
-        summary = _extract_summary(answer)
         await client.chat_postMessage(
-            channel=channel, thread_ts=thread_ts, text=summary
-        )
-        await client.files_upload_v2(
             channel=channel,
             thread_ts=thread_ts,
-            content=answer,
-            filename="response.md",
-            title="Full response",
-            initial_comment=":page_facing_up: Full response attached below.",
+            text=":white_check_mark: Plan approved. Proceeding with implementation.",
         )
 
+        session_manager = get_session_manager()
+        task = asyncio.create_task(
+            run_agent_session(
+                user_query="Plan approved. Proceed with implementation.",
+                flags=MessageFlags(),
+                channel=channel,
+                thread_ts=thread_ts,
+                bot_user_id=bot_user_id,
+                config=config,
+                client=client,
+                session_manager=session_manager,
+                sdk_manager=_sdk_manager,
+                mcp_server=_mcp_server,
+            )
+        )
+        session_manager.register_session(thread_ts, task)
 
-def _split_at_points(text: str, max_len: int) -> list[str]:
-    """Split text into chunks at logical boundaries."""
-    if len(text) <= max_len:
-        return [text]
+    @app.action("plan_feedback")
+    async def handle_plan_feedback(ack, body, client) -> None:
+        await ack()
+        channel = body["channel"]["id"]
+        user_id = body["user"]["id"]
+        thread_ts = body["message"].get("thread_ts") or body["message"]["ts"]
 
-    chunks: list[str] = []
-    while text:
-        if len(text) <= max_len:
-            chunks.append(text)
-            break
-        split_at = _find_split_point(text, max_len)
-        chunks.append(text[:split_at].rstrip())
-        text = text[split_at:].lstrip("\n")
+        await client.chat_postEphemeral(
+            channel=channel,
+            user=user_id,
+            thread_ts=thread_ts,
+            text="Type your feedback in this thread. I'll revise the plan based on it.",
+        )
 
-    return chunks
+    @app.action("plan_show")
+    async def handle_plan_show(ack, body, client) -> None:
+        await ack()
+        if _sdk_manager is None or _mcp_server is None:
+            return
+        channel = body["channel"]["id"]
+        thread_ts = body["message"].get("thread_ts") or body["message"]["ts"]
 
+        session = _sdk_manager.get_session(thread_ts)
+        if session is None:
+            return
 
-def _find_split_point(text: str, max_len: int) -> int:
-    """Find the best position to split text within max_len chars."""
-    window = text[:max_len]
+        session_manager = get_session_manager()
+        task = asyncio.create_task(
+            run_agent_session(
+                user_query="Present the updated plan incorporating the feedback.",
+                flags=MessageFlags(plan_mode=True),
+                channel=channel,
+                thread_ts=thread_ts,
+                bot_user_id=bot_user_id,
+                config=config,
+                client=client,
+                session_manager=session_manager,
+                sdk_manager=_sdk_manager,
+                mcp_server=_mcp_server,
+            )
+        )
+        session_manager.register_session(thread_ts, task)
 
-    best = -1
-    for m in _POINT_RE.finditer(window):
-        best = m.start()
-    if best > 0:
-        return best
+    @app.action("plan_cancel")
+    async def handle_plan_cancel(ack, body, client) -> None:
+        await ack()
+        channel = body["channel"]["id"]
+        thread_ts = body["message"].get("thread_ts") or body["message"]["ts"]
 
-    pos = window.rfind("\n\n")
-    if pos > 0:
-        return pos
+        if _sdk_manager:
+            await _sdk_manager.cancel(thread_ts)
 
-    pos = max(window.rfind(". "), window.rfind(".\n"))
-    if pos > 0:
-        return pos + 1
+        if _worktree_manager:
+            try:
+                await _worktree_manager.cleanup_task(thread_ts)
+            except Exception:
+                log.warning("Failed to cleanup worktrees for %s", thread_ts, exc_info=True)
 
-    pos = window.rfind(" ")
-    if pos > 0:
-        return pos
+        await client.chat_postMessage(
+            channel=channel,
+            thread_ts=thread_ts,
+            text="Plan cancelled. Session ended.",
+        )
 
-    return max_len
-
-
-def _extract_summary(text: str, max_lines: int = 8) -> str:
-    """Pull the first few meaningful lines as a summary."""
-    lines = text.split("\n")
-    summary_lines: list[str] = []
-    for line in lines:
-        if len(summary_lines) >= max_lines:
-            break
-        stripped = line.strip()
-        if stripped:
-            summary_lines.append(line)
-
-    summary = "\n".join(summary_lines)
-    if len(text) > len(summary):
-        summary += "\n\n:point_down: _See the full response in the attached file._"
-    return summary
-
-
+    handler = AsyncSocketModeHandler(app, config.slack_app_token)
+    await handler.start_async()

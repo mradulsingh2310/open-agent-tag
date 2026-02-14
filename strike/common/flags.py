@@ -16,7 +16,7 @@ VALID_MODELS = {"opus", "sonnet", "haiku"}
 _VALUE_FLAGS = {"--model", "--repo", "--branch", "--pr"}
 
 # Boolean-only flags (no value consumed).
-_BOOL_FLAGS = {"--plan"}
+_BOOL_FLAGS = {"--plan", "--exit-plan"}
 
 
 @dataclass
@@ -24,6 +24,7 @@ class MessageFlags:
     """Parsed flags extracted from a Slack message."""
 
     plan_mode: bool = False
+    exit_plan: bool = False
     model: str | None = None
     repo: str | None = None
     branch: str | None = None
@@ -51,6 +52,8 @@ def parse_message_flags(text: str) -> MessageFlags:
         if token_lower in _BOOL_FLAGS:
             if token_lower == "--plan":
                 flags.plan_mode = True
+            elif token_lower == "--exit-plan":
+                flags.exit_plan = True
             i += 1
             continue
 

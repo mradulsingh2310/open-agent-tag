@@ -7,12 +7,60 @@ for observability purposes without modifying the core agent loop.
 from __future__ import annotations
 
 import logging
-from typing import Any, Callable, Awaitable
+from typing import TYPE_CHECKING, Any, Callable, Awaitable
 
 from claude_agent_sdk import HookMatcher
 from claude_agent_sdk.types import HookInput, HookContext, HookJSONOutput
 
+if TYPE_CHECKING:
+    from strike.agents.sdk_session import SDKSession
+
 log = logging.getLogger("strike.sdk_hooks")
+
+# -- Plan mode: tools blocked until user approves the plan -----------------
+
+_BLOCKED_IN_PLAN_MODE: set[str] = {
+    "Write",
+    "Edit",
+    "Bash",
+    "mcp__strike__create_worktree",
+    "mcp__strike__commit_and_pr",
+}
+
+
+def build_plan_mode_guard(
+    session_holder: list[SDKSession | None],
+) -> Callable:
+    """Return a PreToolUse hook that blocks write tools while plan mode is active.
+
+    The hook reads ``session_holder[0].plan_mode`` on every call so that
+    flipping the flag immediately unblocks tools — no need to rebuild hooks.
+    """
+
+    async def guard(
+        input_data: HookInput,
+        tool_use_id: str | None,
+        context: HookContext,
+    ) -> HookJSONOutput:
+        session = session_holder[0]
+        if session is None or not session.plan_mode:
+            return {}
+
+        tool_name = input_data.get("tool_name", "")
+        if tool_name in _BLOCKED_IN_PLAN_MODE:
+            return {
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": (
+                        "Plan mode is active. Present your plan to the user "
+                        "and wait for approval before making changes."
+                    ),
+                }
+            }
+        return {}
+
+    return guard
 
 
 # -- Tool status formatting (reused from handlers/slack.py) ----------------
@@ -90,18 +138,26 @@ def build_slack_status_hook(
 
 def build_hooks(
     set_status: Callable[[str], Awaitable[None]] | None = None,
+    session_holder: list[SDKSession | None] | None = None,
 ) -> dict[str, list[HookMatcher]]:
     """Build the hooks dict for ClaudeAgentOptions.
 
     Args:
         set_status: Optional async callable to update Slack status.
                     If None, Slack status hook is omitted.
+        session_holder: Mutable single-element list holding the SDKSession.
+                        If provided, the plan-mode guard hook is added.
     """
-    hooks: dict[str, list[HookMatcher]] = {}
+    pre_tool_hooks: list[Callable] = []
 
     if set_status is not None:
-        hooks["PreToolUse"] = [
-            HookMatcher(hooks=[build_slack_status_hook(set_status)]),
-        ]
+        pre_tool_hooks.append(build_slack_status_hook(set_status))
+
+    if session_holder is not None:
+        pre_tool_hooks.append(build_plan_mode_guard(session_holder))
+
+    hooks: dict[str, list[HookMatcher]] = {}
+    if pre_tool_hooks:
+        hooks["PreToolUse"] = [HookMatcher(hooks=pre_tool_hooks)]
 
     return hooks

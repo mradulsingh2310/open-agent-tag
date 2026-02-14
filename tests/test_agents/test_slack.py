@@ -6,7 +6,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from strike.handlers.slack import _format_tool_status, _handle_query, _should_handle_dm
+from strike.agents.sdk_hooks import format_tool_status as _format_tool_status
+from strike.handlers.slack import _handle_query, _should_handle_dm
 
 BOT_ID = "U1234BOT"
 
