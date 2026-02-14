@@ -83,7 +83,7 @@ class Settings:
 
     # Sandbox
     sandbox_enabled: bool = True
-    sandbox_excluded_commands: list[str] = field(default_factory=lambda: ["git", "gh"])
+    sandbox_excluded_commands: list[str] = field(default_factory=lambda: ["git", "gh", "mvn", "pnpm", "poetry", "buf", "java", "javac", "node", "npx", "pytest"])
 
     # Changelog / release notes
     changelog_model: str = "claude-sonnet-4-5-20250929"
@@ -164,5 +164,5 @@ def load_config() -> Settings:
         changelog_max_tool_rounds=yaml_settings.get("changelog_max_tool_rounds", 15),
         confluence_changelog_parent_id=yaml_settings.get("confluence_changelog_parent_id", ""),
         sandbox_enabled=yaml_settings.get("sandbox_enabled", True),
-        sandbox_excluded_commands=yaml_settings.get("sandbox_excluded_commands", ["git", "gh"]),
+        sandbox_excluded_commands=yaml_settings.get("sandbox_excluded_commands", ["git", "gh", "mvn", "pnpm", "poetry", "buf", "java", "javac", "node", "npx", "pytest"]),
     )

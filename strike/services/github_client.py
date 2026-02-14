@@ -45,7 +45,9 @@ class GitHubClient:
             try:
                 self._repo_map[r.name] = parse_github_url(r.url)
             except ValueError:
-                log.warning("Skipping repo %s — cannot parse GitHub URL: %s", r.name, r.url)
+                log.warning(
+                    "Skipping repo %s — cannot parse GitHub URL: %s", r.name, r.url
+                )
         self._session: aiohttp.ClientSession | None = None
 
     async def _get_session(self) -> aiohttp.ClientSession:
@@ -64,13 +66,17 @@ class GitHubClient:
             await self._session.close()
 
     def _resolve(self, repo_name: str) -> tuple[str, str]:
-        """Resolve a friendly repo name to (owner, slug)."""
+        """Resolve a friendly repo name or 'owner/slug' to (owner, slug)."""
         result = self._repo_map.get(repo_name)
-        if not result:
-            raise KeyError(
-                f"Unknown repo '{repo_name}'. Known repos: {', '.join(self._repo_map)}"
-            )
-        return result
+        if result:
+            return result
+        if "/" in repo_name:
+            for owner, slug in self._repo_map.values():
+                if f"{owner}/{slug}" == repo_name:
+                    return owner, slug
+        raise KeyError(
+            f"Unknown repo '{repo_name}'. Known repos: {', '.join(self._repo_map)}"
+        )
 
     # ── API helpers ────────────────────────────────────────────────────
 
@@ -102,9 +108,7 @@ class GitHubClient:
 
     # ── Public methods ─────────────────────────────────────────────────
 
-    async def list_open_prs(
-        self, repo: str, keyword: str | None = None
-    ) -> str:
+    async def list_open_prs(self, repo: str, keyword: str | None = None) -> str:
         """List open PRs, optionally filtered by keyword in title/body."""
         owner, slug = self._resolve(repo)
         status, data, headers = await self._api_get(
@@ -124,11 +128,17 @@ class GitHubClient:
         if keyword:
             kw = keyword.lower()
             prs = [
-                p for p in all_prs
+                p
+                for p in all_prs
                 if kw in (p.get("title") or "").lower()
                 or kw in (p.get("body") or "").lower()
             ]
-            log.info("Keyword filter '%s' narrowed %d PRs to %d", keyword, len(all_prs), len(prs))
+            log.info(
+                "Keyword filter '%s' narrowed %d PRs to %d",
+                keyword,
+                len(all_prs),
+                len(prs),
+            )
 
         if not prs:
             if keyword and all_prs:
@@ -163,7 +173,7 @@ class GitHubClient:
         if status != 200:
             return self._format_error(status, data, headers)
 
-        body = (data.get("body") or "(no description)")
+        body = data.get("body") or "(no description)"
         if len(body) > 2000:
             body = body[:2000] + "\n... (description truncated)"
 
@@ -219,9 +229,7 @@ class GitHubClient:
 
         return "\n\n".join(lines)
 
-    async def read_pr_file(
-        self, repo: str, pr_number: int, path: str
-    ) -> str:
+    async def read_pr_file(self, repo: str, pr_number: int, path: str) -> str:
         """Read a file from the PR's head branch."""
         owner, slug = self._resolve(repo)
 
@@ -256,7 +264,10 @@ class GitHubClient:
             truncated = False
 
         numbered = [f"{i + 1:>4} | {line}" for i, line in enumerate(file_lines)]
-        result = f"File: {path} (from PR #{pr_number}, ref {head_sha[:8]})\n\n" + "\n".join(numbered)
+        result = (
+            f"File: {path} (from PR #{pr_number}, ref {head_sha[:8]})\n\n"
+            + "\n".join(numbered)
+        )
         if truncated:
             result += f"\n\n... (truncated at {MAX_FILE_LINES} lines)"
         return result
@@ -274,10 +285,15 @@ class GitHubClient:
         """List tags for a repo, most recent first."""
         owner, slug = self._resolve(repo)
         status, data, headers = await self._api_get(
-            f"/repos/{owner}/{slug}/tags", per_page=str(per_page),
+            f"/repos/{owner}/{slug}/tags",
+            per_page=str(per_page),
         )
         if status != 200:
-            log.error("Failed to list tags for %s: %s", repo, self._format_error(status, data, headers))
+            log.error(
+                "Failed to list tags for %s: %s",
+                repo,
+                self._format_error(status, data, headers),
+            )
             return []
         return data
 
@@ -299,7 +315,12 @@ class GitHubClient:
             f"/repos/{owner}/{slug}/compare/{base}...{head}",
         )
         if status != 200:
-            log.error("Failed to compare %s...%s: %s", base, head, self._format_error(status, data, headers))
+            log.error(
+                "Failed to compare %s...%s: %s",
+                base,
+                head,
+                self._format_error(status, data, headers),
+            )
             return None
         return data
 
@@ -333,17 +354,21 @@ class GitHubClient:
         """Get the raw file list for a PR."""
         owner, slug = self._resolve(repo)
         status, data, headers = await self._api_get(
-            f"/repos/{owner}/{slug}/pulls/{pr_number}/files", per_page="100",
+            f"/repos/{owner}/{slug}/pulls/{pr_number}/files",
+            per_page="100",
         )
         if status != 200:
             return []
         return data
 
-    async def get_file_content_at_ref(self, repo: str, path: str, ref: str) -> str | None:
+    async def get_file_content_at_ref(
+        self, repo: str, path: str, ref: str
+    ) -> str | None:
         """Read a file's content at a specific ref (tag/SHA). Returns decoded text or None."""
         owner, slug = self._resolve(repo)
         status, data, headers = await self._api_get(
-            f"/repos/{owner}/{slug}/contents/{path}", ref=ref,
+            f"/repos/{owner}/{slug}/contents/{path}",
+            ref=ref,
         )
         if status != 200:
             return None
@@ -360,7 +385,11 @@ class GitHubClient:
             f"/repos/{owner}/{slug}/actions/runs/{run_id}",
         )
         if status != 200:
-            log.error("Failed to get workflow run %d: %s", run_id, self._format_error(status, data, headers))
+            log.error(
+                "Failed to get workflow run %d: %s",
+                run_id,
+                self._format_error(status, data, headers),
+            )
             return {}
         # GitHub stores workflow_dispatch inputs under event payload
         event = data.get("event", "")
@@ -372,7 +401,9 @@ class GitHubClient:
     async def get_workflow_file_paths(self, repo: str, workflow_file: str) -> list[str]:
         """Fetch a workflow YAML from the repo and extract on.pull_request.paths."""
         content = await self.get_file_content_at_ref(
-            repo, f".github/workflows/{workflow_file}", "HEAD",
+            repo,
+            f".github/workflows/{workflow_file}",
+            "HEAD",
         )
         if not content:
             return []

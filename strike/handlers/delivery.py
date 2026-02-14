@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-from typing import Any
 
 _SHORT_LIMIT = 4_000
 _MEDIUM_LIMIT = 30_000
@@ -28,42 +27,34 @@ async def deliver_response(
 ) -> None:
     """Pick the right delivery tier and send the response.
 
-    If *extra_blocks* is provided (e.g. plan-mode buttons), they are appended
-    to the last posted message as Block Kit blocks.
+    If *extra_blocks* is provided (e.g. plan-mode buttons), they are sent
+    as a separate message after the response.
     """
     length = len(answer)
 
     if length <= _SHORT_LIMIT:
-        kwargs: dict[str, Any] = dict(
-            channel=channel, thread_ts=thread_ts, text=answer,
+        await client.chat_postMessage(
+            channel=channel,
+            thread_ts=thread_ts,
+            text=answer,
         )
-        if extra_blocks:
-            kwargs["blocks"] = [
-                {"type": "section", "text": {"type": "mrkdwn", "text": answer}},
-                *extra_blocks,
-            ]
-        await client.chat_postMessage(**kwargs)
 
     elif length <= _MEDIUM_LIMIT:
         chunks = _split_at_points(answer, _SLACK_CHAR_LIMIT)
-        for i, chunk in enumerate(chunks):
-            kwargs = dict(channel=channel, thread_ts=thread_ts, text=chunk)
-            if extra_blocks and i == len(chunks) - 1:
-                kwargs["blocks"] = [
-                    {"type": "section", "text": {"type": "mrkdwn", "text": chunk}},
-                    *extra_blocks,
-                ]
-            await client.chat_postMessage(**kwargs)
+        for chunk in chunks:
+            await client.chat_postMessage(
+                channel=channel,
+                thread_ts=thread_ts,
+                text=chunk,
+            )
 
     else:
         summary = _extract_summary(answer)
-        kwargs = dict(channel=channel, thread_ts=thread_ts, text=summary)
-        if extra_blocks:
-            kwargs["blocks"] = [
-                {"type": "section", "text": {"type": "mrkdwn", "text": summary}},
-                *extra_blocks,
-            ]
-        await client.chat_postMessage(**kwargs)
+        await client.chat_postMessage(
+            channel=channel,
+            thread_ts=thread_ts,
+            text=summary,
+        )
         await client.files_upload_v2(
             channel=channel,
             thread_ts=thread_ts,
@@ -71,6 +62,14 @@ async def deliver_response(
             filename="response.md",
             title="Full response",
             initial_comment=":page_facing_up: Full response attached below.",
+        )
+
+    if extra_blocks:
+        await client.chat_postMessage(
+            channel=channel,
+            thread_ts=thread_ts,
+            text="Do you want to implement this plan?",
+            blocks=extra_blocks,
         )
 
 

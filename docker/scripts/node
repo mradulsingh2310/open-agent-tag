@@ -1,0 +1,4 @@
+#!/bin/bash
+exec docker run --rm \
+  -v "$PWD":/work -w /work \
+  "${IMAGE_PREFIX:-}ui-builder" node "$@"

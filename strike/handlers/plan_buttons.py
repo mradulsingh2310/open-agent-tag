@@ -10,6 +10,10 @@ def build_plan_buttons() -> list[dict]:
     """
     return [
         {
+            "type": "section",
+            "text": {"type": "mrkdwn", "text": "Do you want to implement this plan?"},
+        },
+        {
             "type": "actions",
             "elements": [
                 {
@@ -30,7 +34,7 @@ def build_plan_buttons() -> list[dict]:
                     "action_id": "plan_cancel",
                 },
             ],
-        }
+        },
     ]
 
 

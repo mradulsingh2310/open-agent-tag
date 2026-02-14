@@ -1,0 +1,5 @@
+#!/bin/bash
+exec docker run --rm \
+  -v "$PWD":/work -w /work \
+  -v pnpm-store:/root/.local/share/pnpm/store \
+  "${IMAGE_PREFIX:-}ui-builder" pnpm "$@"

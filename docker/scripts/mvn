@@ -1,0 +1,6 @@
+#!/bin/bash
+exec docker run --rm \
+  -v "$PWD":/work -w /work \
+  -v maven-cache:/root/.m2/repository \
+  -e JAVA_OPTS="${JAVA_OPTS:-}" \
+  "${IMAGE_PREFIX:-}zeus-builder" mvn "$@"

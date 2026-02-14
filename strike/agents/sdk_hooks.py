@@ -7,6 +7,7 @@ for observability purposes without modifying the core agent loop.
 from __future__ import annotations
 
 import logging
+import time
 from typing import TYPE_CHECKING, Any, Callable, Awaitable
 
 from claude_agent_sdk import HookMatcher
@@ -25,6 +26,11 @@ _BLOCKED_IN_PLAN_MODE: set[str] = {
     "Bash",
     "mcp__strike__create_worktree",
     "mcp__strike__commit_and_pr",
+}
+
+_BLOCKED_BASH_PREFIXES: tuple[str, ...] = ("aws ",)
+_BLOCKED_BASH_EXACT_COMMANDS: set[str] = {
+    "aws",
 }
 
 
@@ -63,6 +69,46 @@ def build_plan_mode_guard(
     return guard
 
 
+def build_aws_safety_hook() -> Callable:
+    """Return a PreToolUse hook that blocks all AWS CLI commands."""
+
+    async def aws_safety_guard(
+        input_data: HookInput,
+        tool_use_id: str | None,
+        context: HookContext,
+    ) -> HookJSONOutput:
+        if input_data.get("tool_name") != "Bash":
+            return {}
+
+        command = input_data.get("tool_input", {}).get("command", "")
+        command_lower = command.lower().strip()
+
+        blocked = False
+        for prefix in _BLOCKED_BASH_PREFIXES:
+            if command_lower.startswith(prefix):
+                blocked = True
+                break
+
+        if not blocked and command_lower in _BLOCKED_BASH_EXACT_COMMANDS:
+            blocked = True
+
+        if blocked:
+            return {
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": (
+                        "AWS CLI commands are blocked to protect production "
+                        "infrastructure. If you need AWS access, please contact "
+                        "your platform team."
+                    ),
+                }
+            }
+        return {}
+
+    return aws_safety_guard
+
+
 # -- Tool status formatting (reused from handlers/slack.py) ----------------
 
 _TOOL_STATUS_MAP: dict[str, Callable[[dict[str, Any]], str]] = {
@@ -99,7 +145,7 @@ def format_tool_status(tool_name: str, tool_input: dict[str, Any]) -> str:
     # Strip MCP prefix (mcp__strike__search_code → search_code)
     short_name = tool_name
     if short_name.startswith("mcp__strike__"):
-        short_name = short_name[len("mcp__strike__"):]
+        short_name = short_name[len("mcp__strike__") :]
 
     formatter = _TOOL_STATUS_MAP.get(short_name)
     if formatter:
@@ -136,9 +182,81 @@ def build_slack_status_hook(
     return slack_status_hook
 
 
+def build_tool_logging_hook() -> Callable:
+    """Create a PostToolUse hook that logs tool results."""
+
+    async def log_tool_result(
+        input_data: HookInput,
+        tool_use_id: str | None,
+        context: HookContext,
+    ) -> HookJSONOutput:
+        tool_name = input_data.get("tool_name", "")
+        tool_input = input_data.get("tool_input", {})
+        tool_response = input_data.get("tool_response")
+
+        short_name = tool_name
+        if short_name.startswith("mcp__strike__"):
+            short_name = short_name[len("mcp__strike__") :]
+
+        if tool_response is not None:
+            if isinstance(tool_response, dict):
+                result_preview = str(tool_response)[:200]
+            else:
+                result_preview = str(tool_response)[:200]
+            log.info("Tool result: %s -> %s", short_name, result_preview)
+        else:
+            log.info("Tool call: %s(%s)", short_name, tool_input)
+
+        return {}
+
+    return log_tool_result
+
+
+def build_stop_hook(
+    session_holder: list[Any],
+    start_time: float,
+) -> Callable:
+    """Create a Stop hook that logs cost summary and emits metrics.
+
+    Args:
+        session_holder: Mutable list containing the SDKSession.
+        start_time: The time.monotonic() when the session started.
+    """
+
+    async def stop_hook(
+        input_data: HookInput,
+        tool_use_id: str | None,
+        context: HookContext,
+    ) -> HookJSONOutput:
+        session = session_holder[0]
+        if session is None:
+            return {}
+
+        tracker = session.cost_tracker
+        if tracker:
+            tracker.log_summary()
+
+        from strike.agents.base import AgentBase
+
+        if tracker:
+            AgentBase.emit_metrics(tracker, start_time, session.round_count)
+
+        log.info(
+            "Session complete: %d rounds, %d in + %d out tokens",
+            session.round_count,
+            session.total_input_tokens,
+            session.total_output_tokens,
+        )
+
+        return {}
+
+    return stop_hook
+
+
 def build_hooks(
     set_status: Callable[[str], Awaitable[None]] | None = None,
     session_holder: list[SDKSession | None] | None = None,
+    start_time: float | None = None,
 ) -> dict[str, list[HookMatcher]]:
     """Build the hooks dict for ClaudeAgentOptions.
 
@@ -146,18 +264,29 @@ def build_hooks(
         set_status: Optional async callable to update Slack status.
                     If None, Slack status hook is omitted.
         session_holder: Mutable single-element list holding the SDKSession.
-                        If provided, the plan-mode guard hook is added.
+                        If provided, plan-mode guard and stop hooks are added.
+        start_time: The time.monotonic() when the session started.
+                    Required if session_holder is provided for metrics.
     """
-    pre_tool_hooks: list[Callable] = []
+    hooks: dict[str, list[HookMatcher]] = {}
 
+    pre_tool_hooks: list[Callable] = []
     if set_status is not None:
         pre_tool_hooks.append(build_slack_status_hook(set_status))
 
     if session_holder is not None:
         pre_tool_hooks.append(build_plan_mode_guard(session_holder))
 
-    hooks: dict[str, list[HookMatcher]] = {}
+    pre_tool_hooks.append(build_aws_safety_hook())
+
     if pre_tool_hooks:
         hooks["PreToolUse"] = [HookMatcher(hooks=pre_tool_hooks)]
+
+    hooks["PostToolUse"] = [HookMatcher(hooks=[build_tool_logging_hook()])]
+
+    if session_holder is not None and start_time is not None:
+        hooks["Stop"] = [
+            HookMatcher(hooks=[build_stop_hook(session_holder, start_time)])
+        ]
 
     return hooks

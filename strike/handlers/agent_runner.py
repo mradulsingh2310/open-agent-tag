@@ -5,16 +5,25 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import time
 from typing import Any
 
 from claude_agent_sdk import ClaudeAgentOptions
-from claude_agent_sdk.types import AssistantMessage, SandboxSettings, TextBlock
+from claude_agent_sdk.types import (
+    AssistantMessage,
+    ResultMessage,
+    SandboxSettings,
+    TextBlock,
+    ThinkingBlock,
+    ToolUseBlock,
+)
 
 from strike.agents.definitions import ALL_SUB_AGENTS
 from strike.agents.sdk_hooks import build_hooks
 from strike.agents.sdk_session import SDKSession, SDKSessionManager
 from strike.common.config import Settings
 from strike.common.context import current_thread_ts
+from strike.common.cost import CostTracker
 from strike.common.flags import MessageFlags
 from strike.handlers.delivery import deliver_response
 from strike.handlers.plan_buttons import build_plan_buttons
@@ -48,19 +57,22 @@ def build_options(
     client,
     session_holder: list[SDKSession | None],
     mcp_server: Any,
+    start_time: float,
     worktree_root: str | None = None,
 ) -> ClaudeAgentOptions:
     """Build ClaudeAgentOptions for a new SDK session."""
     model = resolve_model(flags, config)
     system_prompt = build_system_prompt(config)
 
-    # Build hooks with Slack status callback and plan-mode guard
     async def set_status(status: str) -> None:
         await _set_status(client, channel, thread_ts, status)
 
-    hooks = build_hooks(set_status=set_status, session_holder=session_holder)
+    hooks = build_hooks(
+        set_status=set_status,
+        session_holder=session_holder,
+        start_time=start_time,
+    )
 
-    # Pre-create task worktree directory as cwd
     cwd: str | None = None
     add_dirs: list[str] = []
     if worktree_root:
@@ -69,7 +81,6 @@ def build_options(
         cwd = task_dir
         add_dirs.append(os.path.join(worktree_root, os.pardir, "repos"))
 
-    # Build sandbox settings
     sandbox: SandboxSettings | None = None
     if config.sandbox_enabled:
         sandbox = SandboxSettings(
@@ -84,8 +95,15 @@ def build_options(
         mcp_servers={"strike": mcp_server},
         allowed_tools=[
             "mcp__strike__*",
-            "Read", "Write", "Edit", "Bash", "Glob", "Grep", "Task",
-            "WebSearch", "WebFetch",
+            "Read",
+            "Write",
+            "Edit",
+            "Bash",
+            "Glob",
+            "Grep",
+            "Task",
+            "WebSearch",
+            "WebFetch",
         ],
         permission_mode="bypassPermissions",
         model=model,
@@ -125,55 +143,87 @@ async def run_agent_session(
     worktree_root: str | None = None,
 ) -> None:
     """Run a query through the Claude Agent SDK session."""
-    # Set per-task context so MCP tools can read the current thread
     current_thread_ts.set(thread_ts)
 
-    # Mutable holder so the plan-mode guard hook can read session state
+    start_time = time.monotonic()
+    tracker = CostTracker(f"sdk_session_{thread_ts}")
+    tracker.set_phase("agent")
+
     session_holder: list[SDKSession | None] = [None]
 
     for attempt in range(_AGENT_MAX_RETRIES + 1):
         try:
             await _set_status(client, channel, thread_ts, "is thinking...")
 
-            # Get or create an SDK session for this thread
             def options_factory():
                 return build_options(
-                    flags, config, channel, thread_ts, client,
-                    session_holder, mcp_server, worktree_root,
+                    flags,
+                    config,
+                    channel,
+                    thread_ts,
+                    client,
+                    session_holder,
+                    mcp_server,
+                    start_time,
+                    worktree_root,
                 )
 
             session = await sdk_manager.get_or_create(
-                thread_ts, flags, options_factory
+                thread_ts,
+                flags,
+                options_factory,
+                cost_tracker=tracker,
+                model_pricing=config.model_pricing,
             )
             session_holder[0] = session
 
-            # Prepend plan-mode instructions to the first message
             query_to_send = user_query
             if flags.plan_mode and session.plan_mode:
                 query_to_send = get_plan_mode_prefix() + "\n\n" + user_query
 
-            # Send the query and collect the response
-            response_parts: list[str] = []
             await session.client.query(query_to_send)
             async for msg in session.client.receive_response():
                 if isinstance(msg, AssistantMessage):
+                    model = getattr(msg, "model", "unknown")
+                    usage = getattr(msg, "usage", None)
+                    if usage:
+                        session.record_usage(
+                            input_tokens=usage.get("input_tokens", 0),
+                            output_tokens=usage.get("output_tokens", 0),
+                            model=model,
+                        )
+
+                    message_parts: list[str] = []
                     for block in msg.content:
                         if isinstance(block, TextBlock):
-                            response_parts.append(block.text)
+                            message_parts.append(block.text)
+                        elif isinstance(block, ThinkingBlock) and flags.thinking:
+                            message_parts.append(f"**💭 Thinking:** _{block.thinking}_")
+                        elif isinstance(block, ToolUseBlock):
+                            log.info("Tool call: %s(%s)", block.name, block.input)
 
-            answer = "\n".join(response_parts) if response_parts else ""
+                    if message_parts:
+                        text = "\n".join(message_parts)
+                        await deliver_response(client, channel, thread_ts, text)
 
-            if not answer:
-                answer = "I processed your request but didn't generate a text response. The action may have been completed through tool calls."
+                elif isinstance(msg, ResultMessage):
+                    usage = getattr(msg, "usage", None)
+                    if usage:
+                        log.info(
+                            "ResultMessage: %d in + %d out tokens, cost=$%.4f",
+                            usage.get("input_tokens", 0),
+                            usage.get("output_tokens", 0),
+                            msg.total_cost_usd or 0.0,
+                        )
 
-            # Deliver response — with plan buttons if still in plan mode
-            if session.plan_mode:
-                await deliver_response(
-                    client, channel, thread_ts, answer,
-                    extra_blocks=build_plan_buttons(),
-                )
-            else:
-                await deliver_response(client, channel, thread_ts, answer)
+                    if session.plan_mode:
+                        await client.chat_postMessage(
+                            channel=channel,
+                            thread_ts=thread_ts,
+                            text="Do you want to implement this plan?",
+                            blocks=build_plan_buttons(),
+                        )
+
             return
 
         except Exception:

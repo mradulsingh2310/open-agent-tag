@@ -15,6 +15,7 @@ from typing import Any, AsyncIterator
 from claude_agent_sdk import ClaudeSDKClient, ClaudeAgentOptions, HookMatcher
 from claude_agent_sdk.types import AssistantMessage, TextBlock, ToolUseBlock
 
+from strike.common.cost import CostTracker
 from strike.common.flags import MessageFlags
 
 log = logging.getLogger("strike.sdk_session")
@@ -32,16 +33,28 @@ class SDKSession:
     total_input_tokens: int = 0
     total_output_tokens: int = 0
     round_count: int = 0
+    cost_tracker: CostTracker | None = None
+    model_pricing: dict[str, dict[str, float]] = field(default_factory=dict)
 
     def touch(self) -> None:
         """Update last_activity timestamp."""
         self.last_activity = time.time()
 
-    def record_usage(self, input_tokens: int, output_tokens: int) -> None:
-        """Accumulate token usage for session stats."""
+    def record_usage(
+        self, input_tokens: int, output_tokens: int, model: str = "unknown"
+    ) -> None:
+        """Accumulate token usage and record cost if tracker available."""
         self.total_input_tokens += input_tokens
         self.total_output_tokens += output_tokens
         self.round_count += 1
+
+        if self.cost_tracker:
+            self.cost_tracker.record(
+                model=model,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                model_pricing=self.model_pricing,
+            )
 
 
 class SDKSessionManager:
@@ -55,7 +68,9 @@ class SDKSessionManager:
         self,
         thread_ts: str,
         flags: MessageFlags,
-        options_factory: callable,  # () -> ClaudeAgentOptions
+        options_factory: callable,
+        cost_tracker: CostTracker | None = None,
+        model_pricing: dict[str, dict[str, float]] | None = None,
     ) -> SDKSession:
         """Get existing session or create a new one.
 
@@ -63,6 +78,8 @@ class SDKSessionManager:
             thread_ts: Slack thread timestamp (session key).
             flags: Parsed message flags.
             options_factory: Callable that builds ClaudeAgentOptions for a new session.
+            cost_tracker: Optional cost tracker for recording token usage.
+            model_pricing: Optional pricing dict for cost calculations.
         """
         async with self._lock:
             if thread_ts in self._sessions:
@@ -70,7 +87,6 @@ class SDKSessionManager:
                 session.touch()
                 return session
 
-        # Create outside the lock to avoid holding it during SDK init
         options = options_factory()
         client = ClaudeSDKClient(options=options)
         await client.__aenter__()
@@ -80,12 +96,12 @@ class SDKSessionManager:
             client=client,
             plan_mode=flags.plan_mode,
             model_override=flags.model,
+            cost_tracker=cost_tracker,
+            model_pricing=model_pricing or {},
         )
 
         async with self._lock:
-            # Double-check: another coroutine may have created it
             if thread_ts in self._sessions:
-                # Clean up the one we just created
                 await client.__aexit__(None, None, None)
                 existing = self._sessions[thread_ts]
                 existing.touch()

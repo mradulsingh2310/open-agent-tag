@@ -16,7 +16,7 @@ VALID_MODELS = {"opus", "sonnet", "haiku"}
 _VALUE_FLAGS = {"--model", "--repo", "--branch", "--pr"}
 
 # Boolean-only flags (no value consumed).
-_BOOL_FLAGS = {"--plan", "--exit-plan"}
+_BOOL_FLAGS = {"--plan", "--exit-plan", "--thinking"}
 
 
 @dataclass
@@ -25,6 +25,7 @@ class MessageFlags:
 
     plan_mode: bool = False
     exit_plan: bool = False
+    thinking: bool = False
     model: str | None = None
     repo: str | None = None
     branch: str | None = None
@@ -54,6 +55,8 @@ def parse_message_flags(text: str) -> MessageFlags:
                 flags.plan_mode = True
             elif token_lower == "--exit-plan":
                 flags.exit_plan = True
+            elif token_lower == "--thinking":
+                flags.thinking = True
             i += 1
             continue
 

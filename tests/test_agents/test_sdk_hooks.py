@@ -1,0 +1,770 @@
+"""Tests for strike/agents/sdk_hooks.py - SDK hooks for plan mode and Slack status.
+
+Includes unit tests for hook builders and integration tests for hook behavior.
+"""
+
+from __future__ import annotations
+
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+from strike.agents.sdk_hooks import (
+    _BLOCKED_IN_PLAN_MODE,
+    _BLOCKED_BASH_PREFIXES,
+    _BLOCKED_BASH_EXACT_COMMANDS,
+    _TOOL_STATUS_MAP,
+    build_plan_mode_guard,
+    build_slack_status_hook,
+    build_aws_safety_hook,
+    build_hooks,
+    format_tool_status,
+)
+
+
+class TestBlockedInPlanMode:
+    """Tests for the blocked tools constant."""
+
+    def test_blocked_tools_set(self):
+        assert isinstance(_BLOCKED_IN_PLAN_MODE, set)
+
+    def test_write_blocked(self):
+        assert "Write" in _BLOCKED_IN_PLAN_MODE
+
+    def test_edit_blocked(self):
+        assert "Edit" in _BLOCKED_IN_PLAN_MODE
+
+    def test_bash_blocked(self):
+        assert "Bash" in _BLOCKED_IN_PLAN_MODE
+
+    def test_mcp_worktree_blocked(self):
+        assert "mcp__strike__create_worktree" in _BLOCKED_IN_PLAN_MODE
+
+    def test_mcp_commit_and_pr_blocked(self):
+        assert "mcp__strike__commit_and_pr" in _BLOCKED_IN_PLAN_MODE
+
+
+class TestFormatToolStatus:
+    """Tests for format_tool_status function."""
+
+    def test_search_code_with_repo(self):
+        result = format_tool_status(
+            "search_code", {"pattern": "def foo", "repo": "zeus"}
+        )
+        assert "Searching" in result
+        assert "def foo" in result
+        assert "zeus" in result
+
+    def test_search_code_without_repo(self):
+        result = format_tool_status("search_code", {"pattern": "def foo"})
+        assert "Searching" in result
+        assert "def foo" in result
+
+    def test_read_file(self):
+        result = format_tool_status(
+            "read_file", {"repo": "zeus", "path": "src/main.py"}
+        )
+        assert "Reading" in result
+        assert "zeus" in result
+        assert "src/main.py" in result
+
+    def test_list_files_with_path(self):
+        result = format_tool_status("list_files", {"repo": "zeus", "path": "src/"})
+        assert "Browsing" in result
+        assert "zeus" in result
+        assert "src/" in result
+
+    def test_list_files_without_path(self):
+        result = format_tool_status("list_files", {"repo": "zeus"})
+        assert "Browsing" in result
+        assert "zeus" in result
+
+    def test_search_confluence(self):
+        result = format_tool_status("search_confluence", {"query": "API docs"})
+        assert "Searching docs" in result
+        assert "API docs" in result
+
+    def test_read_confluence_page(self):
+        result = format_tool_status("read_confluence_page", {})
+        assert "Reading a doc page" in result
+
+    def test_list_confluence_images(self):
+        result = format_tool_status("list_confluence_images", {})
+        assert "Looking at page images" in result
+
+    def test_fetch_confluence_image(self):
+        result = format_tool_status("fetch_confluence_image", {})
+        assert "Analyzing an image" in result
+
+    def test_browse_figma_files(self):
+        result = format_tool_status("browse_figma_files", {})
+        assert "Browsing Figma" in result
+
+    def test_read_figma_file(self):
+        result = format_tool_status("read_figma_file", {})
+        assert "Reading a design file" in result
+
+    def test_memory_search(self):
+        result = format_tool_status("memory_search", {})
+        assert "Checking memory" in result
+
+    def test_memory_store(self):
+        result = format_tool_status("memory_store", {})
+        assert "Saving to memory" in result
+
+    def test_list_pull_requests(self):
+        result = format_tool_status("list_pull_requests", {"repo": "zeus"})
+        assert "Checking PRs" in result
+        assert "zeus" in result
+
+    def test_get_pull_request(self):
+        result = format_tool_status(
+            "get_pull_request", {"repo": "zeus", "pr_number": 142}
+        )
+        assert "Reading PR" in result
+        assert "142" in result
+
+    def test_get_pr_diff(self):
+        result = format_tool_status("get_pr_diff", {"pr_number": 142})
+        assert "Reviewing changes" in result
+        assert "142" in result
+
+    def test_read_pr_file(self):
+        result = format_tool_status(
+            "read_pr_file", {"pr_number": 142, "path": "src/main.py"}
+        )
+        assert "Reading" in result
+        assert "src/main.py" in result
+        assert "142" in result
+
+    def test_create_worktree(self):
+        result = format_tool_status("create_worktree", {"repo": "zeus"})
+        assert "Setting up workspace" in result
+        assert "zeus" in result
+
+    def test_commit_and_pr(self):
+        result = format_tool_status("commit_and_pr", {})
+        assert "Creating pull request" in result
+
+    def test_unknown_tool(self):
+        result = format_tool_status("unknown_tool", {})
+        assert "Using unknown_tool" in result
+
+    def test_mcp_prefix_stripped(self):
+        result = format_tool_status(
+            "mcp__strike__search_code", {"pattern": "test", "repo": "zeus"}
+        )
+        assert "Searching" in result
+        assert "mcp__strike__" not in result
+
+    def test_formatter_error_falls_back(self):
+        result = format_tool_status("search_code", {"repo": "test"})
+        assert "Searching" in result
+
+    def test_missing_required_field_falls_back(self):
+        result = format_tool_status(
+            "read_pr_file", {"pr_number": 142, "path": "file.py"}
+        )
+        assert "Reading" in result
+
+
+class TestBuildPlanModeGuard:
+    """Tests for build_plan_mode_guard hook."""
+
+    @pytest.mark.asyncio
+    async def test_allows_when_not_plan_mode(self):
+        session = MagicMock()
+        session.plan_mode = False
+        session_holder = [session]
+
+        guard = build_plan_mode_guard(session_holder)
+
+        result = await guard(
+            {"tool_name": "Write"},
+            "tool_id_123",
+            MagicMock(),
+        )
+
+        assert result == {}
+
+    @pytest.mark.asyncio
+    async def test_allows_when_session_is_none(self):
+        session_holder = [None]
+
+        guard = build_plan_mode_guard(session_holder)
+
+        result = await guard(
+            {"tool_name": "Write"},
+            "tool_id_123",
+            MagicMock(),
+        )
+
+        assert result == {}
+
+    @pytest.mark.asyncio
+    async def test_blocks_write_in_plan_mode(self):
+        session = MagicMock()
+        session.plan_mode = True
+        session_holder = [session]
+
+        guard = build_plan_mode_guard(session_holder)
+
+        result = await guard(
+            {"tool_name": "Write"},
+            "tool_id_123",
+            MagicMock(),
+        )
+
+        assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
+        assert (
+            "Plan mode is active"
+            in result["hookSpecificOutput"]["permissionDecisionReason"]
+        )
+
+    @pytest.mark.asyncio
+    async def test_blocks_edit_in_plan_mode(self):
+        session = MagicMock()
+        session.plan_mode = True
+        session_holder = [session]
+
+        guard = build_plan_mode_guard(session_holder)
+
+        result = await guard(
+            {"tool_name": "Edit"},
+            "tool_id_123",
+            MagicMock(),
+        )
+
+        assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+    @pytest.mark.asyncio
+    async def test_blocks_bash_in_plan_mode(self):
+        session = MagicMock()
+        session.plan_mode = True
+        session_holder = [session]
+
+        guard = build_plan_mode_guard(session_holder)
+
+        result = await guard(
+            {"tool_name": "Bash"},
+            "tool_id_123",
+            MagicMock(),
+        )
+
+        assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+    @pytest.mark.asyncio
+    async def test_blocks_mcp_worktree_in_plan_mode(self):
+        session = MagicMock()
+        session.plan_mode = True
+        session_holder = [session]
+
+        guard = build_plan_mode_guard(session_holder)
+
+        result = await guard(
+            {"tool_name": "mcp__strike__create_worktree"},
+            "tool_id_123",
+            MagicMock(),
+        )
+
+        assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+    @pytest.mark.asyncio
+    async def test_blocks_mcp_commit_in_plan_mode(self):
+        session = MagicMock()
+        session.plan_mode = True
+        session_holder = [session]
+
+        guard = build_plan_mode_guard(session_holder)
+
+        result = await guard(
+            {"tool_name": "mcp__strike__commit_and_pr"},
+            "tool_id_123",
+            MagicMock(),
+        )
+
+        assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+    @pytest.mark.asyncio
+    async def test_allows_read_in_plan_mode(self):
+        session = MagicMock()
+        session.plan_mode = True
+        session_holder = [session]
+
+        guard = build_plan_mode_guard(session_holder)
+
+        result = await guard(
+            {"tool_name": "Read"},
+            "tool_id_123",
+            MagicMock(),
+        )
+
+        assert result == {}
+
+    @pytest.mark.asyncio
+    async def test_allows_glob_in_plan_mode(self):
+        session = MagicMock()
+        session.plan_mode = True
+        session_holder = [session]
+
+        guard = build_plan_mode_guard(session_holder)
+
+        result = await guard(
+            {"tool_name": "Glob"},
+            "tool_id_123",
+            MagicMock(),
+        )
+
+        assert result == {}
+
+    @pytest.mark.asyncio
+    async def test_allows_grep_in_plan_mode(self):
+        session = MagicMock()
+        session.plan_mode = True
+        session_holder = [session]
+
+        guard = build_plan_mode_guard(session_holder)
+
+        result = await guard(
+            {"tool_name": "Grep"},
+            "tool_id_123",
+            MagicMock(),
+        )
+
+        assert result == {}
+
+    @pytest.mark.asyncio
+    async def test_allows_mcp_read_in_plan_mode(self):
+        session = MagicMock()
+        session.plan_mode = True
+        session_holder = [session]
+
+        guard = build_plan_mode_guard(session_holder)
+
+        result = await guard(
+            {"tool_name": "mcp__strike__read_file"},
+            "tool_id_123",
+            MagicMock(),
+        )
+
+        assert result == {}
+
+    @pytest.mark.asyncio
+    async def test_respects_plan_mode_toggle(self):
+        session = MagicMock()
+        session.plan_mode = True
+        session_holder = [session]
+
+        guard = build_plan_mode_guard(session_holder)
+
+        result1 = await guard(
+            {"tool_name": "Write"},
+            "tool_id_123",
+            MagicMock(),
+        )
+        assert result1["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+        session.plan_mode = False
+        result2 = await guard(
+            {"tool_name": "Write"},
+            "tool_id_123",
+            MagicMock(),
+        )
+        assert result2 == {}
+
+
+class TestBuildSlackStatusHook:
+    """Tests for build_slack_status_hook."""
+
+    @pytest.mark.asyncio
+    async def test_calls_set_status_with_formatted_string(self):
+        set_status = AsyncMock()
+        hook = build_slack_status_hook(set_status)
+
+        await hook(
+            {
+                "tool_name": "search_code",
+                "tool_input": {"pattern": "test", "repo": "zeus"},
+            },
+            "tool_id_123",
+            MagicMock(),
+        )
+
+        set_status.assert_called_once()
+        call_arg = set_status.call_args[0][0]
+        assert "Searching" in call_arg
+
+    @pytest.mark.asyncio
+    async def test_returns_empty_dict(self):
+        set_status = AsyncMock()
+        hook = build_slack_status_hook(set_status)
+
+        result = await hook(
+            {"tool_name": "Read", "tool_input": {}},
+            "tool_id_123",
+            MagicMock(),
+        )
+
+        assert result == {}
+
+    @pytest.mark.asyncio
+    async def test_handles_missing_tool_input(self):
+        set_status = AsyncMock()
+        hook = build_slack_status_hook(set_status)
+
+        await hook(
+            {"tool_name": "Read"},
+            "tool_id_123",
+            MagicMock(),
+        )
+
+        set_status.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_handles_set_status_error(self):
+        set_status = AsyncMock(side_effect=RuntimeError("Slack error"))
+        hook = build_slack_status_hook(set_status)
+
+        result = await hook(
+            {"tool_name": "Read", "tool_input": {}},
+            "tool_id_123",
+            MagicMock(),
+        )
+
+        assert result == {}
+
+    @pytest.mark.asyncio
+    async def test_handles_mcp_prefixed_tools(self):
+        set_status = AsyncMock()
+        hook = build_slack_status_hook(set_status)
+
+        await hook(
+            {
+                "tool_name": "mcp__strike__search_code",
+                "tool_input": {"pattern": "test", "repo": "zeus"},
+            },
+            "tool_id_123",
+            MagicMock(),
+        )
+
+        call_arg = set_status.call_args[0][0]
+        assert "Searching" in call_arg
+
+
+class TestBuildHooks:
+    """Tests for build_hooks function."""
+
+    def test_creates_pre_tool_hook_with_no_args(self):
+        result = build_hooks()
+        assert "PreToolUse" in result
+        assert len(result["PreToolUse"]) == 1
+        assert len(result["PreToolUse"][0].hooks) == 1
+
+    def test_creates_pre_tool_hook_with_status(self):
+        set_status = AsyncMock()
+        result = build_hooks(set_status=set_status)
+
+        assert "PreToolUse" in result
+        assert len(result["PreToolUse"]) == 1
+        assert len(result["PreToolUse"][0].hooks) == 2
+
+    def test_creates_pre_tool_hook_with_session_holder(self):
+        session_holder = [None]
+        result = build_hooks(session_holder=session_holder)
+
+        assert "PreToolUse" in result
+        assert len(result["PreToolUse"]) == 1
+        assert len(result["PreToolUse"][0].hooks) == 2
+
+    def test_creates_all_hooks(self):
+        set_status = AsyncMock()
+        session_holder = [None]
+        result = build_hooks(set_status=set_status, session_holder=session_holder)
+
+        assert "PreToolUse" in result
+        assert len(result["PreToolUse"]) == 1
+        assert len(result["PreToolUse"][0].hooks) == 3
+
+    def test_hooks_are_hook_matchers(self):
+        set_status = AsyncMock()
+        result = build_hooks(set_status=set_status)
+
+        from claude_agent_sdk import HookMatcher
+
+        assert isinstance(result["PreToolUse"][0], HookMatcher)
+
+
+class TestBuildAwsSafetyHook:
+    """Tests for build_aws_safety_hook."""
+
+    @pytest.mark.asyncio
+    async def test_blocks_aws_ecs_command(self):
+        hook = build_aws_safety_hook()
+
+        result = await hook(
+            {
+                "tool_name": "Bash",
+                "tool_input": {"command": "aws ecs describe-services"},
+            },
+            "tool_id",
+            MagicMock(),
+        )
+
+        assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
+        assert "AWS CLI" in result["hookSpecificOutput"]["permissionDecisionReason"]
+
+    @pytest.mark.asyncio
+    async def test_blocks_aws_s3_command(self):
+        hook = build_aws_safety_hook()
+
+        result = await hook(
+            {"tool_name": "Bash", "tool_input": {"command": "aws s3 ls"}},
+            "tool_id",
+            MagicMock(),
+        )
+
+        assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+    @pytest.mark.asyncio
+    async def test_blocks_aws_ecr_command(self):
+        hook = build_aws_safety_hook()
+
+        result = await hook(
+            {
+                "tool_name": "Bash",
+                "tool_input": {"command": "aws ecr describe-repositories"},
+            },
+            "tool_id",
+            MagicMock(),
+        )
+
+        assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+    @pytest.mark.asyncio
+    async def test_blocks_aws_exact_command(self):
+        hook = build_aws_safety_hook()
+
+        result = await hook(
+            {"tool_name": "Bash", "tool_input": {"command": "aws"}},
+            "tool_id",
+            MagicMock(),
+        )
+
+        assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+    @pytest.mark.asyncio
+    async def test_blocks_aws_with_leading_spaces(self):
+        hook = build_aws_safety_hook()
+
+        result = await hook(
+            {"tool_name": "Bash", "tool_input": {"command": "  aws ecs list-clusters"}},
+            "tool_id",
+            MagicMock(),
+        )
+
+        assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+    @pytest.mark.asyncio
+    async def test_blocks_aws_with_uppercase(self):
+        hook = build_aws_safety_hook()
+
+        result = await hook(
+            {"tool_name": "Bash", "tool_input": {"command": "AWS s3 ls"}},
+            "tool_id",
+            MagicMock(),
+        )
+
+        assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+    @pytest.mark.asyncio
+    async def test_allows_git_command(self):
+        hook = build_aws_safety_hook()
+
+        result = await hook(
+            {"tool_name": "Bash", "tool_input": {"command": "git status"}},
+            "tool_id",
+            MagicMock(),
+        )
+
+        assert result == {}
+
+    @pytest.mark.asyncio
+    async def test_allows_ls_command(self):
+        hook = build_aws_safety_hook()
+
+        result = await hook(
+            {"tool_name": "Bash", "tool_input": {"command": "ls -la"}},
+            "tool_id",
+            MagicMock(),
+        )
+
+        assert result == {}
+
+    @pytest.mark.asyncio
+    async def test_allows_npm_command(self):
+        hook = build_aws_safety_hook()
+
+        result = await hook(
+            {"tool_name": "Bash", "tool_input": {"command": "npm install"}},
+            "tool_id",
+            MagicMock(),
+        )
+
+        assert result == {}
+
+    @pytest.mark.asyncio
+    async def test_ignores_non_bash_tools(self):
+        hook = build_aws_safety_hook()
+
+        result = await hook(
+            {"tool_name": "Write", "tool_input": {"file_path": "/tmp/test.txt"}},
+            "tool_id",
+            MagicMock(),
+        )
+
+        assert result == {}
+
+    @pytest.mark.asyncio
+    async def test_ignores_read_tool(self):
+        hook = build_aws_safety_hook()
+
+        result = await hook(
+            {"tool_name": "Read", "tool_input": {"file_path": "/tmp/test.txt"}},
+            "tool_id",
+            MagicMock(),
+        )
+
+        assert result == {}
+
+    @pytest.mark.asyncio
+    async def test_does_not_block_non_aws_prefixed_commands(self):
+        hook = build_aws_safety_hook()
+
+        result = await hook(
+            {"tool_name": "Bash", "tool_input": {"command": "awsome-cli deploy"}},
+            "tool_id",
+            MagicMock(),
+        )
+
+        assert result == {}
+
+
+class TestBlockedBashPatterns:
+    """Tests for blocked bash pattern constants."""
+
+    def test_prefixes_are_tuple(self):
+        assert isinstance(_BLOCKED_BASH_PREFIXES, tuple)
+
+    def test_exact_commands_are_set(self):
+        assert isinstance(_BLOCKED_BASH_EXACT_COMMANDS, set)
+
+    def test_aws_space_prefix(self):
+        assert "aws " in _BLOCKED_BASH_PREFIXES
+
+    def test_aws_exact_command(self):
+        assert "aws" in _BLOCKED_BASH_EXACT_COMMANDS
+
+
+class TestToolStatusMap:
+    """Tests for tool status formatters."""
+
+    def test_all_formatters_are_callable(self):
+        for tool_name, formatter in _TOOL_STATUS_MAP.items():
+            assert callable(formatter), f"{tool_name} formatter is not callable"
+
+    def test_all_formatters_return_string(self):
+        for tool_name, formatter in _TOOL_STATUS_MAP.items():
+            try:
+                result = formatter(
+                    {
+                        "repo": "test",
+                        "pattern": "test",
+                        "query": "test",
+                        "path": "test",
+                        "pr_number": 1,
+                    }
+                )
+                assert isinstance(result, str), (
+                    f"{tool_name} formatter returned {type(result)}"
+                )
+            except (KeyError, TypeError):
+                pass
+
+
+class TestHooksIntegration:
+    """Integration tests for hook combinations."""
+
+    @pytest.mark.asyncio
+    async def test_plan_mode_guard_and_status_hook_together(self):
+        session = MagicMock()
+        session.plan_mode = True
+        session_holder = [session]
+
+        set_status = AsyncMock()
+
+        hooks = build_hooks(set_status=set_status, session_holder=session_holder)
+
+        assert "PreToolUse" in hooks
+        assert len(hooks["PreToolUse"]) == 1
+        assert len(hooks["PreToolUse"][0].hooks) == 3
+
+    @pytest.mark.asyncio
+    async def test_multiple_tool_calls_in_plan_mode(self):
+        session = MagicMock()
+        session.plan_mode = True
+        session_holder = [session]
+
+        guard = build_plan_mode_guard(session_holder)
+
+        tools_to_test = [
+            ("Write", True),
+            ("Edit", True),
+            ("Bash", True),
+            ("mcp__strike__create_worktree", True),
+            ("mcp__strike__commit_and_pr", True),
+            ("Read", False),
+            ("Glob", False),
+            ("Grep", False),
+            ("mcp__strike__search_code", False),
+            ("mcp__strike__read_file", False),
+            ("mcp__strike__list_files", False),
+        ]
+
+        for tool_name, should_block in tools_to_test:
+            result = await guard(
+                {"tool_name": tool_name},
+                "tool_id",
+                MagicMock(),
+            )
+
+            if should_block:
+                assert result["hookSpecificOutput"]["permissionDecision"] == "deny", (
+                    f"{tool_name} should be blocked"
+                )
+            else:
+                assert result == {}, f"{tool_name} should be allowed"
+
+    @pytest.mark.asyncio
+    async def test_status_hook_with_various_tools(self):
+        set_status = AsyncMock()
+        hook = build_slack_status_hook(set_status)
+
+        test_cases = [
+            ("search_code", {"pattern": "foo", "repo": "bar"}, "Searching"),
+            ("read_file", {"repo": "zeus", "path": "main.py"}, "Reading"),
+            ("list_files", {"repo": "zeus", "path": "src/"}, "Browsing"),
+            ("get_pull_request", {"repo": "zeus", "pr_number": 142}, "Reading PR"),
+            ("create_worktree", {"repo": "zeus"}, "Setting up workspace"),
+        ]
+
+        for tool_name, tool_input, expected_keyword in test_cases:
+            set_status.reset_mock()
+            await hook(
+                {"tool_name": tool_name, "tool_input": tool_input},
+                "tool_id",
+                MagicMock(),
+            )
+            call_arg = set_status.call_args[0][0]
+            assert expected_keyword in call_arg, (
+                f"{tool_name} status should contain '{expected_keyword}'"
+            )

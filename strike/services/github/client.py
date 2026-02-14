@@ -38,7 +38,9 @@ class GitHubClientBase:
             try:
                 self._repo_map[r.name] = parse_github_url(r.url)
             except ValueError:
-                log.warning("Skipping repo %s — cannot parse GitHub URL: %s", r.name, r.url)
+                log.warning(
+                    "Skipping repo %s — cannot parse GitHub URL: %s", r.name, r.url
+                )
         self._session: aiohttp.ClientSession | None = None
 
     async def _get_session(self) -> aiohttp.ClientSession:
@@ -57,13 +59,17 @@ class GitHubClientBase:
             await self._session.close()
 
     def _resolve(self, repo_name: str) -> tuple[str, str]:
-        """Resolve a friendly repo name to (owner, slug)."""
+        """Resolve a friendly repo name or 'owner/slug' to (owner, slug)."""
         result = self._repo_map.get(repo_name)
-        if not result:
-            raise KeyError(
-                f"Unknown repo '{repo_name}'. Known repos: {', '.join(self._repo_map)}"
-            )
-        return result
+        if result:
+            return result
+        if "/" in repo_name:
+            for owner, slug in self._repo_map.values():
+                if f"{owner}/{slug}" == repo_name:
+                    return owner, slug
+        raise KeyError(
+            f"Unknown repo '{repo_name}'. Known repos: {', '.join(self._repo_map)}"
+        )
 
     def resolve_by_slug(self, full_name: str) -> str | None:
         """Reverse lookup: GitHub 'owner/repo' slug → friendly repo name."""

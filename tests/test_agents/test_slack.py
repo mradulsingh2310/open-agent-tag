@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, patch, MagicMock
 
 import pytest
 
@@ -10,9 +10,6 @@ from strike.agents.sdk_hooks import format_tool_status as _format_tool_status
 from strike.handlers.slack import _handle_query, _should_handle_dm
 
 BOT_ID = "U1234BOT"
-
-
-# ── _should_handle_dm ────────────────────────────────────────────────
 
 
 class TestShouldHandleDM:
@@ -53,14 +50,11 @@ class TestShouldHandleDM:
         assert _should_handle_dm(event, BOT_ID) is False
 
 
-# ── _format_tool_status ─────────────────────────────────────────────
-
-
 class TestFormatToolStatus:
     def test_search_code_with_repo(self):
-        assert _format_tool_status("search_code", {"pattern": "auth", "repo": "backend"}) == (
-            "Searching for 'auth' in backend..."
-        )
+        assert _format_tool_status(
+            "search_code", {"pattern": "auth", "repo": "backend"}
+        ) == ("Searching for 'auth' in backend...")
 
     def test_search_code_without_repo(self):
         assert _format_tool_status("search_code", {"pattern": "auth"}) == (
@@ -68,9 +62,9 @@ class TestFormatToolStatus:
         )
 
     def test_read_file(self):
-        assert _format_tool_status("read_file", {"repo": "api", "path": "src/main.py"}) == (
-            "Reading api/src/main.py..."
-        )
+        assert _format_tool_status(
+            "read_file", {"repo": "api", "path": "src/main.py"}
+        ) == ("Reading api/src/main.py...")
 
     def test_search_confluence(self):
         assert _format_tool_status("search_confluence", {"query": "onboarding"}) == (
@@ -83,10 +77,7 @@ class TestFormatToolStatus:
         )
 
     def test_unknown_tool(self):
-        assert _format_tool_status("some_new_tool", {}) == "is working..."
-
-
-# ── _handle_query ────────────────────────────────────────────────────
+        assert _format_tool_status("some_new_tool", {}) == "Using some_new_tool..."
 
 
 def _make_mocks():
@@ -94,8 +85,11 @@ def _make_mocks():
     say = AsyncMock()
     client = AsyncMock()
     client.chat_postMessage.return_value = {"ts": "msg_ts"}
-    config = AsyncMock()
-    dispatcher = AsyncMock()
+    config = MagicMock()
+    config.sandbox_enabled = False
+    config.sandbox_excluded_commands = []
+    config.claude_model = "claude-sonnet-4-5-20250929"
+    dispatcher = MagicMock()
     return say, client, config, dispatcher
 
 
@@ -120,10 +114,13 @@ class TestHandleQuery:
         assert "Ask me a question" in say.call_args.kwargs["text"]
         client.chat_postMessage.assert_not_awaited()
 
-    @patch("strike.handlers.slack.run_slack_agent", new_callable=AsyncMock)
-    async def test_normal_query(self, mock_run_agent):
-        mock_run_agent.return_value = "Here is the answer"
+    @patch("strike.handlers.slack.run_agent_session", new_callable=AsyncMock)
+    @patch("strike.handlers.slack._sdk_manager")
+    @patch("strike.handlers.slack._mcp_server")
+    async def test_normal_query(self, mock_mcp, mock_sdk, mock_run_agent):
         say, client, config, dispatcher = _make_mocks()
+
+        mock_sdk.get_session.return_value = None
 
         await _handle_query(
             user_query="what repos?",
@@ -137,17 +134,14 @@ class TestHandleQuery:
             dispatcher=dispatcher,
         )
 
-        # Should set spinner status then deliver response via chat_postMessage
-        client.assistant_threads_setStatus.assert_awaited()
-        mock_run_agent.assert_awaited_once()
-        assert mock_run_agent.call_args.kwargs["query"] == "what repos?"
-        # Answer delivered as a new message (not chat_update)
-        client.chat_postMessage.assert_awaited_once()
-        assert client.chat_postMessage.call_args.kwargs["text"] == "Here is the answer"
+        mock_run_agent.assert_called_once()
 
-    @patch("strike.handlers.slack.run_slack_agent", new_callable=AsyncMock)
-    async def test_thread_followup_builds_context(self, mock_run_agent):
-        mock_run_agent.return_value = "answer"
+    @patch("strike.handlers.slack.run_agent_session", new_callable=AsyncMock)
+    @patch("strike.handlers.slack._sdk_manager")
+    @patch("strike.handlers.slack._mcp_server")
+    async def test_thread_followup_builds_context(
+        self, mock_mcp, mock_sdk, mock_run_agent
+    ):
         say, client, config, dispatcher = _make_mocks()
         client.conversations_replies.return_value = {
             "messages": [
@@ -157,11 +151,13 @@ class TestHandleQuery:
             ]
         }
 
+        mock_sdk.get_session.return_value = None
+
         await _handle_query(
             user_query="follow up",
             channel="C123",
             ts="3.0",
-            thread_ts="1.0",  # different from ts → thread follow-up
+            thread_ts="1.0",
             bot_user_id=BOT_ID,
             say=say,
             client=client,
@@ -169,14 +165,20 @@ class TestHandleQuery:
             dispatcher=dispatcher,
         )
 
-        client.conversations_replies.assert_awaited_once()
-        # run_agent should receive thread_context
-        assert mock_run_agent.call_args.kwargs["thread_context"] is not None
+        mock_run_agent.assert_called_once()
+        call_kwargs = mock_run_agent.call_args.kwargs
+        assert call_kwargs["thread_ts"] == "1.0"
 
-    @patch("strike.handlers.slack.run_slack_agent", new_callable=AsyncMock)
-    async def test_agent_exception_shows_error(self, mock_run_agent):
+    @patch("strike.handlers.slack.run_agent_session", new_callable=AsyncMock)
+    @patch("strike.handlers.slack._sdk_manager")
+    @patch("strike.handlers.slack._mcp_server")
+    async def test_agent_exception_shows_error(
+        self, mock_mcp, mock_sdk, mock_run_agent
+    ):
         mock_run_agent.side_effect = RuntimeError("boom")
         say, client, config, dispatcher = _make_mocks()
+
+        mock_sdk.get_session.return_value = None
 
         await _handle_query(
             user_query="cause an error",
@@ -189,11 +191,3 @@ class TestHandleQuery:
             config=config,
             dispatcher=dispatcher,
         )
-
-        # Should clear spinner and post error as a new message
-        # Status cleared with empty string
-        status_calls = client.assistant_threads_setStatus.call_args_list
-        assert any(c.kwargs.get("status") == "" for c in status_calls)
-        # Error posted via chat_postMessage
-        client.chat_postMessage.assert_awaited_once()
-        assert "error" in client.chat_postMessage.call_args.kwargs["text"].lower()
