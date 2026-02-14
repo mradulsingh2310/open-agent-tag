@@ -9,6 +9,7 @@ description = "Slack AI agent that cross-references GitHub, Confluence, and Figm
 requires-python = ">=3.11"
 dependencies = [
     "anthropic>=0.42.0",
+    "claude-agent-sdk>=0.1.36",
     "slack-bolt>=1.21.0",
     "slack-sdk>=3.33.0",
     "websockets>=13.0",

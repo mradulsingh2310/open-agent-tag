@@ -1,0 +1,227 @@
+"""Git worktree management for concurrent coding tasks.
+
+Provides isolation between concurrent Slack threads by giving each task
+its own worktree checked out from a shared bare/base repo clone.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import shutil
+import time
+from pathlib import Path
+
+logger = logging.getLogger("strike.worktree")
+
+
+class WorktreeManager:
+    """Manages git worktrees for concurrent coding tasks."""
+
+    def __init__(
+        self,
+        base_repos: str = "/app/repos",
+        worktree_root: str = "/app/worktrees",
+    ) -> None:
+        self.BASE_REPOS = base_repos
+        self.WORKTREE_ROOT = worktree_root
+
+    # ------------------------------------------------------------------
+    # Internal helpers
+    # ------------------------------------------------------------------
+
+    def _base_repo_dir(self, repo: str) -> str:
+        return os.path.join(self.BASE_REPOS, repo)
+
+    def _worktree_path(self, task_id: str, repo: str) -> str:
+        return os.path.join(self.WORKTREE_ROOT, task_id, repo)
+
+    async def _git(
+        self,
+        *args: str,
+        cwd: str,
+    ) -> tuple[int, str, str]:
+        """Run a git command and return (returncode, stdout, stderr)."""
+        cmd = ["git", *args]
+        logger.debug("Running: %s (cwd=%s)", " ".join(cmd), cwd)
+
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            cwd=cwd,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        stdout_bytes, stderr_bytes = await proc.communicate()
+        stdout = stdout_bytes.decode()
+        stderr = stderr_bytes.decode()
+
+        if proc.returncode != 0:
+            logger.warning(
+                "git %s failed (rc=%d): %s",
+                args[0],
+                proc.returncode,
+                stderr.strip(),
+            )
+        return proc.returncode, stdout, stderr
+
+    # ------------------------------------------------------------------
+    # Public API
+    # ------------------------------------------------------------------
+
+    async def create_worktree(
+        self,
+        task_id: str,
+        repo: str,
+        *,
+        branch: str | None = None,
+        new_branch: str | None = None,
+        from_pr: int | None = None,
+    ) -> str:
+        """Create a worktree and return its absolute path.
+
+        Modes (in priority order):
+        - ``from_pr``  – fetch the PR head ref and check it out.
+        - ``branch``   – fetch and check out an existing remote branch.
+        - ``new_branch`` – create a new branch from ``origin/main``.
+        - (none)       – auto-generate a branch name from the task id.
+        """
+        base = self._base_repo_dir(repo)
+        wt_path = self._worktree_path(task_id, repo)
+
+        os.makedirs(os.path.dirname(wt_path), exist_ok=True)
+
+        logger.info(
+            "Creating worktree task_id=%s repo=%s path=%s",
+            task_id,
+            repo,
+            wt_path,
+        )
+
+        if from_pr is not None:
+            local_ref = f"pr-{from_pr}"
+            await self._git(
+                "fetch", "origin", f"pull/{from_pr}/head:{local_ref}",
+                cwd=base,
+            )
+            rc, out, err = await self._git(
+                "worktree", "add", wt_path, local_ref,
+                cwd=base,
+            )
+            if rc != 0:
+                raise RuntimeError(
+                    f"Failed to create worktree from PR #{from_pr}: {err}"
+                )
+
+        elif branch is not None:
+            await self._git("fetch", "origin", branch, cwd=base)
+            rc, out, err = await self._git(
+                "worktree", "add", wt_path, branch,
+                cwd=base,
+            )
+            if rc != 0:
+                raise RuntimeError(
+                    f"Failed to create worktree for branch {branch}: {err}"
+                )
+
+        elif new_branch is not None:
+            rc, out, err = await self._git(
+                "worktree", "add", "-b", new_branch, wt_path, "origin/main",
+                cwd=base,
+            )
+            if rc != 0:
+                raise RuntimeError(
+                    f"Failed to create worktree with new branch {new_branch}: {err}"
+                )
+
+        else:
+            auto_branch = f"strike/{task_id[:8]}"
+            rc, out, err = await self._git(
+                "worktree", "add", "-b", auto_branch, wt_path, "origin/main",
+                cwd=base,
+            )
+            if rc != 0:
+                raise RuntimeError(
+                    f"Failed to create worktree with auto branch {auto_branch}: {err}"
+                )
+
+        logger.info("Worktree ready at %s", wt_path)
+        return wt_path
+
+    async def cleanup_worktree(self, task_id: str, repo: str) -> None:
+        """Remove a single worktree for *repo* under *task_id*."""
+        base = self._base_repo_dir(repo)
+        wt_path = self._worktree_path(task_id, repo)
+
+        logger.info("Cleaning up worktree %s", wt_path)
+
+        # Best-effort git removal
+        await self._git("worktree", "remove", wt_path, "--force", cwd=base)
+
+        # Fallback: nuke the directory if it still exists
+        if os.path.exists(wt_path):
+            logger.warning("Directory still exists after git worktree remove, using shutil.rmtree")
+            shutil.rmtree(wt_path, ignore_errors=True)
+
+        await self._git("worktree", "prune", cwd=base)
+
+    async def cleanup_task(self, task_id: str) -> None:
+        """Remove ALL worktrees for a given *task_id*."""
+        task_dir = os.path.join(self.WORKTREE_ROOT, task_id)
+
+        if not os.path.isdir(task_dir):
+            logger.debug("No task directory for %s, nothing to clean", task_id)
+            return
+
+        logger.info("Cleaning up all worktrees for task %s", task_id)
+
+        for repo in os.listdir(task_dir):
+            repo_path = os.path.join(task_dir, repo)
+            if os.path.isdir(repo_path):
+                await self.cleanup_worktree(task_id, repo)
+
+        # Remove the task directory itself
+        if os.path.exists(task_dir):
+            shutil.rmtree(task_dir, ignore_errors=True)
+
+    async def cleanup_stale(self, ttl_seconds: int = 3600) -> None:
+        """Remove task directories whose mtime is older than *ttl_seconds*."""
+        if not os.path.isdir(self.WORKTREE_ROOT):
+            return
+
+        now = time.time()
+        cutoff = now - ttl_seconds
+
+        for entry in os.listdir(self.WORKTREE_ROOT):
+            task_dir = os.path.join(self.WORKTREE_ROOT, entry)
+            if not os.path.isdir(task_dir):
+                continue
+            if os.path.getmtime(task_dir) < cutoff:
+                logger.info(
+                    "Stale task directory %s (age=%ds), removing",
+                    entry,
+                    int(now - os.path.getmtime(task_dir)),
+                )
+                await self.cleanup_task(entry)
+
+    async def list_active(self) -> list[dict[str, str]]:
+        """Return metadata for every active worktree."""
+        results: list[dict[str, str]] = []
+
+        if not os.path.isdir(self.WORKTREE_ROOT):
+            return results
+
+        for task_id in os.listdir(self.WORKTREE_ROOT):
+            task_dir = os.path.join(self.WORKTREE_ROOT, task_id)
+            if not os.path.isdir(task_dir):
+                continue
+            for repo in os.listdir(task_dir):
+                repo_path = os.path.join(task_dir, repo)
+                if os.path.isdir(repo_path):
+                    results.append({
+                        "task_id": task_id,
+                        "repo": repo,
+                        "path": repo_path,
+                    })
+
+        return results

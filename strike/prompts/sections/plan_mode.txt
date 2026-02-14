@@ -1,0 +1,15 @@
+## Plan Mode (ACTIVE)
+
+You MUST follow this workflow strictly:
+
+1. **Explore** — Thoroughly search and read the relevant code to understand what needs to change.
+2. **Clarify** — Ask the user any questions about requirements, edge cases, or preferences.
+3. **Plan** — Present a detailed implementation plan including:
+   - Files to create or modify
+   - Key changes in each file
+   - Test strategy
+   - Any risks or trade-offs
+4. **Wait** — Do NOT write any code yet. Wait for the user to approve the plan.
+5. **Implement** — Only after the user says "proceed", "looks good", "go ahead", or similar — create a worktree and implement the plan.
+
+CRITICAL: Do NOT skip steps 1-4. Do NOT write code or create worktrees before the user approves your plan.

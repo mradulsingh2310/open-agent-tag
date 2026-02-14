@@ -17,6 +17,8 @@ from strike.common.config import DATA_DIR, REPOS_DIR, load_config
 log = setup_otel()
 setup_mlflow_tracing()
 
+WORKTREE_DIR = REPOS_DIR.parent / "worktrees"
+
 
 async def _start() -> None:
     log.info("Loading configuration...")
@@ -25,13 +27,16 @@ async def _start() -> None:
     # Ensure runtime dirs exist
     DATA_DIR.mkdir(exist_ok=True)
     REPOS_DIR.mkdir(exist_ok=True)
+    WORKTREE_DIR.mkdir(exist_ok=True)
 
     # Boot services
     from strike.services.confluence import ConfluenceClient
     from strike.services.figma import FigmaClient
     from strike.services.github import GitHubClient
+    from strike.services.git_ops import GitOpsService
     from strike.services.memory import MemoryStore
     from strike.services.repos import RepoManager
+    from strike.services.worktree import WorktreeManager
 
     memory = MemoryStore(DATA_DIR / "strike.db")
     await memory.initialize()
@@ -57,8 +62,10 @@ async def _start() -> None:
 
     github_client = None
     release_notes_generator = None
+    git_ops = None
     if config.github_token:
         github_client = GitHubClient(config.repos, config.github_token)
+        git_ops = GitOpsService(github_token=config.github_token)
         log.info("GitHub PR client ready")
 
         from strike.services.release_notes import ReleaseNotesGenerator
@@ -81,6 +88,13 @@ async def _start() -> None:
     else:
         log.warning("GITHUB_TOKEN not set — PR tools will be unavailable")
 
+    # Worktree manager for coding workflow
+    worktree_manager = WorktreeManager(
+        base_repos=str(REPOS_DIR),
+        worktree_root=str(WORKTREE_DIR),
+    )
+    log.info("Worktree manager ready (base=%s, root=%s)", REPOS_DIR, WORKTREE_DIR)
+
     # Start health-check + webhook server (used by ECS Fargate)
     health_runner = await start_health_server(
         webhook_secret=config.webhook_secret,
@@ -99,6 +113,8 @@ async def _start() -> None:
             confluence_client=confluence_client,
             figma_client=figma_client,
             github_client=github_client,
+            worktree_manager=worktree_manager,
+            git_ops=git_ops,
         )
     finally:
         await health_runner.cleanup()
