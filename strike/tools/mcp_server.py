@@ -10,6 +10,7 @@ from typing import Any
 
 from claude_agent_sdk import create_sdk_mcp_server, tool
 
+from strike.common.context import current_thread_ts
 from strike.tools.dispatcher import ToolDispatcher
 from strike.services.worktree import WorktreeManager
 from strike.services.git_ops import GitOpsService
@@ -219,13 +220,15 @@ def create_strike_mcp_server(
             (
                 "Create an isolated git worktree for making code changes. "
                 "Returns the worktree path. Use this before writing code to "
-                "any repo. The agent should work within the returned path."
+                "any repo. The agent should work within the returned path. "
+                "The task ID is set automatically from the current thread."
             ),
-            {"task_id": str, "repo": str},
+            {"repo": str},
         )
         async def create_worktree(args: dict[str, Any]) -> dict[str, Any]:
+            task_id = current_thread_ts.get()
             path = await worktree_manager.create_worktree(
-                task_id=args["task_id"],
+                task_id=task_id,
                 repo=args["repo"],
                 branch=args.get("branch"),
                 new_branch=args.get("new_branch"),

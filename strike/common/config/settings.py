@@ -81,6 +81,10 @@ class Settings:
     # Webhook
     webhook_secret: str = ""
 
+    # Sandbox
+    sandbox_enabled: bool = True
+    sandbox_excluded_commands: list[str] = field(default_factory=lambda: ["git", "gh"])
+
     # Changelog / release notes
     changelog_model: str = "claude-sonnet-4-5-20250929"
     changelog_triage_model: str = "claude-sonnet-4-5-20250929"
@@ -159,4 +163,6 @@ def load_config() -> Settings:
         changelog_triage_model=yaml_settings.get("changelog_triage_model", "claude-sonnet-4-5-20250929"),
         changelog_max_tool_rounds=yaml_settings.get("changelog_max_tool_rounds", 15),
         confluence_changelog_parent_id=yaml_settings.get("confluence_changelog_parent_id", ""),
+        sandbox_enabled=yaml_settings.get("sandbox_enabled", True),
+        sandbox_excluded_commands=yaml_settings.get("sandbox_excluded_commands", ["git", "gh"]),
     )

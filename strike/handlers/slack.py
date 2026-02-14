@@ -136,6 +136,7 @@ async def _handle_query(
             session_manager=session_manager,
             sdk_manager=_sdk_manager,
             mcp_server=_mcp_server,
+            worktree_root=_worktree_manager.WORKTREE_ROOT if _worktree_manager else None,
         )
     )
     session_manager.register_session(thread_ts, task)
@@ -347,6 +348,7 @@ async def start_slack(
                 session_manager=session_manager,
                 sdk_manager=_sdk_manager,
                 mcp_server=_mcp_server,
+                worktree_root=_worktree_manager.WORKTREE_ROOT if _worktree_manager else None,
             )
         )
         session_manager.register_session(thread_ts, task)
@@ -390,6 +392,7 @@ async def start_slack(
                 session_manager=session_manager,
                 sdk_manager=_sdk_manager,
                 mcp_server=_mcp_server,
+                worktree_root=_worktree_manager.WORKTREE_ROOT if _worktree_manager else None,
             )
         )
         session_manager.register_session(thread_ts, task)

@@ -4,15 +4,17 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from typing import Any
 
 from claude_agent_sdk import ClaudeAgentOptions
-from claude_agent_sdk.types import AssistantMessage, TextBlock
+from claude_agent_sdk.types import AssistantMessage, SandboxSettings, TextBlock
 
 from strike.agents.definitions import ALL_SUB_AGENTS
 from strike.agents.sdk_hooks import build_hooks
 from strike.agents.sdk_session import SDKSession, SDKSessionManager
 from strike.common.config import Settings
+from strike.common.context import current_thread_ts
 from strike.common.flags import MessageFlags
 from strike.handlers.delivery import deliver_response
 from strike.handlers.plan_buttons import build_plan_buttons
@@ -46,6 +48,7 @@ def build_options(
     client,
     session_holder: list[SDKSession | None],
     mcp_server: Any,
+    worktree_root: str | None = None,
 ) -> ClaudeAgentOptions:
     """Build ClaudeAgentOptions for a new SDK session."""
     model = resolve_model(flags, config)
@@ -57,17 +60,41 @@ def build_options(
 
     hooks = build_hooks(set_status=set_status, session_holder=session_holder)
 
+    # Pre-create task worktree directory as cwd
+    cwd: str | None = None
+    add_dirs: list[str] = []
+    if worktree_root:
+        task_dir = os.path.join(worktree_root, thread_ts)
+        os.makedirs(task_dir, exist_ok=True)
+        cwd = task_dir
+        add_dirs.append(os.path.join(worktree_root, os.pardir, "repos"))
+
+    # Build sandbox settings
+    sandbox: SandboxSettings | None = None
+    if config.sandbox_enabled:
+        sandbox = SandboxSettings(
+            enabled=True,
+            autoAllowBashIfSandboxed=True,
+            excludedCommands=config.sandbox_excluded_commands,
+            allowUnsandboxedCommands=False,
+            enableWeakerNestedSandbox=True,
+        )
+
     return ClaudeAgentOptions(
         mcp_servers={"strike": mcp_server},
         allowed_tools=[
             "mcp__strike__*",
             "Read", "Write", "Edit", "Bash", "Glob", "Grep", "Task",
+            "WebSearch", "WebFetch",
         ],
         permission_mode="bypassPermissions",
         model=model,
         system_prompt=system_prompt,
         hooks=hooks,
         agents=ALL_SUB_AGENTS,
+        cwd=cwd,
+        sandbox=sandbox,
+        add_dirs=add_dirs,
     )
 
 
@@ -95,8 +122,12 @@ async def run_agent_session(
     session_manager,
     sdk_manager: SDKSessionManager,
     mcp_server: Any,
+    worktree_root: str | None = None,
 ) -> None:
     """Run a query through the Claude Agent SDK session."""
+    # Set per-task context so MCP tools can read the current thread
+    current_thread_ts.set(thread_ts)
+
     # Mutable holder so the plan-mode guard hook can read session state
     session_holder: list[SDKSession | None] = [None]
 
@@ -108,7 +139,7 @@ async def run_agent_session(
             def options_factory():
                 return build_options(
                     flags, config, channel, thread_ts, client,
-                    session_holder, mcp_server,
+                    session_holder, mcp_server, worktree_root,
                 )
 
             session = await sdk_manager.get_or_create(
