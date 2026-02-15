@@ -37,6 +37,24 @@ repos:
     description: "This is the stateless repo for our agentic services mainly used by Zeus."
     changelog:
       enabled: false
+  - name: AWS Infra CDK
+    url: https://github.com/dealmeridian/infra-aws-workloads
+    branch: main
+    description: "This is the repo for our AWS CDK infrastructure."
+    changelog:
+      enabled: false
+  - name: Databricks Infra Stack
+    url: https://github.com/dealmeridian/infra-databricks
+    branch: main
+    description: "This is the repo for our Databricks infrastructure."
+    changelog:
+      enabled: false
+  - name: AWS management account Infra
+    url: https://github.com/dealmeridian/infra-aws-management
+    branch: main
+    description: "This is the repo for our AWS management account infrastructure."
+    changelog:
+      enabled: false
 
 settings:
   claude_model: claude-haiku-4-5-20251001
