@@ -60,6 +60,7 @@ def build_options(
     mcp_server: Any,
     start_time: float,
     worktree_root: str | None = None,
+    repo_manager: Any = None,
 ) -> ClaudeAgentOptions:
     """Build ClaudeAgentOptions for a new SDK session."""
     model = resolve_model(flags, config)
@@ -73,6 +74,7 @@ def build_options(
         session_holder=session_holder,
         start_time=start_time,
         lsp_enabled=config.lsp_enabled and bool(config.lsp_plugin_dirs),
+        repo_manager=repo_manager,
     )
 
     cwd: str | None = None
@@ -163,6 +165,7 @@ async def run_agent_session(
     worktree_root: str | None = None,
     worktree_manager: WorktreeManager | None = None,
     prev_session_id: str | None = None,
+    repo_manager: Any = None,
 ) -> None:
     """Run a query through the Claude Agent SDK session."""
     current_thread_ts.set(thread_ts)
@@ -220,6 +223,7 @@ async def run_agent_session(
                         mcp_server,
                         start_time,
                         proceed_worktree_root,
+                        repo_manager,
                     )
 
                 session = await sdk_manager.create_fresh_session(
@@ -245,6 +249,7 @@ async def run_agent_session(
                         mcp_server,
                         start_time,
                         worktree_root,
+                        repo_manager,
                     )
 
                 session = await sdk_manager.get_or_create(
@@ -285,7 +290,10 @@ async def run_agent_session(
                         should_deliver_interim = session.plan_mode or flags.interim
                         if should_deliver_interim:
                             text = "\n".join(message_parts)
-                            await deliver_response(client, channel, thread_ts, text)
+                            await deliver_response(
+                                client, channel, thread_ts, text,
+                                config=config, cost_tracker=tracker,
+                            )
 
                 elif isinstance(msg, ResultMessage):
                     usage = getattr(msg, "usage", None)

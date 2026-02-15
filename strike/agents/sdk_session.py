@@ -39,6 +39,7 @@ class SDKSession:
     round_count: int = 0
     cost_tracker: CostTracker | None = None
     model_pricing: dict[str, dict[str, float]] = field(default_factory=dict)
+    loaded_claude_mds: set[str] = field(default_factory=set)
 
     def touch(self) -> None:
         """Update last_activity timestamp."""
@@ -115,7 +116,11 @@ class SDKSessionManager:
 
             self._sessions[thread_ts] = session
             self._track_session(thread_ts, session)
-            log.info("Created new SDK session %s for thread %s", session.session_id, thread_ts)
+            log.info(
+                "Created new SDK session %s for thread %s",
+                session.session_id,
+                thread_ts,
+            )
             return session
 
     def _track_session(self, thread_ts: str, session: SDKSession) -> None:
@@ -168,7 +173,9 @@ class SDKSessionManager:
             self._sessions[thread_ts] = session
             self._track_session(thread_ts, session)
 
-        log.info("Created fresh SDK session %s for thread %s", session.session_id, thread_ts)
+        log.info(
+            "Created fresh SDK session %s for thread %s", session.session_id, thread_ts
+        )
         return session
 
     async def send_message(

@@ -39,6 +39,7 @@ _sdk_manager: SDKSessionManager | None = None
 _mcp_server: Any = None
 _config: Settings | None = None
 _worktree_manager: WorktreeManager | None = None
+_repo_manager: Any = None
 
 
 # ── Event dedup ──────────────────────────────────────────────────────
@@ -79,7 +80,9 @@ async def _fetch_plan_from_thread(
 ) -> str | None:
     """Fetch the plan = the bot message immediately before the button message."""
     result = await client.conversations_replies(
-        channel=channel, ts=thread_ts, limit=100,
+        channel=channel,
+        ts=thread_ts,
+        limit=100,
     )
     messages = result.get("messages", [])
 
@@ -96,7 +99,9 @@ async def _fetch_plan_by_walking_back(
 ) -> str | None:
     """Walk backwards in thread to find the plan message (last substantial bot msg)."""
     result = await client.conversations_replies(
-        channel=channel, ts=thread_ts, limit=100,
+        channel=channel,
+        ts=thread_ts,
+        limit=100,
     )
     messages = result.get("messages", [])
     for msg in reversed(messages):
@@ -126,6 +131,7 @@ async def _handle_query(
     client,
     config: Settings,
     dispatcher: ToolDispatcher,
+    repo_manager: Any = None,
 ) -> None:
     """Shared entry point for handling a user query from any Slack surface."""
     if not user_query:
@@ -179,8 +185,7 @@ async def _handle_query(
                 )
             else:
                 clean_query = (
-                    "Plan approved. Proceed with implementation.\n\n"
-                    + clean_query
+                    "Plan approved. Proceed with implementation.\n\n" + clean_query
                 )
             flags = MessageFlags()  # Reset flags — no plan_mode
 
@@ -196,9 +201,12 @@ async def _handle_query(
             session_manager=session_manager,
             sdk_manager=_sdk_manager,
             mcp_server=_mcp_server,
-            worktree_root=_worktree_manager.WORKTREE_ROOT if _worktree_manager else None,
+            worktree_root=_worktree_manager.WORKTREE_ROOT
+            if _worktree_manager
+            else None,
             worktree_manager=_worktree_manager,
             prev_session_id=prev_session_id,
+            repo_manager=repo_manager or _repo_manager,
         )
     )
     session_manager.register_session(thread_ts, task)
@@ -289,7 +297,7 @@ async def start_slack(
     git_ops: GitOpsService | None = None,
 ) -> None:
     """Boot the Slack app and start listening via Socket Mode."""
-    global _sdk_manager, _mcp_server, _config, _worktree_manager
+    global _sdk_manager, _mcp_server, _config, _worktree_manager, _repo_manager
 
     app = AsyncApp(token=config.slack_bot_token)
 
@@ -316,6 +324,7 @@ async def start_slack(
     _sdk_manager = SDKSessionManager()
     _config = config
     _worktree_manager = worktree_manager
+    _repo_manager = repo_manager
 
     # Start background cleanup task for idle sessions
     async def _cleanup_loop():
@@ -363,6 +372,7 @@ async def start_slack(
             client=client,
             config=config,
             dispatcher=dispatcher,
+            repo_manager=repo_manager,
         )
 
     @app.event("message")
@@ -383,6 +393,7 @@ async def start_slack(
             client=client,
             config=config,
             dispatcher=dispatcher,
+            repo_manager=repo_manager,
         )
 
     @app.event("reaction_added")
@@ -428,7 +439,9 @@ async def start_slack(
         )
 
         # 5. Create new session with plan as first message
-        impl_query = f"## Approved Plan\n\n{plan_text}\n\n---\n\nImplement this plan now."
+        impl_query = (
+            f"## Approved Plan\n\n{plan_text}\n\n---\n\nImplement this plan now."
+        )
 
         session_manager = get_session_manager()
         task = asyncio.create_task(
@@ -443,9 +456,12 @@ async def start_slack(
                 session_manager=session_manager,
                 sdk_manager=_sdk_manager,
                 mcp_server=_mcp_server,
-                worktree_root=_worktree_manager.WORKTREE_ROOT if _worktree_manager else None,
+                worktree_root=_worktree_manager.WORKTREE_ROOT
+                if _worktree_manager
+                else None,
                 worktree_manager=_worktree_manager,
                 prev_session_id=prev_session_id,
+                repo_manager=_repo_manager,
             )
         )
         session_manager.register_session(thread_ts, task)
@@ -489,7 +505,10 @@ async def start_slack(
                 session_manager=session_manager,
                 sdk_manager=_sdk_manager,
                 mcp_server=_mcp_server,
-                worktree_root=_worktree_manager.WORKTREE_ROOT if _worktree_manager else None,
+                worktree_root=_worktree_manager.WORKTREE_ROOT
+                if _worktree_manager
+                else None,
+                repo_manager=_repo_manager,
             )
         )
         session_manager.register_session(thread_ts, task)
@@ -507,7 +526,9 @@ async def start_slack(
             try:
                 await _worktree_manager.cleanup_task(thread_ts)
             except Exception:
-                log.warning("Failed to cleanup worktrees for %s", thread_ts, exc_info=True)
+                log.warning(
+                    "Failed to cleanup worktrees for %s", thread_ts, exc_info=True
+                )
 
         await client.chat_postMessage(
             channel=channel,

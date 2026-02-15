@@ -17,7 +17,9 @@ MAX_FILE_LINES = 500
 
 
 class RepoManager:
-    def __init__(self, repos: list[RepoConfig], repos_dir: Path, github_token: str = "") -> None:
+    def __init__(
+        self, repos: list[RepoConfig], repos_dir: Path, github_token: str = ""
+    ) -> None:
         self._repos = {r.name: r for r in repos}
         self._repos_dir = repos_dir
         self._github_token = github_token
@@ -26,7 +28,13 @@ class RepoManager:
     def _repo_path(self, name: str) -> Path:
         return self._repos_dir / name
 
-    def github_url(self, repo_name: str, path: str, start_line: int | None = None, end_line: int | None = None) -> str:
+    def github_url(
+        self,
+        repo_name: str,
+        path: str,
+        start_line: int | None = None,
+        end_line: int | None = None,
+    ) -> str:
         """Build a GitHub permalink for a file in a repo."""
         repo = self._repos.get(repo_name)
         if not repo:
@@ -45,7 +53,10 @@ class RepoManager:
     def _clone_url(self, url: str) -> str:
         """Inject token into HTTPS URL for authentication."""
         if self._github_token and url.startswith("https://github.com/"):
-            return url.replace("https://github.com/", f"https://x-access-token:{self._github_token}@github.com/")
+            return url.replace(
+                "https://github.com/",
+                f"https://x-access-token:{self._github_token}@github.com/",
+            )
         return url
 
     async def sync_all(self) -> None:
@@ -57,7 +68,9 @@ class RepoManager:
         path = self._repo_path(repo.name)
         if path.exists():
             log.info("Pulling %s...", repo.name)
-            await self._run_git(["git", "-C", str(path), "pull", "--ff-only", "origin", repo.branch])
+            await self._run_git(
+                ["git", "-C", str(path), "pull", "--ff-only", "origin", repo.branch]
+            )
         else:
             log.info("Cloning %s...", repo.name)
             clone_url = self._clone_url(repo.url)
@@ -94,7 +107,14 @@ class RepoManager:
 
             cmd = ["grep", "-rn", "--include=*", "-E", pattern, str(path)]
             if file_glob:
-                cmd = ["grep", "-rn", f"--include={file_glob}", "-E", pattern, str(path)]
+                cmd = [
+                    "grep",
+                    "-rn",
+                    f"--include={file_glob}",
+                    "-E",
+                    pattern,
+                    str(path),
+                ]
 
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
@@ -127,7 +147,7 @@ class RepoManager:
         Output format: RepoName/path/to/file.java:42:  some code  (https://github.com/…#L42)
         """
         # Split on first ":" after the repo name prefix
-        after_repo = relative_line[len(repo_name) + 1:]  # strip "RepoName/"
+        after_repo = relative_line[len(repo_name) + 1 :]  # strip "RepoName/"
         parts = after_repo.split(":", 2)  # ["path/to/file", "42", "  code"]
         if len(parts) >= 2 and parts[1].isdigit():
             file_path = parts[0]
@@ -213,6 +233,17 @@ class RepoManager:
             return f"No files found in {repo}/{path or ''}"
 
         return "\n".join(result)
+
+    # ── CLAUDE.md ─────────────────────────────────────────────────────
+
+    def read_claude_md(self, repo: str) -> str | None:
+        """Read CLAUDE.md from repo root, or return None if not found."""
+        if repo not in self._repos:
+            return None
+        claude_md_path = self._repo_path(repo) / "CLAUDE.md"
+        if claude_md_path.is_file():
+            return claude_md_path.read_text(errors="replace")
+        return None
 
     # ── Helpers ───────────────────────────────────────────────────────
 

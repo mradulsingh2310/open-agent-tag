@@ -1,22 +1,17 @@
 """Tests for strike/handlers/delivery.py - Response delivery.
 
-Includes unit tests for chunking logic and integration tests for Slack delivery.
+Includes unit tests for LLM summary and Slack delivery tiers.
 """
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from strike.handlers.delivery import (
     _SHORT_LIMIT,
-    _MEDIUM_LIMIT,
-    _SLACK_CHAR_LIMIT,
     deliver_response,
-    _split_at_points,
-    _find_split_point,
-    _extract_summary,
 )
 
 
@@ -25,187 +20,6 @@ class TestConstants:
 
     def test_short_limit(self):
         assert _SHORT_LIMIT == 4_000
-
-    def test_medium_limit(self):
-        assert _MEDIUM_LIMIT == 30_000
-
-    def test_slack_char_limit(self):
-        assert _SLACK_CHAR_LIMIT == 40_000
-
-    def test_limits_relationship(self):
-        assert _SHORT_LIMIT < _MEDIUM_LIMIT < _SLACK_CHAR_LIMIT
-
-
-class TestSplitAtPoints:
-    """Tests for _split_at_points function."""
-
-    def test_short_text_returns_single_chunk(self):
-        text = "short text"
-        result = _split_at_points(text, 100)
-        assert result == [text]
-
-    def test_splits_at_heading(self):
-        text = "Some content\n## Heading\nMore content"
-        result = _split_at_points(text, 25)
-
-        assert len(result) == 2
-        assert "Heading" in result[1] or any("Heading" in r for r in result)
-
-    def test_splits_at_numbered_list(self):
-        text = "First paragraph\n1. Item one\n2. Item two\nSecond paragraph"
-        result = _split_at_points(text, 25)
-
-        assert len(result) >= 2
-
-    def test_splits_at_bullet_list(self):
-        text = "Intro\n- Point one\n- Point two\nConclusion"
-        result = _split_at_points(text, 20)
-
-        assert len(result) >= 2
-
-    def test_splits_at_double_newline(self):
-        text = "First paragraph\n\nSecond paragraph"
-        result = _split_at_points(text, 15)
-
-        assert len(result) >= 2
-
-    def test_splits_at_sentence_end(self):
-        text = "This is sentence one. This is sentence two."
-        result = _split_at_points(text, 25)
-
-        assert len(result) >= 2
-
-    def test_falls_back_to_space(self):
-        text = "a" * 100
-        result = _split_at_points(text, 50)
-
-        assert len(result) == 2
-        assert len(result[0]) <= 50
-
-    def test_falls_back_to_hard_split(self):
-        text = "a" * 100
-        result = _split_at_points(text, 50)
-
-        assert len(result) == 2
-
-    def test_empty_text(self):
-        result = _split_at_points("", 100)
-        assert result == [""]
-
-    def test_exact_limit_text(self):
-        text = "a" * 100
-        result = _split_at_points(text, 100)
-        assert result == [text]
-
-    def test_multiple_splits(self):
-        text = "\n".join(
-            [
-                "## Section 1",
-                "Content for section 1",
-                "## Section 2",
-                "Content for section 2",
-                "## Section 3",
-                "Content for section 3",
-            ]
-        )
-        result = _split_at_points(text, 30)
-
-        assert len(result) >= 3
-
-
-class TestFindSplitPoint:
-    """Tests for _find_split_point function."""
-
-    def test_finds_heading(self):
-        text = "Some text\n## Heading\nMore text"
-        pos = _find_split_point(text, 50)
-
-        assert pos > 0
-        assert pos < len(text)
-
-    def test_finds_numbered_item(self):
-        text = "Content\n1. First item\n2. Second"
-        pos = _find_split_point(text, 50)
-
-        assert pos > 0
-
-    def test_finds_bullet_item(self):
-        text = "Intro\n- Bullet point\nMore"
-        pos = _find_split_point(text, 50)
-
-        assert pos > 0
-
-    def test_finds_double_newline(self):
-        text = "First para\n\nSecond para"
-        pos = _find_split_point(text, 15)
-
-        assert text[pos : pos + 2] == "\n\n" or pos < len(text)
-
-    def test_finds_sentence_end(self):
-        text = "First sentence. Second sentence."
-        pos = _find_split_point(text, 20)
-
-        assert pos > 0
-        assert text[pos - 1] == "." or text[pos] == "."
-
-    def test_finds_space_as_last_resort(self):
-        text = "word1 word2 word3 word4"
-        pos = _find_split_point(text, 15)
-
-        assert text[pos] == " "
-
-    def test_returns_max_len_if_no_split_found(self):
-        text = "a" * 100
-        pos = _find_split_point(text, 50)
-
-        assert pos == 50
-
-
-class TestExtractSummary:
-    """Tests for _extract_summary function."""
-
-    def test_short_text_returns_all(self):
-        text = "Short text"
-        result = _extract_summary(text)
-        assert result == text
-
-    def test_extracts_first_lines(self):
-        text = "\n".join([f"Line {i}" for i in range(20)])
-        result = _extract_summary(text, max_lines=5)
-
-        lines = result.split("\n")
-        non_empty_lines = [
-            l for l in lines if l.strip() and not l.startswith(":point_down:")
-        ]
-        assert len(non_empty_lines) <= 8
-
-    def test_skips_empty_lines_in_count(self):
-        text = "Line 1\n\n\nLine 2\n\nLine 3"
-        result = _extract_summary(text, max_lines=3)
-
-        assert "Line 1" in result
-        assert "Line 2" in result
-
-    def test_adds_ellipsis_for_long_text(self):
-        text = "\n".join([f"Line {i}" for i in range(50)])
-        result = _extract_summary(text, max_lines=5)
-
-        assert "full response" in result.lower() or "attached" in result.lower()
-
-    def test_no_ellipsis_for_short_text(self):
-        text = "Line 1\nLine 2"
-        result = _extract_summary(text, max_lines=5)
-
-        assert "full response" not in result.lower()
-
-    def test_empty_text(self):
-        result = _extract_summary("")
-        assert result == ""
-
-    def test_all_empty_lines(self):
-        text = "\n\n\n"
-        result = _extract_summary(text)
-        assert "full response" in result.lower() or result.strip() == ""
 
 
 class TestDeliverResponse:
@@ -219,44 +33,8 @@ class TestDeliverResponse:
         return client
 
     @pytest.mark.asyncio
-    async def test_medium_response_chunks(self, mock_client):
-        answer = "## Section 1\n\n" + "x" * 30000 + "\n\n## Section 2\n\n" + "y" * 30000
-
-        await deliver_response(
-            mock_client,
-            "C12345",
-            "1234567890.123456",
-            answer,
-        )
-
-        assert (
-            mock_client.chat_postMessage.call_count >= 2
-            or mock_client.files_upload_v2.called
-        )
-
-    @pytest.mark.asyncio
-    async def test_medium_response_with_extra_blocks_sent_separately(self, mock_client):
-        # Create a response that's > 4000 but < 30000 chars (medium tier)
-        answer = "## Section 1\n\n" + "x" * 5000 + "\n\n## Section 2\n\n" + "y" * 5000
-        extra_blocks = [{"type": "actions", "elements": []}]
-
-        await deliver_response(
-            mock_client,
-            "C12345",
-            "1234567890.123456",
-            answer,
-            extra_blocks=extra_blocks,
-        )
-
-        # Extra blocks sent as separate message after content chunks
-        assert mock_client.chat_postMessage.call_count >= 2
-        last_call = mock_client.chat_postMessage.call_args_list[-1][1]
-        assert "blocks" in last_call
-        assert last_call["blocks"] == extra_blocks
-
-    @pytest.mark.asyncio
-    async def test_large_response_uses_file_upload(self, mock_client):
-        answer = "a" * 50_000
+    async def test_short_response_sent_inline(self, mock_client):
+        answer = "Short answer under limit."
 
         await deliver_response(
             mock_client,
@@ -266,6 +44,24 @@ class TestDeliverResponse:
         )
 
         mock_client.chat_postMessage.assert_called_once()
+        call_kwargs = mock_client.chat_postMessage.call_args[1]
+        assert call_kwargs["text"] == answer
+        mock_client.files_upload_v2.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_long_response_no_config_sends_file_only(self, mock_client):
+        """Without config/tracker the LLM path returns None; only the file is sent."""
+        answer = "a" * 50_000
+
+        await deliver_response(
+            mock_client,
+            "C12345",
+            "1234567890.123456",
+            answer,
+        )
+
+        # No summary message, just the file upload
+        mock_client.chat_postMessage.assert_not_called()
         mock_client.files_upload_v2.assert_called_once()
 
         file_kwargs = mock_client.files_upload_v2.call_args[1]
@@ -273,7 +69,79 @@ class TestDeliverResponse:
         assert file_kwargs["filename"] == "response.md"
 
     @pytest.mark.asyncio
-    async def test_large_response_with_extra_blocks_sent_separately(self, mock_client):
+    async def test_long_response_uses_llm_summary(self, mock_client):
+        """When config and cost_tracker are provided the LLM summary is posted."""
+        mock_config = MagicMock()
+        mock_config.anthropic_api_key = "test-key"
+        mock_config.claude_model = "claude-haiku-4-5-20251001"
+        mock_config.model_pricing = {}
+
+        mock_tracker = MagicMock()
+        mock_tracker._phase = "agent"
+
+        answer = "a" * 50_000
+
+        fake_response = MagicMock()
+        fake_response.content = [MagicMock(text="This is an LLM summary.")]
+        fake_response.usage = MagicMock(input_tokens=100, output_tokens=20)
+
+        with patch(
+            "strike.handlers.delivery.TrackedAnthropic"
+        ) as MockLLM:
+            instance = MockLLM.return_value
+            instance.messages = MagicMock()
+            instance.messages.create = AsyncMock(return_value=fake_response)
+
+            await deliver_response(
+                mock_client,
+                "C12345",
+                "1234567890.123456",
+                answer,
+                config=mock_config,
+                cost_tracker=mock_tracker,
+            )
+
+        mock_client.chat_postMessage.assert_called_once()
+        summary_text = mock_client.chat_postMessage.call_args[1]["text"]
+        assert "LLM summary" in summary_text
+        assert "full response" in summary_text.lower()
+        mock_client.files_upload_v2.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_llm_failure_sends_file_without_summary(self, mock_client):
+        """If the LLM call raises, we just send the file — no summary message."""
+        mock_config = MagicMock()
+        mock_config.anthropic_api_key = "test-key"
+        mock_config.claude_model = "claude-haiku-4-5-20251001"
+        mock_config.model_pricing = {}
+
+        mock_tracker = MagicMock()
+        mock_tracker._phase = "agent"
+
+        answer = "First line\nSecond line\n" + "x" * 50_000
+
+        with patch(
+            "strike.handlers.delivery.TrackedAnthropic"
+        ) as MockLLM:
+            instance = MockLLM.return_value
+            instance.messages = MagicMock()
+            instance.messages.create = AsyncMock(side_effect=RuntimeError("API error"))
+
+            await deliver_response(
+                mock_client,
+                "C12345",
+                "1234567890.123456",
+                answer,
+                config=mock_config,
+                cost_tracker=mock_tracker,
+            )
+
+        # No summary message posted; only the file
+        mock_client.chat_postMessage.assert_not_called()
+        mock_client.files_upload_v2.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_long_response_with_extra_blocks_sent_separately(self, mock_client):
         answer = "a" * 50_000
         extra_blocks = [{"type": "actions", "elements": []}]
 
@@ -285,9 +153,9 @@ class TestDeliverResponse:
             extra_blocks=extra_blocks,
         )
 
-        # Two messages: summary + buttons, plus file upload
-        assert mock_client.chat_postMessage.call_count == 2
-        last_call = mock_client.chat_postMessage.call_args_list[-1][1]
+        # No summary (no config), but extra_blocks message + file upload
+        assert mock_client.chat_postMessage.call_count == 1
+        last_call = mock_client.chat_postMessage.call_args[1]
         assert "blocks" in last_call
         assert last_call["blocks"] == extra_blocks
 
@@ -301,6 +169,20 @@ class TestDeliverResponse:
         )
 
         mock_client.chat_postMessage.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_over_short_limit_sends_file(self, mock_client):
+        """Anything over _SHORT_LIMIT immediately goes to file upload."""
+        answer = "Line 1\n\n## Section\n\n" + "a" * _SHORT_LIMIT
+
+        await deliver_response(
+            mock_client,
+            "C12345",
+            "1234567890.123456",
+            answer,
+        )
+
+        mock_client.files_upload_v2.assert_called_once()
 
 
 class TestDeliverResponseEdgeCases:
@@ -368,19 +250,7 @@ class TestDeliverResponseEdgeCases:
         )
 
         mock_client.chat_postMessage.assert_called_once()
-
-    @pytest.mark.asyncio
-    async def test_response_one_over_limit(self, mock_client):
-        answer = "Line 1\n\n## Section\n\n" + "a" * (_SHORT_LIMIT)
-
-        await deliver_response(
-            mock_client,
-            "C12345",
-            "1234567890.123456",
-            answer,
-        )
-
-        assert mock_client.chat_postMessage.call_count >= 1
+        mock_client.files_upload_v2.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_multiline_response_preserved(self, mock_client):
@@ -517,4 +387,5 @@ Overall, the PR looks good! Just a few minor suggestions.
             answer,
         )
 
-        assert mock_client.chat_postMessage.call_count >= 1
+        # Over _SHORT_LIMIT → file upload
+        mock_client.files_upload_v2.assert_called_once()

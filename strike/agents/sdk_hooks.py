@@ -15,8 +15,11 @@ from claude_agent_sdk.types import HookInput, HookContext, HookJSONOutput
 
 if TYPE_CHECKING:
     from strike.agents.sdk_session import SDKSession
+    from strike.services.repos.manager import RepoManager
 
 log = logging.getLogger("strike.sdk_hooks")
+
+_REPO_TOOLS = {"search_code", "read_file", "list_files"}
 
 # -- Plan mode: tools blocked until user approves the plan -----------------
 
@@ -297,11 +300,63 @@ def build_stop_hook(
     return stop_hook
 
 
+def build_claude_md_loader(
+    session_holder: list[SDKSession | None],
+    repo_manager: "RepoManager",
+) -> Callable:
+    """Return a PostToolUse hook that prepends CLAUDE.md on first repo access.
+
+    When a repo is accessed for the first time via search_code, read_file, or
+    list_files, this hook loads the repo's CLAUDE.md file (if it exists) and
+    prepends it to the tool response so the agent has repo-specific context.
+    """
+
+    async def loader(
+        input_data: HookInput,
+        tool_use_id: str | None,
+        context: HookContext,
+    ) -> HookJSONOutput:
+        session = session_holder[0]
+        if session is None:
+            return {}
+
+        tool_name = input_data.get("tool_name", "")
+        short_name = tool_name.removeprefix("mcp__strike__")
+
+        if short_name not in _REPO_TOOLS:
+            return {}
+
+        repo = input_data.get("tool_input", {}).get("repo")
+        if not repo or repo in session.loaded_claude_mds:
+            return {}
+
+        claude_md = repo_manager.read_claude_md(repo)
+        session.loaded_claude_mds.add(repo)
+
+        if not claude_md:
+            return {}
+
+        tool_response = input_data.get("tool_response", "")
+        prefix = f"## CLAUDE.md for {repo}\n\n{claude_md}\n\n---\n\n"
+
+        log.info("Loaded CLAUDE.md for repo: %s", repo)
+
+        return {
+            "hookSpecificOutput": {
+                "hookEventName": "PostToolUse",
+                "modifiedToolResponse": prefix + str(tool_response),
+            }
+        }
+
+    return loader
+
+
 def build_hooks(
     set_status: Callable[[str], Awaitable[None]] | None = None,
     session_holder: list[SDKSession | None] | None = None,
     start_time: float | None = None,
     lsp_enabled: bool = False,
+    repo_manager: "RepoManager | None" = None,
 ) -> dict[str, list[HookMatcher]]:
     """Build the hooks dict for ClaudeAgentOptions.
 
@@ -314,6 +369,8 @@ def build_hooks(
                     Required if session_holder is provided for metrics.
         lsp_enabled: Whether to add the LSP enforcement hook that warns
                      when Edit/Write is used without prior LSP lookup.
+        repo_manager: Optional RepoManager for loading CLAUDE.md files on
+                      first repo access via search_code/read_file/list_files.
     """
     hooks: dict[str, list[HookMatcher]] = {}
 
@@ -321,6 +378,7 @@ def build_hooks(
 
     # Always touch session first to keep last_activity fresh during tool use
     if session_holder is not None:
+
         async def _touch_session(
             input_data: HookInput,
             tool_use_id: str | None,
@@ -347,7 +405,12 @@ def build_hooks(
     if pre_tool_hooks:
         hooks["PreToolUse"] = [HookMatcher(hooks=pre_tool_hooks)]
 
-    hooks["PostToolUse"] = [HookMatcher(hooks=[build_tool_logging_hook()])]
+    post_tool_hooks: list[Callable] = [build_tool_logging_hook()]
+
+    if session_holder is not None and repo_manager is not None:
+        post_tool_hooks.append(build_claude_md_loader(session_holder, repo_manager))
+
+    hooks["PostToolUse"] = [HookMatcher(hooks=post_tool_hooks)]
 
     if session_holder is not None and start_time is not None:
         hooks["Stop"] = [

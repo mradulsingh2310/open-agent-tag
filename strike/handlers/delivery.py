@@ -1,21 +1,17 @@
-"""Response delivery — chunking, splitting, and posting to Slack."""
+"""Response delivery — short messages inline, long ones as file with LLM summary."""
 
 from __future__ import annotations
 
-import re
+import logging
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from strike.common.config import Settings
+    from strike.common.cost import CostTracker
+
+log = logging.getLogger("strike.delivery")
 
 _SHORT_LIMIT = 4_000
-_MEDIUM_LIMIT = 30_000
-_SLACK_CHAR_LIMIT = 40_000
-
-_POINT_RE = re.compile(
-    r"\n(?="
-    r"#{1,6}\s"
-    r"|\d+[\.\)]\s"
-    r"|[-*+]\s"
-    r"|\n"
-    r")"
-)
 
 
 async def deliver_response(
@@ -24,8 +20,14 @@ async def deliver_response(
     thread_ts: str,
     answer: str,
     extra_blocks: list[dict] | None = None,
+    config: "Settings | None" = None,
+    cost_tracker: "CostTracker | None" = None,
 ) -> None:
     """Pick the right delivery tier and send the response.
+
+    * Short (≤ 4 000 chars) — posted as a normal message.
+    * Everything else — an LLM-generated summary is posted, and the full
+      response is uploaded as a ``response.md`` file.
 
     If *extra_blocks* is provided (e.g. plan-mode buttons), they are sent
     as a separate message after the response.
@@ -39,22 +41,14 @@ async def deliver_response(
             text=answer,
         )
 
-    elif length <= _MEDIUM_LIMIT:
-        chunks = _split_at_points(answer, _SLACK_CHAR_LIMIT)
-        for chunk in chunks:
+    else:
+        summary = await _llm_summary(answer, config, cost_tracker)
+        if summary:
             await client.chat_postMessage(
                 channel=channel,
                 thread_ts=thread_ts,
-                text=chunk,
+                text=summary,
             )
-
-    else:
-        summary = _extract_summary(answer)
-        await client.chat_postMessage(
-            channel=channel,
-            thread_ts=thread_ts,
-            text=summary,
-        )
         await client.files_upload_v2(
             channel=channel,
             thread_ts=thread_ts,
@@ -73,60 +67,57 @@ async def deliver_response(
         )
 
 
-def _split_at_points(text: str, max_len: int) -> list[str]:
-    """Split text into chunks at logical boundaries."""
-    if len(text) <= max_len:
-        return [text]
+async def _llm_summary(
+    text: str,
+    config: "Settings | None" = None,
+    cost_tracker: "CostTracker | None" = None,
+) -> str | None:
+    """Produce a concise 3-4 line summary of *text* using an LLM call.
 
-    chunks: list[str] = []
-    while text:
-        if len(text) <= max_len:
-            chunks.append(text)
-            break
-        split_at = _find_split_point(text, max_len)
-        chunks.append(text[:split_at].rstrip())
-        text = text[split_at:].lstrip("\n")
+    Returns ``None`` when the LLM is unavailable (no config / tracker) or
+    when the API call fails — the caller should just send the file without
+    a summary message.
+    """
+    if config is None or cost_tracker is None:
+        return None
 
-    return chunks
+    try:
+        from strike.common.cost import TrackedAnthropic
 
+        llm = TrackedAnthropic(
+            api_key=config.anthropic_api_key,
+            tracker=cost_tracker,
+            model_pricing=config.model_pricing,
+        )
 
-def _find_split_point(text: str, max_len: int) -> int:
-    """Find the best position to split text within max_len chars."""
-    window = text[:max_len]
+        prev_phase = cost_tracker._phase
+        cost_tracker.set_phase("summary")
 
-    best = -1
-    for m in _POINT_RE.finditer(window):
-        best = m.start()
-    if best > 0:
-        return best
+        # Cap the input to avoid excessive token usage on very large responses
+        preview = text[:12_000] if len(text) > 12_000 else text
 
-    pos = window.rfind("\n\n")
-    if pos > 0:
-        return pos
+        try:
+            response = await llm.messages.create(
+                model=config.claude_model,
+                max_tokens=300,
+                messages=[
+                    {
+                        "role": "user",
+                        "content": (
+                            "Summarize the following response in 3-4 concise lines. "
+                            "Focus on the key points, outcomes, and any actions taken. "
+                            "Do NOT use bullet points — write plain sentences.\n\n"
+                            f"---\n{preview}\n---"
+                        ),
+                    }
+                ],
+            )
+            summary = response.content[0].text.strip()
+            summary += "\n\n:point_down: _See the full response in the attached file._"
+            return summary
+        finally:
+            cost_tracker.set_phase(prev_phase)
 
-    pos = max(window.rfind(". "), window.rfind(".\n"))
-    if pos > 0:
-        return pos + 1
-
-    pos = window.rfind(" ")
-    if pos > 0:
-        return pos
-
-    return max_len
-
-
-def _extract_summary(text: str, max_lines: int = 8) -> str:
-    """Pull the first few meaningful lines as a summary."""
-    lines = text.split("\n")
-    summary_lines: list[str] = []
-    for line in lines:
-        if len(summary_lines) >= max_lines:
-            break
-        stripped = line.strip()
-        if stripped:
-            summary_lines.append(line)
-
-    summary = "\n".join(summary_lines)
-    if len(text) > len(summary):
-        summary += "\n\n:point_down: _See the full response in the attached file._"
-    return summary
+    except Exception:
+        log.warning("LLM summary failed; sending file without summary", exc_info=True)
+        return None
