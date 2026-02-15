@@ -11,6 +11,7 @@ import logging
 import time
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator
+from uuid import uuid4
 
 from claude_agent_sdk import ClaudeSDKClient, ClaudeAgentOptions, HookMatcher
 from claude_agent_sdk.types import AssistantMessage, TextBlock, ToolUseBlock
@@ -30,6 +31,9 @@ class SDKSession:
     plan_mode: bool = False
     model_override: str | None = None
     last_activity: float = field(default_factory=time.time)
+    worktree_path: str | None = None
+    prev_session_id: str | None = None
+    session_id: str = field(default_factory=lambda: str(uuid4()))
     total_input_tokens: int = 0
     total_output_tokens: int = 0
     round_count: int = 0
@@ -62,6 +66,8 @@ class SDKSessionManager:
 
     def __init__(self) -> None:
         self._sessions: dict[str, SDKSession] = {}
+        self._session_history: dict[str, list[str]] = {}  # thread_ts → [session_ids]
+        self._session_worktrees: dict[str, str] = {}  # session_id → worktree_path
         self._lock = asyncio.Lock()
 
     async def get_or_create(
@@ -108,8 +114,62 @@ class SDKSessionManager:
                 return existing
 
             self._sessions[thread_ts] = session
-            log.info("Created new SDK session for thread %s", thread_ts)
+            self._track_session(thread_ts, session)
+            log.info("Created new SDK session %s for thread %s", session.session_id, thread_ts)
             return session
+
+    def _track_session(self, thread_ts: str, session: SDKSession) -> None:
+        """Record a session in the thread history (call under lock)."""
+        if thread_ts not in self._session_history:
+            self._session_history[thread_ts] = []
+        self._session_history[thread_ts].append(session.session_id)
+
+    def record_worktree(self, session_id: str, worktree_path: str) -> None:
+        """Store a session_id → worktree_path mapping."""
+        self._session_worktrees[session_id] = worktree_path
+
+    def get_worktree_for_thread(self, thread_ts: str) -> str | None:
+        """Find the most recent worktree path for any session in this thread."""
+        session_ids = self._session_history.get(thread_ts, [])
+        for sid in reversed(session_ids):
+            wt = self._session_worktrees.get(sid)
+            if wt:
+                return wt
+        return None
+
+    async def create_fresh_session(
+        self,
+        thread_ts: str,
+        flags: MessageFlags,
+        options_factory: callable,
+        prev_session_id: str | None = None,
+        cost_tracker: CostTracker | None = None,
+        model_pricing: dict[str, dict[str, float]] | None = None,
+    ) -> SDKSession:
+        """Always create a new session, destroying any existing one for this thread."""
+        # Destroy existing session first
+        await self.cancel(thread_ts)
+
+        options = options_factory()
+        client = ClaudeSDKClient(options=options)
+        await client.__aenter__()
+
+        session = SDKSession(
+            thread_ts=thread_ts,
+            client=client,
+            plan_mode=flags.plan_mode,
+            model_override=flags.model,
+            prev_session_id=prev_session_id,
+            cost_tracker=cost_tracker,
+            model_pricing=model_pricing or {},
+        )
+
+        async with self._lock:
+            self._sessions[thread_ts] = session
+            self._track_session(thread_ts, session)
+
+        log.info("Created fresh SDK session %s for thread %s", session.session_id, thread_ts)
+        return session
 
     async def send_message(
         self, thread_ts: str, message: str
@@ -142,13 +202,20 @@ class SDKSessionManager:
         except Exception:
             log.warning("Error closing SDK client for %s", thread_ts, exc_info=True)
 
-    async def cleanup_idle(self, ttl_seconds: int = 3600) -> int:
+    async def cleanup_idle(
+        self,
+        ttl_seconds: int = 3600,
+        skip_threads: set[str] | None = None,
+    ) -> int:
         """Remove sessions idle longer than ttl_seconds. Returns count removed."""
         cutoff = time.time() - ttl_seconds
+        skip = skip_threads or set()
         to_remove: list[str] = []
 
         async with self._lock:
             for ts, session in self._sessions.items():
+                if ts in skip:
+                    continue
                 if session.last_activity < cutoff:
                     to_remove.append(ts)
 

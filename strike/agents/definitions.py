@@ -63,6 +63,7 @@ GENERAL_PURPOSE_AGENT = AgentDefinition(
     ),
     tools=[
         "Read", "Glob", "Grep", "Bash", "Edit", "Write",
+        "LSP",
         "mcp__strike__*",
     ],
     model="sonnet",
@@ -106,6 +107,7 @@ EXPLORE_AGENT = AgentDefinition(
     ),
     tools=[
         "Read", "Glob", "Grep", "Bash",
+        "LSP",
         "mcp__strike__search_code",
         "mcp__strike__list_files",
         "mcp__strike__read_file",

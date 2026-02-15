@@ -1,4 +1,6 @@
 #!/bin/bash
-exec docker run --rm \
-  -v "$PWD":/work -w /work \
-  "${IMAGE_PREFIX:-}zeus-builder" java "$@"
+set -e
+source /usr/local/bin/builder-common.sh
+
+ensure_container "zeus-builder" "zeus-builder" "maven-cache:/root/.m2/repository"
+exec docker exec -w "$PWD" zeus-builder java "$@"

@@ -1,5 +1,6 @@
 #!/bin/bash
-exec docker run --rm \
-  -v "$PWD":/work -w /work \
-  -v poetry-cache:/root/.cache/pypoetry \
-  "${IMAGE_PREFIX:-}iris-builder" poetry "$@"
+set -e
+source /usr/local/bin/builder-common.sh
+
+ensure_container "iris-builder" "iris-builder" "poetry-cache:/root/.cache/pypoetry"
+exec docker exec -w "$PWD" iris-builder poetry "$@"

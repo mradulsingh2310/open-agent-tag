@@ -1,6 +1,6 @@
 """Parse user-facing flags from Slack messages.
 
-Supports flags like ``--plan``, ``--model sonnet``, ``--repo zeus``,
+Supports flags like ``--plan``, ``--interim``, ``--model sonnet``, ``--repo zeus``,
 ``--branch feature/auth``, and ``--pr 142``.  Flags are stripped from the
 original message and the remaining text is returned as ``raw_query``.
 """
@@ -16,7 +16,7 @@ VALID_MODELS = {"opus", "sonnet", "haiku"}
 _VALUE_FLAGS = {"--model", "--repo", "--branch", "--pr"}
 
 # Boolean-only flags (no value consumed).
-_BOOL_FLAGS = {"--plan", "--exit-plan", "--thinking"}
+_BOOL_FLAGS = {"--plan", "--exit-plan", "--thinking", "--interim"}
 
 
 @dataclass
@@ -26,6 +26,7 @@ class MessageFlags:
     plan_mode: bool = False
     exit_plan: bool = False
     thinking: bool = False
+    interim: bool = False
     model: str | None = None
     repo: str | None = None
     branch: str | None = None
@@ -57,6 +58,8 @@ def parse_message_flags(text: str) -> MessageFlags:
                 flags.exit_plan = True
             elif token_lower == "--thinking":
                 flags.thinking = True
+            elif token_lower == "--interim":
+                flags.interim = True
             i += 1
             continue
 

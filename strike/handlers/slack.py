@@ -71,6 +71,47 @@ def _should_handle_dm(event: dict[str, Any], bot_user_id: str) -> bool:
     return True
 
 
+# ── Plan text helpers ────────────────────────────────────────────────
+
+
+async def _fetch_plan_from_thread(
+    client, channel: str, thread_ts: str, button_message_ts: str
+) -> str | None:
+    """Fetch the plan = the bot message immediately before the button message."""
+    result = await client.conversations_replies(
+        channel=channel, ts=thread_ts, limit=100,
+    )
+    messages = result.get("messages", [])
+
+    for i, msg in enumerate(messages):
+        if msg.get("ts") == button_message_ts:
+            if i > 0:
+                return messages[i - 1].get("text", "")
+            break
+    return None
+
+
+async def _fetch_plan_by_walking_back(
+    client, channel: str, thread_ts: str, bot_user_id: str | None
+) -> str | None:
+    """Walk backwards in thread to find the plan message (last substantial bot msg)."""
+    result = await client.conversations_replies(
+        channel=channel, ts=thread_ts, limit=100,
+    )
+    messages = result.get("messages", [])
+    for msg in reversed(messages):
+        is_bot = msg.get("bot_id") or msg.get("user") == bot_user_id
+        if not is_bot:
+            continue
+        text = msg.get("text", "")
+        # Skip button-only messages
+        if text == "Do you want to implement this plan?":
+            continue
+        if text:
+            return text
+    return None
+
+
 # ── Core message handling ────────────────────────────────────────────
 
 
@@ -117,12 +158,31 @@ async def _handle_query(
     flags = parse_message_flags(user_query)
     clean_query = flags.raw_query or user_query
 
-    # Handle --exit-plan: flip plan_mode off on the existing session
+    # Handle --exit-plan: destroy old session, create fresh one with plan
+    prev_session_id: str | None = None
     if flags.exit_plan:
         session = _sdk_manager.get_session(thread_ts)
         if session is not None and session.plan_mode:
-            session.plan_mode = False
-            clean_query = "Plan approved. Proceed with implementation.\n\n" + clean_query
+            plan_text = await _fetch_plan_by_walking_back(
+                client, channel, thread_ts, bot_user_id
+            )
+            prev_session_id = session.session_id
+
+            # Destroy old session
+            await _sdk_manager.cancel(thread_ts)
+
+            # Build new query with plan context
+            if plan_text:
+                clean_query = (
+                    f"## Approved Plan\n\n{plan_text}\n\n---\n\n"
+                    f"Implement this plan now.\n\n{clean_query}"
+                )
+            else:
+                clean_query = (
+                    "Plan approved. Proceed with implementation.\n\n"
+                    + clean_query
+                )
+            flags = MessageFlags()  # Reset flags — no plan_mode
 
     task = asyncio.create_task(
         run_agent_session(
@@ -137,6 +197,8 @@ async def _handle_query(
             sdk_manager=_sdk_manager,
             mcp_server=_mcp_server,
             worktree_root=_worktree_manager.WORKTREE_ROOT if _worktree_manager else None,
+            worktree_manager=_worktree_manager,
+            prev_session_id=prev_session_id,
         )
     )
     session_manager.register_session(thread_ts, task)
@@ -260,9 +322,24 @@ async def start_slack(
         while True:
             await asyncio.sleep(300)  # every 5 minutes
             try:
-                await _sdk_manager.cleanup_idle(ttl_seconds=3600)
+                session_mgr = get_session_manager()
+
+                # Get threads with active tasks (NEVER clean these up)
+                active_threads: set[str] = set()
+                for ts, task in session_mgr._active_tasks.items():
+                    if not task.done():
+                        active_threads.add(ts)
+
+                await _sdk_manager.cleanup_idle(
+                    ttl_seconds=3600,
+                    skip_threads=active_threads,
+                )
                 if _worktree_manager:
-                    await _worktree_manager.cleanup_stale(ttl_seconds=3600)
+                    await _worktree_manager.cleanup_stale(
+                        ttl_seconds=3600,
+                        skip_task_ids=active_threads,
+                        session_manager=_sdk_manager,
+                    )
             except Exception:
                 log.warning("Cleanup cycle failed", exc_info=True)
 
@@ -322,23 +399,41 @@ async def start_slack(
             return
         channel = body["channel"]["id"]
         thread_ts = body["message"].get("thread_ts") or body["message"]["ts"]
+        button_message_ts = body["message"]["ts"]
 
-        session = _sdk_manager.get_session(thread_ts)
-        if session is None:
+        # 1. Fetch the plan (message right before the button message)
+        plan_text = await _fetch_plan_from_thread(
+            client, channel, thread_ts, button_message_ts
+        )
+        if not plan_text:
+            await client.chat_postMessage(
+                channel=channel,
+                thread_ts=thread_ts,
+                text=":warning: Could not find the plan message. Please try again.",
+            )
             return
 
-        session.plan_mode = False
+        # 2. Get prev session ID for worktree inheritance
+        old_session = _sdk_manager.get_session(thread_ts)
+        prev_session_id = old_session.session_id if old_session else None
 
+        # 3. Destroy old session (clear context)
+        await _sdk_manager.cancel(thread_ts)
+
+        # 4. Post confirmation
         await client.chat_postMessage(
             channel=channel,
             thread_ts=thread_ts,
-            text=":white_check_mark: Plan approved. Proceeding with implementation.",
+            text=":white_check_mark: Plan approved. Starting fresh implementation session.",
         )
+
+        # 5. Create new session with plan as first message
+        impl_query = f"## Approved Plan\n\n{plan_text}\n\n---\n\nImplement this plan now."
 
         session_manager = get_session_manager()
         task = asyncio.create_task(
             run_agent_session(
-                user_query="Plan approved. Proceed with implementation.",
+                user_query=impl_query,
                 flags=MessageFlags(),
                 channel=channel,
                 thread_ts=thread_ts,
@@ -349,6 +444,8 @@ async def start_slack(
                 sdk_manager=_sdk_manager,
                 mcp_server=_mcp_server,
                 worktree_root=_worktree_manager.WORKTREE_ROOT if _worktree_manager else None,
+                worktree_manager=_worktree_manager,
+                prev_session_id=prev_session_id,
             )
         )
         session_manager.register_session(thread_ts, task)

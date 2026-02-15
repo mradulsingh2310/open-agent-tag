@@ -148,6 +148,35 @@ class WorktreeManager:
         logger.info("Worktree ready at %s", wt_path)
         return wt_path
 
+    async def create_from_worktree(
+        self,
+        task_id: str,
+        repo: str,
+        source_worktree: str,
+        new_branch: str | None = None,
+    ) -> str:
+        """Create a new worktree branched from an existing worktree's current state."""
+        wt_path = self._worktree_path(task_id, repo)
+        os.makedirs(os.path.dirname(wt_path), exist_ok=True)
+
+        branch = new_branch or f"strike/{task_id[:8]}"
+
+        # Get current commit of source worktree
+        _, source_ref, _ = await self._git("rev-parse", "HEAD", cwd=source_worktree)
+        source_ref = source_ref.strip()
+
+        # Create new worktree from that commit
+        base = self._base_repo_dir(repo)
+        rc, out, err = await self._git(
+            "worktree", "add", "-b", branch, wt_path, source_ref,
+            cwd=base,
+        )
+        if rc != 0:
+            raise RuntimeError(f"Failed to create worktree from source: {err}")
+
+        logger.info("Worktree ready at %s (branched from %s)", wt_path, source_worktree)
+        return wt_path
+
     async def cleanup_worktree(self, task_id: str, repo: str) -> None:
         """Remove a single worktree for *repo* under *task_id*."""
         base = self._base_repo_dir(repo)
@@ -184,23 +213,45 @@ class WorktreeManager:
         if os.path.exists(task_dir):
             shutil.rmtree(task_dir, ignore_errors=True)
 
-    async def cleanup_stale(self, ttl_seconds: int = 3600) -> None:
-        """Remove task directories whose mtime is older than *ttl_seconds*."""
+    async def cleanup_stale(
+        self,
+        ttl_seconds: int = 3600,
+        skip_task_ids: set[str] | None = None,
+        session_manager=None,
+    ) -> None:
+        """Remove task directories based on max(mtime, session.last_activity).
+
+        Args:
+            ttl_seconds: Max idle time before cleanup.
+            skip_task_ids: Task IDs to never clean up (active tasks).
+            session_manager: SDKSessionManager to check session last_activity.
+        """
         if not os.path.isdir(self.WORKTREE_ROOT):
             return
 
         now = time.time()
-        cutoff = now - ttl_seconds
+        skip = skip_task_ids or set()
 
         for entry in os.listdir(self.WORKTREE_ROOT):
+            if entry in skip:
+                continue  # Active task — never touch
+
             task_dir = os.path.join(self.WORKTREE_ROOT, entry)
             if not os.path.isdir(task_dir):
                 continue
-            if os.path.getmtime(task_dir) < cutoff:
+
+            # max(filesystem mtime, session last_activity)
+            last_active = os.path.getmtime(task_dir)
+            if session_manager is not None:
+                session = session_manager.get_session(entry)
+                if session:
+                    last_active = max(last_active, session.last_activity)
+
+            if now - last_active > ttl_seconds:
                 logger.info(
                     "Stale task directory %s (age=%ds), removing",
                     entry,
-                    int(now - os.path.getmtime(task_dir)),
+                    int(now - last_active),
                 )
                 await self.cleanup_task(entry)
 

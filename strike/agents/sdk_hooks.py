@@ -33,6 +33,10 @@ _BLOCKED_BASH_EXACT_COMMANDS: set[str] = {
     "aws",
 }
 
+# Tools that should be preceded by LSP lookups when editing unfamiliar code
+_LSP_GATED_TOOLS: set[str] = {"Edit", "Write"}
+_LSP_QUALIFYING_OPS: set[str] = {"goToDefinition", "findReferences", "hover"}
+
 
 def build_plan_mode_guard(
     session_holder: list[SDKSession | None],
@@ -107,6 +111,46 @@ def build_aws_safety_hook() -> Callable:
         return {}
 
     return aws_safety_guard
+
+
+def build_lsp_enforcement_hook() -> Callable:
+    """Return a PreToolUse hook that warns when Edit/Write is used without prior LSP lookup.
+
+    Tracks whether any LSP qualifying operation (goToDefinition, findReferences,
+    hover) has been used in the session. If an Edit or Write is attempted without
+    prior LSP usage, the hook logs a warning but does NOT block the operation —
+    it uses a "suggest" decision to nudge the agent toward LSP-first workflows.
+
+    To make this a hard gate, change "suggest" to "deny".
+    """
+    lsp_used_in_session: list[bool] = [False]
+
+    async def lsp_enforcement(
+        input_data: HookInput,
+        tool_use_id: str | None,
+        context: HookContext,
+    ) -> HookJSONOutput:
+        tool_name = input_data.get("tool_name", "")
+        tool_input = input_data.get("tool_input", {})
+
+        # Track LSP usage
+        if tool_name == "LSP":
+            operation = tool_input.get("operation", "")
+            if operation in _LSP_QUALIFYING_OPS:
+                lsp_used_in_session[0] = True
+            return {}
+
+        # Check Edit/Write without prior LSP
+        if tool_name in _LSP_GATED_TOOLS and not lsp_used_in_session[0]:
+            file_path = tool_input.get("file_path", "")
+            log.warning(
+                "Edit/Write on %s without prior LSP lookup — "
+                "consider using goToDefinition or findReferences first",
+                file_path,
+            )
+        return {}
+
+    return lsp_enforcement
 
 
 # -- Tool status formatting (reused from handlers/slack.py) ----------------
@@ -257,6 +301,7 @@ def build_hooks(
     set_status: Callable[[str], Awaitable[None]] | None = None,
     session_holder: list[SDKSession | None] | None = None,
     start_time: float | None = None,
+    lsp_enabled: bool = False,
 ) -> dict[str, list[HookMatcher]]:
     """Build the hooks dict for ClaudeAgentOptions.
 
@@ -267,10 +312,27 @@ def build_hooks(
                         If provided, plan-mode guard and stop hooks are added.
         start_time: The time.monotonic() when the session started.
                     Required if session_holder is provided for metrics.
+        lsp_enabled: Whether to add the LSP enforcement hook that warns
+                     when Edit/Write is used without prior LSP lookup.
     """
     hooks: dict[str, list[HookMatcher]] = {}
 
     pre_tool_hooks: list[Callable] = []
+
+    # Always touch session first to keep last_activity fresh during tool use
+    if session_holder is not None:
+        async def _touch_session(
+            input_data: HookInput,
+            tool_use_id: str | None,
+            context: HookContext,
+        ) -> HookJSONOutput:
+            session = session_holder[0]
+            if session is not None:
+                session.touch()
+            return {}
+
+        pre_tool_hooks.append(_touch_session)
+
     if set_status is not None:
         pre_tool_hooks.append(build_slack_status_hook(set_status))
 
@@ -278,6 +340,9 @@ def build_hooks(
         pre_tool_hooks.append(build_plan_mode_guard(session_holder))
 
     pre_tool_hooks.append(build_aws_safety_hook())
+
+    if lsp_enabled:
+        pre_tool_hooks.append(build_lsp_enforcement_hook())
 
     if pre_tool_hooks:
         hooks["PreToolUse"] = [HookMatcher(hooks=pre_tool_hooks)]

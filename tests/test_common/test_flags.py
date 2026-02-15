@@ -18,6 +18,8 @@ class TestMessageFlagsDataclass:
         flags = MessageFlags()
         assert flags.plan_mode is False
         assert flags.exit_plan is False
+        assert flags.interim is False
+        assert flags.thinking is False
         assert flags.model is None
         assert flags.repo is None
         assert flags.branch is None
@@ -27,6 +29,7 @@ class TestMessageFlagsDataclass:
     def test_custom_values(self):
         flags = MessageFlags(
             plan_mode=True,
+            interim=True,
             model="sonnet",
             repo="zeus",
             branch="feature/auth",
@@ -34,6 +37,7 @@ class TestMessageFlagsDataclass:
             raw_query="fix the bug",
         )
         assert flags.plan_mode is True
+        assert flags.interim is True
         assert flags.model == "sonnet"
         assert flags.repo == "zeus"
         assert flags.branch == "feature/auth"
@@ -89,7 +93,7 @@ class TestParseMessageFlagsBasic:
 
 
 class TestBooleanFlags:
-    """Tests for boolean-only flags (--plan, --exit-plan)."""
+    """Tests for boolean-only flags (--plan, --exit-plan, --interim)."""
 
     def test_plan_mode_flag(self):
         flags = parse_message_flags("--plan implement user auth")
@@ -125,6 +129,22 @@ class TestBooleanFlags:
         flags2 = parse_message_flags("--exit-plan --plan test")
         assert flags1.plan_mode == flags2.plan_mode
         assert flags1.exit_plan == flags2.exit_plan
+
+    def test_interim_flag(self):
+        flags = parse_message_flags("--interim fix the bug")
+        assert flags.interim is True
+        assert flags.raw_query == "fix the bug"
+
+    def test_interim_flag_case_insensitive(self):
+        flags = parse_message_flags("--INTERIM test")
+        assert flags.interim is True
+        assert flags.raw_query == "test"
+
+    def test_interim_with_plan_mode(self):
+        flags = parse_message_flags("--plan --interim implement feature")
+        assert flags.plan_mode is True
+        assert flags.interim is True
+        assert flags.raw_query == "implement feature"
 
 
 class TestModelFlag:

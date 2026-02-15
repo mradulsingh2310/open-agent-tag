@@ -1,4 +1,6 @@
 #!/bin/bash
-exec docker run --rm \
-  -v "$PWD":/work -w /work \
-  "${IMAGE_PREFIX:-}ui-builder" npx "$@"
+set -e
+source /usr/local/bin/builder-common.sh
+
+ensure_container "ui-builder" "ui-builder" "pnpm-store:/root/.local/share/pnpm/store"
+exec docker exec -w "$PWD" ui-builder npx "$@"

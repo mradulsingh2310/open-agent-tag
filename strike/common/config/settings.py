@@ -85,6 +85,10 @@ class Settings:
     sandbox_enabled: bool = True
     sandbox_excluded_commands: list[str] = field(default_factory=lambda: ["git", "gh", "mvn", "pnpm", "poetry", "buf", "java", "javac", "node", "npx", "pytest"])
 
+    # LSP plugins — each entry is a local plugin directory containing .lsp.json
+    lsp_plugin_dirs: list[str] = field(default_factory=list)
+    lsp_enabled: bool = True
+
     # Changelog / release notes
     changelog_model: str = "claude-sonnet-4-5-20250929"
     changelog_triage_model: str = "claude-sonnet-4-5-20250929"
@@ -165,4 +169,6 @@ def load_config() -> Settings:
         confluence_changelog_parent_id=yaml_settings.get("confluence_changelog_parent_id", ""),
         sandbox_enabled=yaml_settings.get("sandbox_enabled", True),
         sandbox_excluded_commands=yaml_settings.get("sandbox_excluded_commands", ["git", "gh", "mvn", "pnpm", "poetry", "buf", "java", "javac", "node", "npx", "pytest"]),
+        lsp_plugin_dirs=yaml_settings.get("lsp_plugin_dirs", []),
+        lsp_enabled=yaml_settings.get("lsp_enabled", True),
     )

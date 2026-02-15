@@ -13,10 +13,13 @@ from strike.agents.sdk_hooks import (
     _BLOCKED_IN_PLAN_MODE,
     _BLOCKED_BASH_PREFIXES,
     _BLOCKED_BASH_EXACT_COMMANDS,
+    _LSP_GATED_TOOLS,
+    _LSP_QUALIFYING_OPS,
     _TOOL_STATUS_MAP,
     build_plan_mode_guard,
     build_slack_status_hook,
     build_aws_safety_hook,
+    build_lsp_enforcement_hook,
     build_hooks,
     format_tool_status,
 )
@@ -474,7 +477,7 @@ class TestBuildHooks:
 
         assert "PreToolUse" in result
         assert len(result["PreToolUse"]) == 1
-        assert len(result["PreToolUse"][0].hooks) == 2
+        assert len(result["PreToolUse"][0].hooks) == 3  # touch + plan_guard + aws_safety
 
     def test_creates_all_hooks(self):
         set_status = AsyncMock()
@@ -483,7 +486,7 @@ class TestBuildHooks:
 
         assert "PreToolUse" in result
         assert len(result["PreToolUse"]) == 1
-        assert len(result["PreToolUse"][0].hooks) == 3
+        assert len(result["PreToolUse"][0].hooks) == 4  # touch + status + plan_guard + aws_safety
 
     def test_hooks_are_hook_matchers(self):
         set_status = AsyncMock()
@@ -706,7 +709,7 @@ class TestHooksIntegration:
 
         assert "PreToolUse" in hooks
         assert len(hooks["PreToolUse"]) == 1
-        assert len(hooks["PreToolUse"][0].hooks) == 3
+        assert len(hooks["PreToolUse"][0].hooks) == 4  # touch + status + plan_guard + aws_safety
 
     @pytest.mark.asyncio
     async def test_multiple_tool_calls_in_plan_mode(self):
@@ -768,3 +771,142 @@ class TestHooksIntegration:
             assert expected_keyword in call_arg, (
                 f"{tool_name} status should contain '{expected_keyword}'"
             )
+
+
+class TestBuildLspEnforcementHook:
+    """Tests for build_lsp_enforcement_hook."""
+
+    @pytest.mark.asyncio
+    async def test_tracks_lsp_go_to_definition(self):
+        hook = build_lsp_enforcement_hook()
+
+        result = await hook(
+            {"tool_name": "LSP", "tool_input": {"operation": "goToDefinition"}},
+            "tool_id",
+            MagicMock(),
+        )
+        assert result == {}
+
+        # After LSP usage, Edit should pass without warning
+        result = await hook(
+            {"tool_name": "Edit", "tool_input": {"file_path": "/tmp/test.py"}},
+            "tool_id",
+            MagicMock(),
+        )
+        assert result == {}
+
+    @pytest.mark.asyncio
+    async def test_warns_on_edit_without_lsp(self):
+        hook = build_lsp_enforcement_hook()
+
+        with patch("strike.agents.sdk_hooks.log") as mock_log:
+            result = await hook(
+                {"tool_name": "Edit", "tool_input": {"file_path": "/tmp/test.py"}},
+                "tool_id",
+                MagicMock(),
+            )
+            assert result == {}
+            mock_log.warning.assert_called_once()
+            assert "without prior LSP" in mock_log.warning.call_args[0][0]
+
+    @pytest.mark.asyncio
+    async def test_warns_on_write_without_lsp(self):
+        hook = build_lsp_enforcement_hook()
+
+        with patch("strike.agents.sdk_hooks.log") as mock_log:
+            result = await hook(
+                {"tool_name": "Write", "tool_input": {"file_path": "/tmp/new.py"}},
+                "tool_id",
+                MagicMock(),
+            )
+            assert result == {}
+            mock_log.warning.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_ignores_non_qualifying_lsp_ops(self):
+        hook = build_lsp_enforcement_hook()
+
+        # Non-qualifying LSP op shouldn't count
+        await hook(
+            {"tool_name": "LSP", "tool_input": {"operation": "diagnostics"}},
+            "tool_id",
+            MagicMock(),
+        )
+
+        with patch("strike.agents.sdk_hooks.log") as mock_log:
+            await hook(
+                {"tool_name": "Edit", "tool_input": {"file_path": "/tmp/test.py"}},
+                "tool_id",
+                MagicMock(),
+            )
+            mock_log.warning.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_find_references_qualifies(self):
+        hook = build_lsp_enforcement_hook()
+
+        await hook(
+            {"tool_name": "LSP", "tool_input": {"operation": "findReferences"}},
+            "tool_id",
+            MagicMock(),
+        )
+
+        with patch("strike.agents.sdk_hooks.log") as mock_log:
+            await hook(
+                {"tool_name": "Edit", "tool_input": {"file_path": "/tmp/test.py"}},
+                "tool_id",
+                MagicMock(),
+            )
+            mock_log.warning.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_allows_non_gated_tools_without_lsp(self):
+        hook = build_lsp_enforcement_hook()
+
+        with patch("strike.agents.sdk_hooks.log") as mock_log:
+            result = await hook(
+                {"tool_name": "Read", "tool_input": {"file_path": "/tmp/test.py"}},
+                "tool_id",
+                MagicMock(),
+            )
+            assert result == {}
+            mock_log.warning.assert_not_called()
+
+
+class TestBuildHooksWithLsp:
+    """Tests for build_hooks with lsp_enabled flag."""
+
+    def test_lsp_enabled_adds_enforcement_hook(self):
+        result = build_hooks(lsp_enabled=True)
+        assert "PreToolUse" in result
+        # aws_safety + lsp_enforcement = 2
+        assert len(result["PreToolUse"][0].hooks) == 2
+
+    def test_lsp_disabled_by_default(self):
+        result = build_hooks()
+        # Just aws_safety = 1
+        assert len(result["PreToolUse"][0].hooks) == 1
+
+    def test_lsp_with_all_hooks(self):
+        set_status = AsyncMock()
+        session_holder = [None]
+        result = build_hooks(
+            set_status=set_status,
+            session_holder=session_holder,
+            lsp_enabled=True,
+        )
+        # touch + status + plan_guard + aws_safety + lsp_enforcement = 5
+        assert len(result["PreToolUse"][0].hooks) == 5
+
+
+class TestLspConstants:
+    """Tests for LSP-related constants."""
+
+    def test_gated_tools(self):
+        assert "Edit" in _LSP_GATED_TOOLS
+        assert "Write" in _LSP_GATED_TOOLS
+
+    def test_qualifying_ops(self):
+        assert "goToDefinition" in _LSP_QUALIFYING_OPS
+        assert "findReferences" in _LSP_QUALIFYING_OPS
+        assert "hover" in _LSP_QUALIFYING_OPS

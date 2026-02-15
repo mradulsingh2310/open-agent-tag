@@ -8,6 +8,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+from strike.builders.cleanup import start_cleanup_daemon
 from strike.handlers.slack import start_slack
 from strike.infra.health import start_health_server
 from strike.infra.telemetry import setup_otel
@@ -94,6 +95,9 @@ async def _start() -> None:
         worktree_root=str(WORKTREE_DIR),
     )
     log.info("Worktree manager ready (base=%s, root=%s)", REPOS_DIR, WORKTREE_DIR)
+
+    # Start builder container cleanup daemon
+    start_cleanup_daemon()
 
     # Start health-check + webhook server (used by ECS Fargate)
     health_runner = await start_health_server(
