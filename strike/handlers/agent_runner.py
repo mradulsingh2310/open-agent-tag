@@ -273,6 +273,8 @@ async def run_agent_session(
 
             await session.client.query(query_to_send)
             last_model = "unknown"
+            last_text: str | None = None
+            deliver_interim = session.plan_mode or flags.interim
             async for msg in session.client.receive_response():
                 if isinstance(msg, AssistantMessage):
                     last_model = getattr(msg, "model", "unknown")
@@ -287,13 +289,14 @@ async def run_agent_session(
                             log.info("Tool call: %s(%s)", block.name, block.input)
 
                     if message_parts:
-                        should_deliver_interim = session.plan_mode or flags.interim
-                        if should_deliver_interim:
+                        if deliver_interim:
                             text = "\n".join(message_parts)
                             await deliver_response(
                                 client, channel, thread_ts, text,
                                 config=config, cost_tracker=tracker,
                             )
+                        else:
+                            last_text = "\n".join(message_parts)
 
                 elif isinstance(msg, ResultMessage):
                     usage = getattr(msg, "usage", None)
@@ -317,6 +320,12 @@ async def run_agent_session(
                             text="Do you want to implement this plan?",
                             blocks=build_plan_buttons(),
                         )
+
+            if last_text:
+                await deliver_response(
+                    client, channel, thread_ts, last_text,
+                    config=config, cost_tracker=tracker,
+                )
 
             return
 
