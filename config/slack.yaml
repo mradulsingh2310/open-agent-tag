@@ -1,0 +1,12 @@
+channels:
+  # Add your Slack channels here. Strike uses these for search guidance.
+  # - id: C01234ABCDE
+  #   name: "#engineering"
+  #   description: "Engineering discussion, incidents, deployments"
+  #   keywords: [deploy, incident, outage, release]
+
+settings:
+  max_search_results: 20
+  max_thread_messages: 50
+  thread_summary_model: "claude-haiku-4-5-20251001"
+  max_image_bytes: 5242880

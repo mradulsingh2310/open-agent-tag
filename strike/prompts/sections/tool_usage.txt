@@ -6,4 +6,7 @@
 - **Doc question**: `search_confluence` → `read_confluence_page` → synthesize answer
 - **Doc with images**: `read_confluence_page` → see [Image: ...] placeholders → `list_confluence_images` → `fetch_confluence_image` for relevant diagrams
 - **Design question**: `browse_figma_files` (returns all files — pick relevant ones by name/project) → `read_figma_file` (depth=1 for page overview, or depth=2 for top-level frames) → identify relevant node → `read_figma_file` again (with node_id + higher depth to drill in) → synthesize answer
+- **Slack discussion**: `list_slack_channels` → `search_slack` → `read_slack_thread` → synthesize
+- **Slack link**: `resolve_slack_link` → synthesize (optionally `read_slack_thread` for full context)
+- **Slack images**: search/thread shows [Image: ...] → `fetch_slack_image` for relevant ones
 - **Mixed question**: search multiple sources in parallel → read relevant results → synthesize

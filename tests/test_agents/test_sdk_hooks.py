@@ -13,12 +13,14 @@ from strike.agents.sdk_hooks import (
     _BLOCKED_IN_PLAN_MODE,
     _BLOCKED_BASH_PREFIXES,
     _BLOCKED_BASH_EXACT_COMMANDS,
+    _BLOCKED_RUNTIME_EXEC_PATTERNS,
     _LSP_GATED_TOOLS,
     _LSP_QUALIFYING_OPS,
     _TOOL_STATUS_MAP,
     build_plan_mode_guard,
     build_slack_status_hook,
     build_aws_safety_hook,
+    build_runtime_exec_guard,
     build_lsp_enforcement_hook,
     build_hooks,
     format_tool_status,
@@ -461,7 +463,7 @@ class TestBuildHooks:
         result = build_hooks()
         assert "PreToolUse" in result
         assert len(result["PreToolUse"]) == 1
-        assert len(result["PreToolUse"][0].hooks) == 1
+        assert len(result["PreToolUse"][0].hooks) == 2  # aws_safety + runtime_exec
 
     def test_creates_pre_tool_hook_with_status(self):
         set_status = AsyncMock()
@@ -469,7 +471,7 @@ class TestBuildHooks:
 
         assert "PreToolUse" in result
         assert len(result["PreToolUse"]) == 1
-        assert len(result["PreToolUse"][0].hooks) == 2
+        assert len(result["PreToolUse"][0].hooks) == 3  # status + aws_safety + runtime_exec
 
     def test_creates_pre_tool_hook_with_session_holder(self):
         session_holder = [None]
@@ -477,7 +479,7 @@ class TestBuildHooks:
 
         assert "PreToolUse" in result
         assert len(result["PreToolUse"]) == 1
-        assert len(result["PreToolUse"][0].hooks) == 3  # touch + plan_guard + aws_safety
+        assert len(result["PreToolUse"][0].hooks) == 4  # touch + plan_guard + aws_safety + runtime_exec
 
     def test_creates_all_hooks(self):
         set_status = AsyncMock()
@@ -486,7 +488,7 @@ class TestBuildHooks:
 
         assert "PreToolUse" in result
         assert len(result["PreToolUse"]) == 1
-        assert len(result["PreToolUse"][0].hooks) == 4  # touch + status + plan_guard + aws_safety
+        assert len(result["PreToolUse"][0].hooks) == 5  # touch + status + plan_guard + aws_safety + runtime_exec
 
     def test_hooks_are_hook_matchers(self):
         set_status = AsyncMock()
@@ -604,18 +606,6 @@ class TestBuildAwsSafetyHook:
         assert result == {}
 
     @pytest.mark.asyncio
-    async def test_allows_npm_command(self):
-        hook = build_aws_safety_hook()
-
-        result = await hook(
-            {"tool_name": "Bash", "tool_input": {"command": "npm install"}},
-            "tool_id",
-            MagicMock(),
-        )
-
-        assert result == {}
-
-    @pytest.mark.asyncio
     async def test_ignores_non_bash_tools(self):
         hook = build_aws_safety_hook()
 
@@ -649,6 +639,145 @@ class TestBuildAwsSafetyHook:
             MagicMock(),
         )
 
+        assert result == {}
+
+
+class TestBuildRuntimeExecGuard:
+    """Tests for build_runtime_exec_guard hook."""
+
+    @pytest.mark.asyncio
+    async def test_blocks_mvn_exec_plugin(self):
+        hook = build_runtime_exec_guard()
+        result = await hook(
+            {"tool_name": "Bash", "tool_input": {"command": "mvn exec:java -Dexec.mainClass=com.Main"}},
+            "tool_id", MagicMock(),
+        )
+        assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+    @pytest.mark.asyncio
+    async def test_blocks_mvn_spring_boot_run(self):
+        hook = build_runtime_exec_guard()
+        result = await hook(
+            {"tool_name": "Bash", "tool_input": {"command": "mvn spring-boot:run"}},
+            "tool_id", MagicMock(),
+        )
+        assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+    @pytest.mark.asyncio
+    async def test_allows_mvn_compile(self):
+        hook = build_runtime_exec_guard()
+        result = await hook(
+            {"tool_name": "Bash", "tool_input": {"command": "mvn compile"}},
+            "tool_id", MagicMock(),
+        )
+        assert result == {}
+
+    @pytest.mark.asyncio
+    async def test_allows_mvn_test(self):
+        hook = build_runtime_exec_guard()
+        result = await hook(
+            {"tool_name": "Bash", "tool_input": {"command": "mvn test"}},
+            "tool_id", MagicMock(),
+        )
+        assert result == {}
+
+    @pytest.mark.asyncio
+    async def test_allows_mvn_package(self):
+        hook = build_runtime_exec_guard()
+        result = await hook(
+            {"tool_name": "Bash", "tool_input": {"command": "mvn clean package -DskipTests"}},
+            "tool_id", MagicMock(),
+        )
+        assert result == {}
+
+    @pytest.mark.asyncio
+    async def test_blocks_python_direct(self):
+        hook = build_runtime_exec_guard()
+        result = await hook(
+            {"tool_name": "Bash", "tool_input": {"command": "python script.py"}},
+            "tool_id", MagicMock(),
+        )
+        assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+    @pytest.mark.asyncio
+    async def test_blocks_python3_direct(self):
+        hook = build_runtime_exec_guard()
+        result = await hook(
+            {"tool_name": "Bash", "tool_input": {"command": "python3 -c 'import os; print(os.environ)'"}},
+            "tool_id", MagicMock(),
+        )
+        assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+    @pytest.mark.asyncio
+    async def test_blocks_poetry_run_python(self):
+        hook = build_runtime_exec_guard()
+        result = await hook(
+            {"tool_name": "Bash", "tool_input": {"command": "poetry run python script.py"}},
+            "tool_id", MagicMock(),
+        )
+        assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+    @pytest.mark.asyncio
+    async def test_allows_poetry_run_pytest(self):
+        hook = build_runtime_exec_guard()
+        result = await hook(
+            {"tool_name": "Bash", "tool_input": {"command": "poetry run pytest tests/"}},
+            "tool_id", MagicMock(),
+        )
+        assert result == {}
+
+    @pytest.mark.asyncio
+    async def test_allows_poetry_install(self):
+        hook = build_runtime_exec_guard()
+        result = await hook(
+            {"tool_name": "Bash", "tool_input": {"command": "poetry install"}},
+            "tool_id", MagicMock(),
+        )
+        assert result == {}
+
+    @pytest.mark.asyncio
+    async def test_allows_pytest_wrapper(self):
+        hook = build_runtime_exec_guard()
+        result = await hook(
+            {"tool_name": "Bash", "tool_input": {"command": "pytest tests/ -v"}},
+            "tool_id", MagicMock(),
+        )
+        assert result == {}
+
+    @pytest.mark.asyncio
+    async def test_blocks_chained_python(self):
+        hook = build_runtime_exec_guard()
+        result = await hook(
+            {"tool_name": "Bash", "tool_input": {"command": "cd /work && python main.py"}},
+            "tool_id", MagicMock(),
+        )
+        assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+    @pytest.mark.asyncio
+    async def test_ignores_non_bash_tools(self):
+        hook = build_runtime_exec_guard()
+        result = await hook(
+            {"tool_name": "Write", "tool_input": {"file_path": "/tmp/test.py"}},
+            "tool_id", MagicMock(),
+        )
+        assert result == {}
+
+    @pytest.mark.asyncio
+    async def test_allows_buf_commands(self):
+        hook = build_runtime_exec_guard()
+        result = await hook(
+            {"tool_name": "Bash", "tool_input": {"command": "buf lint"}},
+            "tool_id", MagicMock(),
+        )
+        assert result == {}
+
+    @pytest.mark.asyncio
+    async def test_allows_git_commands(self):
+        hook = build_runtime_exec_guard()
+        result = await hook(
+            {"tool_name": "Bash", "tool_input": {"command": "git status"}},
+            "tool_id", MagicMock(),
+        )
         assert result == {}
 
 
@@ -709,7 +838,7 @@ class TestHooksIntegration:
 
         assert "PreToolUse" in hooks
         assert len(hooks["PreToolUse"]) == 1
-        assert len(hooks["PreToolUse"][0].hooks) == 4  # touch + status + plan_guard + aws_safety
+        assert len(hooks["PreToolUse"][0].hooks) == 5  # touch + status + plan_guard + aws_safety + runtime_exec
 
     @pytest.mark.asyncio
     async def test_multiple_tool_calls_in_plan_mode(self):
@@ -879,13 +1008,13 @@ class TestBuildHooksWithLsp:
     def test_lsp_enabled_adds_enforcement_hook(self):
         result = build_hooks(lsp_enabled=True)
         assert "PreToolUse" in result
-        # aws_safety + lsp_enforcement = 2
-        assert len(result["PreToolUse"][0].hooks) == 2
+        # aws_safety + runtime_exec + lsp_enforcement = 3
+        assert len(result["PreToolUse"][0].hooks) == 3
 
     def test_lsp_disabled_by_default(self):
         result = build_hooks()
-        # Just aws_safety = 1
-        assert len(result["PreToolUse"][0].hooks) == 1
+        # aws_safety + runtime_exec = 2
+        assert len(result["PreToolUse"][0].hooks) == 2
 
     def test_lsp_with_all_hooks(self):
         set_status = AsyncMock()
@@ -895,8 +1024,8 @@ class TestBuildHooksWithLsp:
             session_holder=session_holder,
             lsp_enabled=True,
         )
-        # touch + status + plan_guard + aws_safety + lsp_enforcement = 5
-        assert len(result["PreToolUse"][0].hooks) == 5
+        # touch + status + plan_guard + aws_safety + runtime_exec + lsp_enforcement = 6
+        assert len(result["PreToolUse"][0].hooks) == 6
 
 
 class TestLspConstants:

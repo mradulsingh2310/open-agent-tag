@@ -23,12 +23,14 @@ class ToolDispatcher:
         figma_client,
         memory,
         github_client=None,
+        slack_context_client=None,
     ):
         self._repo_manager = repo_manager
         self._confluence = confluence_client
         self._figma = figma_client
         self._memory = memory
         self._github = github_client
+        self._slack = slack_context_client
 
     @retry(max_retries=3, soft_fail=True)
     async def dispatch(
@@ -161,3 +163,42 @@ class ToolDispatcher:
             pr_number=inp["pr_number"],
             path=inp["path"],
         )
+
+    # ── Slack context tools ──────────────────────────────────────────
+
+    _SLACK_UNAVAILABLE = (
+        "Slack context tools not available — SLACK_USER_TOKEN not configured."
+    )
+
+    async def _handle_search_slack(self, inp: dict) -> str:
+        if not self._slack:
+            return self._SLACK_UNAVAILABLE
+        return await self._slack.search_messages(
+            query=inp["query"],
+            count=inp.get("count", 20),
+            sort=inp.get("sort", "timestamp"),
+        )
+
+    async def _handle_read_slack_thread(self, inp: dict) -> str:
+        if not self._slack:
+            return self._SLACK_UNAVAILABLE
+        return await self._slack.read_thread(
+            channel=inp["channel"],
+            thread_ts=inp["thread_ts"],
+            user_query=inp.get("user_query"),
+        )
+
+    async def _handle_resolve_slack_link(self, inp: dict) -> str:
+        if not self._slack:
+            return self._SLACK_UNAVAILABLE
+        return await self._slack.resolve_link(url=inp["url"])
+
+    async def _handle_list_slack_channels(self, inp: dict) -> str:
+        if not self._slack:
+            return self._SLACK_UNAVAILABLE
+        return self._slack.list_channels()
+
+    async def _handle_fetch_slack_image(self, inp: dict) -> list[dict]:
+        if not self._slack:
+            return [{"type": "text", "text": self._SLACK_UNAVAILABLE}]
+        return await self._slack.fetch_image(file_id=inp["file_id"])

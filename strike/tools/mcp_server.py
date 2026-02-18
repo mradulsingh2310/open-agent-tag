@@ -193,6 +193,61 @@ def create_strike_mcp_server(
         result = await dispatcher.dispatch("read_pr_file", args)
         return {"content": [{"type": "text", "text": result}]}
 
+    # ── Slack context tools ──────────────────────────────────────────
+
+    @tool(
+        "search_slack",
+        (
+            "Search Slack workspace messages. Supports modifiers: "
+            "in:#channel, from:@user, before:, after:, is:thread, has:link."
+        ),
+        {"query": str},
+    )
+    async def search_slack(args: dict[str, Any]) -> dict[str, Any]:
+        result = await dispatcher.dispatch("search_slack", args)
+        return {"content": [{"type": "text", "text": result}]}
+
+    @tool(
+        "read_slack_thread",
+        (
+            "Read a Slack thread. Returns verbatim messages for short threads, "
+            "or a context-aware summary for longer ones."
+        ),
+        {"channel": str, "thread_ts": str},
+    )
+    async def read_slack_thread(args: dict[str, Any]) -> dict[str, Any]:
+        result = await dispatcher.dispatch("read_slack_thread", args)
+        return {"content": [{"type": "text", "text": result}]}
+
+    @tool(
+        "resolve_slack_link",
+        "Resolve a Slack permalink URL to its message content and thread context.",
+        {"url": str},
+    )
+    async def resolve_slack_link(args: dict[str, Any]) -> dict[str, Any]:
+        result = await dispatcher.dispatch("resolve_slack_link", args)
+        return {"content": [{"type": "text", "text": result}]}
+
+    @tool(
+        "list_slack_channels",
+        "List pre-configured Slack channels with descriptions and keywords.",
+        {},
+    )
+    async def list_slack_channels(args: dict[str, Any]) -> dict[str, Any]:
+        result = await dispatcher.dispatch("list_slack_channels", args)
+        return {"content": [{"type": "text", "text": result}]}
+
+    @tool(
+        "fetch_slack_image",
+        "Fetch a Slack image by file ID for visual analysis.",
+        {"file_id": str},
+    )
+    async def fetch_slack_image(args: dict[str, Any]) -> dict[str, Any]:
+        result = await dispatcher.dispatch("fetch_slack_image", args)
+        if isinstance(result, list):
+            return {"content": result}
+        return {"content": [{"type": "text", "text": result}]}
+
     # ── Worktree & Git tools ─────────────────────────────────────────
 
     all_tools: list = [
@@ -211,6 +266,11 @@ def create_strike_mcp_server(
         get_pull_request,
         get_pr_diff,
         read_pr_file,
+        search_slack,
+        read_slack_thread,
+        resolve_slack_link,
+        list_slack_channels,
+        fetch_slack_image,
     ]
 
     if worktree_manager is not None:

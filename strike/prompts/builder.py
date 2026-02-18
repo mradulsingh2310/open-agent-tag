@@ -39,6 +39,7 @@ def build_system_prompt(config: Settings) -> str:
         _read("pr_awareness.txt"),
         _read("batching.txt"),
         _read("confluence_images.txt"),
+        _read("slack_context.txt"),
         _read("slack_formatting.txt"),
         _read("queued_messages.txt"),
         # Coding agent — always included (agent decides when to use it)

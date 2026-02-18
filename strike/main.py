@@ -8,7 +8,6 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-from strike.builders.cleanup import start_cleanup_daemon
 from strike.handlers.slack import start_slack
 from strike.infra.health import start_health_server
 from strike.infra.telemetry import setup_otel
@@ -61,6 +60,26 @@ async def _start() -> None:
     figma_client = FigmaClient(config)
     log.info("Figma client ready")
 
+    slack_context_client = None
+    if config.slack_user_token:
+        from strike.services.slack import SlackContextClient
+        from strike.services.slack.config import SlackContextSettings
+
+        ctx_settings = SlackContextSettings(**config.slack_context_settings)
+        slack_context_client = SlackContextClient(
+            bot_token=config.slack_bot_token,
+            user_token=config.slack_user_token,
+            anthropic_api_key=config.anthropic_api_key,
+            channels=config.slack_channels,
+            settings=ctx_settings,
+        )
+        if await slack_context_client.verify():
+            log.info("Slack context client ready")
+        else:
+            log.warning("Slack context client auth FAILED — Slack tools may return errors")
+    else:
+        log.info("SLACK_USER_TOKEN not set — Slack context tools will be unavailable")
+
     github_client = None
     release_notes_generator = None
     git_ops = None
@@ -96,9 +115,6 @@ async def _start() -> None:
     )
     log.info("Worktree manager ready (base=%s, root=%s)", REPOS_DIR, WORKTREE_DIR)
 
-    # Start builder container cleanup daemon
-    start_cleanup_daemon()
-
     # Start health-check + webhook server (used by ECS Fargate)
     health_runner = await start_health_server(
         webhook_secret=config.webhook_secret,
@@ -119,11 +135,14 @@ async def _start() -> None:
             github_client=github_client,
             worktree_manager=worktree_manager,
             git_ops=git_ops,
+            slack_context_client=slack_context_client,
         )
     finally:
         await health_runner.cleanup()
         if github_client:
             await github_client.close()
+        if slack_context_client:
+            await slack_context_client.close()
         await confluence_client.close()
         await figma_client.close()
         await memory.close()

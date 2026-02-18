@@ -1,4 +1,4 @@
-# ── Stage 1: build dependencies ──────────────────────────────────
+# ── Stage 1: Python build dependencies ───────────────────────────
 FROM python:3.13-slim AS builder
 
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
@@ -14,17 +14,108 @@ COPY config/ config/
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen
 
-# ── Stage 2: slim runtime ───────────────────────────────────────
+# ── Stage 2: Buf CLI binary ─────────────────────────────────────
+FROM bufbuild/buf:latest AS buf
+
+# ── Stage 3: Fat runtime with all language runtimes ──────────────
 FROM python:3.13-slim
 
-# curl is needed for ECS health checks; gosu for dropping root after fixing volume perms
-RUN apt-get update && apt-get install -y --no-install-recommends curl git gosu \
+# Core utilities
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        curl git gosu gnupg ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
+# ── Eclipse Temurin JDK 21 (supports ARM64) ──────────────────────
+RUN curl -fsSL https://packages.adoptium.net/artifactory/api/gpg/key/public \
+        | gpg --dearmor -o /usr/share/keyrings/adoptium.gpg \
+    && echo "deb [signed-by=/usr/share/keyrings/adoptium.gpg] https://packages.adoptium.net/artifactory/deb $(. /etc/os-release && echo $VERSION_CODENAME) main" \
+        > /etc/apt/sources.list.d/adoptium.list \
+    && apt-get update && apt-get install -y --no-install-recommends temurin-21-jdk \
+    && rm -rf /var/lib/apt/lists/*
+
+# ── Maven 3.9.9 ─────────────────────────────────────────────────
+ARG MAVEN_VERSION=3.9.9
+RUN curl -fsSL "https://dlcdn.apache.org/maven/maven-3/${MAVEN_VERSION}/binaries/apache-maven-${MAVEN_VERSION}-bin.tar.gz" \
+        | tar -xz -C /opt \
+    && ln -s "/opt/apache-maven-${MAVEN_VERSION}/bin/mvn" /usr/local/bin/mvn
+
+# ── Poetry 1.8.5 + ty (Python LSP) ──────────────────────────────
+ARG POETRY_VERSION=1.8.5
+RUN pip install --no-cache-dir "poetry==${POETRY_VERSION}" ty
+
+# ── Buf CLI (from stage 2) ───────────────────────────────────────
+COPY --from=buf /usr/local/bin/buf /usr/local/bin/buf
+
+# ── Eclipse jdtls (Java LSP) ────────────────────────────────────
+RUN mkdir -p /opt/jdtls && \
+    curl -fsSL "https://download.eclipse.org/jdtls/milestones/1.43.0/jdt-language-server-1.43.0-202501231522.tar.gz" \
+        | tar -xz -C /opt/jdtls
+
+# ── Git config ───────────────────────────────────────────────────
 RUN git config --global commit.gpgsign false && \
     git config --global user.email "msingh@dealmeridian.com" && \
     git config --global user.name "Mradul Singh"
 
+# ── Build-time secrets → config files ────────────────────────────
+# Maven settings.xml (Buf + Confluent repos)
+RUN --mount=type=secret,id=BUF_TOKEN \
+    mkdir -p /root/.m2 && \
+    BUF_TOKEN=$(cat /run/secrets/BUF_TOKEN) && \
+    cat > /root/.m2/settings.xml <<EOF
+<settings>
+  <servers>
+    <server>
+      <id>buf</id>
+      <configuration>
+        <httpHeaders>
+          <property>
+            <name>Authorization</name>
+            <value>Bearer ${BUF_TOKEN}</value>
+          </property>
+        </httpHeaders>
+      </configuration>
+    </server>
+  </servers>
+  <profiles>
+    <profile>
+      <id>default</id>
+      <repositories>
+        <repository>
+          <id>buf</id>
+          <url>https://buf.build/gen/maven</url>
+          <releases><enabled>true</enabled></releases>
+          <snapshots><enabled>false</enabled></snapshots>
+        </repository>
+        <repository>
+          <id>confluent</id>
+          <url>https://packages.confluent.io/maven/</url>
+        </repository>
+      </repositories>
+      <pluginRepositories>
+        <pluginRepository>
+          <id>buf</id>
+          <url>https://buf.build/gen/maven</url>
+        </pluginRepository>
+      </pluginRepositories>
+    </profile>
+  </profiles>
+  <activeProfiles>
+    <activeProfile>default</activeProfile>
+  </activeProfiles>
+</settings>
+EOF
+
+# .netrc (Buf CLI auth)
+RUN --mount=type=secret,id=BUF_TOKEN \
+    BUF_TOKEN=$(cat /run/secrets/BUF_TOKEN) && \
+    cat > /root/.netrc <<'TMPL'
+machine buf.build
+    login _token
+TMPL
+    echo "    password ${BUF_TOKEN}" >> /root/.netrc && \
+    chmod 600 /root/.netrc
+
+# ── Application user ─────────────────────────────────────────────
 RUN useradd -m -s /bin/bash strike
 
 WORKDIR /app
@@ -33,35 +124,24 @@ COPY --from=builder /app/.venv .venv/
 COPY --from=builder /app/strike strike/
 COPY --from=builder /app/config config/
 
-# ── LSP servers & plugin directories ──────────────────────────────
-# Node.js is needed for pyright and vtsls (install BEFORE wrapper scripts)
-RUN apt-get update && apt-get install -y --no-install-recommends nodejs npm \
-    && npm install -g pyright@latest @vtsls/language-server@latest \
-    && rm -rf /var/lib/apt/lists/*
+# ── Wrapper scripts (only pytest needs one) ──────────────────────
+COPY docker/scripts/pytest /usr/local/bin/pytest
+RUN chmod +x /usr/local/bin/pytest
 
-# Install wrapper scripts that delegate build commands to builder containers
-COPY docker/scripts/ /usr/local/bin/
-RUN chmod +x /usr/local/bin/builder-common.sh /usr/local/bin/mvn /usr/local/bin/pnpm \
-    /usr/local/bin/poetry /usr/local/bin/buf /usr/local/bin/java /usr/local/bin/javac \
-    /usr/local/bin/node /usr/local/bin/npx /usr/local/bin/pytest
+# ── LSP plugin directories ──────────────────────────────────────
+RUN mkdir -p /app/plugins/ty /app/plugins/jdtls
 
-# Create LSP plugin directories with .lsp.json configs
-RUN mkdir -p /app/plugins/pyright /app/plugins/vtsls
+# ty (Python LSP — Rust binary, no Node.js needed)
+RUN echo '{"name":"ty-lsp","version":"0.1.0"}' > /app/plugins/ty/plugin.json \
+    && echo '{"python":{"command":"ty","args":["server"],"extensionToLanguage":{".py":"python"}}}' > /app/plugins/ty/.lsp.json
 
-# Pyright plugin
-RUN echo '{"name":"pyright-lsp","version":"0.1.0"}' > /app/plugins/pyright/plugin.json \
-    && echo '{"python":{"command":"pyright-langserver","args":["--stdio"],"extensionToLanguage":{".py":"python"}}}' > /app/plugins/pyright/.lsp.json
-
-# vtsls (TypeScript/JavaScript) plugin
-RUN echo '{"name":"vtsls-lsp","version":"0.1.0"}' > /app/plugins/vtsls/plugin.json \
-    && echo '{"typescript":{"command":"vtsls","args":["--stdio"],"extensionToLanguage":{".ts":"typescript",".tsx":"typescriptreact",".js":"javascript",".jsx":"javascriptreact"}}}' > /app/plugins/vtsls/.lsp.json
-
-COPY --from=docker:cli /usr/local/bin/docker /usr/local/bin/docker
+# jdtls (Java) plugin
+RUN echo '{"name":"jdtls-lsp","version":"0.1.0"}' > /app/plugins/jdtls/plugin.json \
+    && echo '{"java":{"command":"java","args":["-Declipse.application=org.eclipse.jdt.ls.core.id1","-Dosgi.bundles.defaultStartLevel=4","-Declipse.product=org.eclipse.jdt.ls.core.product","-Dlog.level=ALL","-jar","/opt/jdtls/plugins/org.eclipse.equinox.launcher_1.6.900.v20240613-2009.jar","-configuration","/opt/jdtls/config_linux","--add-modules=ALL-SYSTEM","--add-opens","java.base/java.util=ALL-UNNAMED","--add-opens","java.base/java.lang=ALL-UNNAMED"],"extensionToLanguage":{".java":"java"}}}' > /app/plugins/jdtls/.lsp.json
 
 RUN chown -R strike:strike /app
 
 ENV PATH="/app/.venv/bin:$PATH"
-ENV DOCKER_HOST=tcp://localhost:2375
 ENV ENABLE_LSP_TOOL=1
 
 EXPOSE 8080

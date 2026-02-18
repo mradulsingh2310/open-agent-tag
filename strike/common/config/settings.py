@@ -83,7 +83,7 @@ class Settings:
 
     # Sandbox
     sandbox_enabled: bool = True
-    sandbox_excluded_commands: list[str] = field(default_factory=lambda: ["git", "gh", "mvn", "pnpm", "poetry", "buf", "java", "javac", "node", "npx", "pytest"])
+    sandbox_excluded_commands: list[str] = field(default_factory=lambda: ["git", "gh", "mvn", "poetry", "buf", "java", "javac", "pytest"])
 
     # LSP plugins — each entry is a local plugin directory containing .lsp.json
     lsp_plugin_dirs: list[str] = field(default_factory=list)
@@ -94,6 +94,11 @@ class Settings:
     changelog_triage_model: str = "claude-sonnet-4-5-20250929"
     changelog_max_tool_rounds: int = 15
     confluence_changelog_parent_id: str = ""
+
+    # Slack context (search, threads, images)
+    slack_user_token: str = ""
+    slack_channels: list = field(default_factory=list)
+    slack_context_settings: dict = field(default_factory=dict)
 
 
 def _require_env(key: str) -> str:
@@ -144,6 +149,12 @@ def load_config() -> Settings:
 
     yaml_settings = raw.get("settings", {})
 
+    # Load Slack context config if available
+    from strike.services.slack.config import load_slack_config, SlackContextSettings
+
+    slack_yaml = ROOT_DIR / "config" / "slack.yaml"
+    slack_channels, slack_ctx_settings = load_slack_config(slack_yaml)
+
     return Settings(
         slack_bot_token=_require_env("SLACK_BOT_TOKEN"),
         slack_app_token=_require_env("SLACK_APP_TOKEN"),
@@ -154,8 +165,16 @@ def load_config() -> Settings:
         figma_access_token=_require_env("FIGMA_ACCESS_TOKEN"),
         figma_team_id=_require_env("FIGMA_TEAM_ID"),
         github_token=os.getenv("GITHUB_TOKEN", ""),
+        slack_user_token=os.getenv("SLACK_USER_TOKEN", ""),
         company_name=os.getenv("COMPANY_NAME", "Your company name"),
         repos=repos,
+        slack_channels=slack_channels,
+        slack_context_settings={
+            "max_search_results": slack_ctx_settings.max_search_results,
+            "max_thread_messages": slack_ctx_settings.max_thread_messages,
+            "thread_summary_model": slack_ctx_settings.thread_summary_model,
+            "max_image_bytes": slack_ctx_settings.max_image_bytes,
+        },
         claude_model=yaml_settings.get("claude_model", "claude-haiku-4-5-20251001"),
         claude_vision_model=yaml_settings.get("claude_vision_model", "claude-sonnet-4-5-20250929"),
         max_tool_rounds=yaml_settings.get("max_tool_rounds", 30),

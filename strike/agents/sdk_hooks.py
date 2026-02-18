@@ -36,6 +36,22 @@ _BLOCKED_BASH_EXACT_COMMANDS: set[str] = {
     "aws",
 }
 
+# -- Runtime execution guard: block commands that run arbitrary code --------
+# These patterns prevent environment variable leakage (SLACK_BOT_TOKEN, etc.)
+# to child processes spawned by build tools.  Install/compile commands are fine;
+# script-execution subcommands are not.
+import re
+
+_BLOCKED_RUNTIME_EXEC_PATTERNS: list[tuple[re.Pattern[str], str]] = [
+    # Maven code-execution plugins
+    (re.compile(r"\bmvn\b[^;|&]*\bexec:", re.I), "mvn exec plugin"),
+    (re.compile(r"\bmvn\b[^;|&]*\bspring-boot:run\b", re.I), "mvn spring-boot:run"),
+    # Direct interpreter invocation
+    (re.compile(r"(?:^|[;&|]\s*)python3?\b", re.I), "python"),
+    # poetry run <anything except pytest>
+    (re.compile(r"\bpoetry\s+run\s+(?!pytest\b)\S", re.I), "poetry run (non-pytest)"),
+]
+
 # Tools that should be preceded by LSP lookups when editing unfamiliar code
 _LSP_GATED_TOOLS: set[str] = {"Edit", "Write"}
 _LSP_QUALIFYING_OPS: set[str] = {"goToDefinition", "findReferences", "hover"}
@@ -114,6 +130,43 @@ def build_aws_safety_hook() -> Callable:
         return {}
 
     return aws_safety_guard
+
+
+def build_runtime_exec_guard() -> Callable:
+    """Return a PreToolUse hook that blocks build-tool commands which execute arbitrary code.
+
+    Prevents environment variable leakage (Slack tokens, API keys, etc.) to
+    child processes.  Install and compile commands are allowed; script-execution
+    subcommands (pnpm run, mvn exec:, python, node, etc.) are denied.
+    """
+
+    async def runtime_exec_guard(
+        input_data: HookInput,
+        tool_use_id: str | None,
+        context: HookContext,
+    ) -> HookJSONOutput:
+        if input_data.get("tool_name") != "Bash":
+            return {}
+
+        command = input_data.get("tool_input", {}).get("command", "")
+
+        for pattern, label in _BLOCKED_RUNTIME_EXEC_PATTERNS:
+            if pattern.search(command):
+                return {
+                    "hookSpecificOutput": {
+                        "hookEventName": "PreToolUse",
+                        "permissionDecision": "deny",
+                        "permissionDecisionReason": (
+                            f"Blocked: '{label}' commands are not allowed because "
+                            "they execute arbitrary code that inherits sensitive "
+                            "environment variables. Use install/compile commands "
+                            "instead (e.g. pnpm install, mvn compile, pytest)."
+                        ),
+                    }
+                }
+        return {}
+
+    return runtime_exec_guard
 
 
 def build_lsp_enforcement_hook() -> Callable:
@@ -398,6 +451,7 @@ def build_hooks(
         pre_tool_hooks.append(build_plan_mode_guard(session_holder))
 
     pre_tool_hooks.append(build_aws_safety_hook())
+    pre_tool_hooks.append(build_runtime_exec_guard())
 
     if lsp_enabled:
         pre_tool_hooks.append(build_lsp_enforcement_hook())

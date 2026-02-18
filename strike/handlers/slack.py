@@ -295,6 +295,7 @@ async def start_slack(
     github_client=None,
     worktree_manager: WorktreeManager | None = None,
     git_ops: GitOpsService | None = None,
+    slack_context_client=None,
 ) -> None:
     """Boot the Slack app and start listening via Socket Mode."""
     global _sdk_manager, _mcp_server, _config, _worktree_manager, _repo_manager
@@ -311,6 +312,7 @@ async def start_slack(
         figma_client=figma_client,
         memory=memory,
         github_client=github_client,
+        slack_context_client=slack_context_client,
     )
 
     # Create the MCP server wrapping all tools

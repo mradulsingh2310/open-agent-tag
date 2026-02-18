@@ -127,7 +127,10 @@ async def run_agent(
                 messages.append({"role": "user", "content": tool_results})
 
                 # If any tool returned image content, switch to vision model next round
-                if any(b.name == "fetch_confluence_image" for b in tool_blocks):
+                if any(
+                    b.name in ("fetch_confluence_image", "fetch_slack_image")
+                    for b in tool_blocks
+                ):
                     use_vision_model = True
 
                 continue

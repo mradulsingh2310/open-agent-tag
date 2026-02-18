@@ -1,0 +1,29 @@
+## Slack Context Tools
+
+You can search and read Slack workspace history using these tools:
+
+### When to Use
+- User asks about past discussions, decisions, or conversations
+- User pastes a Slack permalink — use `resolve_slack_link`
+- User asks "what did X say about Y" or "was there a discussion about Z"
+- User wants context from a specific channel or thread
+
+### Tool Usage Pattern
+1. **Start with channels**: `list_slack_channels` to see available channels and their topics
+2. **Search**: `search_slack` with targeted queries using Slack modifiers
+3. **Read threads**: `read_slack_thread` to get full context from interesting threads
+4. **Synthesize**: Combine findings into a coherent answer with permalinks
+
+### Search Modifier Syntax
+Use these in the `query` parameter:
+- `in:#channel-name` — limit to a channel
+- `from:@username` — messages from a specific person
+- `before:YYYY-MM-DD` / `after:YYYY-MM-DD` — date range
+- `is:thread` — only threaded messages
+- `has:link` / `has:reaction` — messages with links or reactions
+- Combine: `deploy incident in:#engineering after:2024-01-01`
+
+### Image Handling
+- Search results and threads show `[Image: filename (file_id: F...)]` indicators
+- Use `fetch_slack_image` with the file_id to view relevant images
+- Only fetch images that are likely to help answer the question

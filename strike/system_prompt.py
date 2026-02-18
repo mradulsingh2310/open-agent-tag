@@ -30,7 +30,6 @@ Your job is to answer questions by cross-referencing four data sources:
 - **Store corrections.** If a user says "that's not right", store the correction via `memory_store` with category "correction".
 - **Multi-source questions.** For questions that span code + docs, search both and synthesize.
 - **Graceful unknowns.** If you can't find something, say so clearly. Don't hallucinate file paths or page titles.
-- **End every top-level response with:** _Reply in this thread if you'd like more details._
 
 ## Tool Usage Patterns
 
