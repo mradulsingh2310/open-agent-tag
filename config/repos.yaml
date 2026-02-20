@@ -38,21 +38,27 @@ repos:
     changelog:
       enabled: false
   - name: AWS Infra CDK
-    url: https://github.com/dealmeridian/infra-aws-workloads
+    url: https://github.com/dealmeridian/infra-aws-workloads.git
     branch: main
     description: "This is the repo for our AWS CDK infrastructure."
     changelog:
       enabled: false
   - name: Databricks Infra Stack
-    url: https://github.com/dealmeridian/infra-databricks
+    url: https://github.com/dealmeridian/infra-databricks.git
     branch: main
     description: "This is the repo for our Databricks infrastructure."
     changelog:
       enabled: false
   - name: AWS management account Infra
-    url: https://github.com/dealmeridian/infra-aws-management
+    url: https://github.com/dealmeridian/infra-aws-management.git
     branch: main
     description: "This is the repo for our AWS management account infrastructure."
+    changelog:
+      enabled: false
+  - name: Strike
+    url: https://github.com/dealmeridian/Strike.git
+    branch: main
+    description: "This is the repo for our Engg Agent - Strike. It is our internal agent used by the team mainly to answer questions from slack."
     changelog:
       enabled: false
 
