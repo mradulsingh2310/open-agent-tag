@@ -91,10 +91,9 @@ class SDKSessionManager:
         async with self._lock:
             if thread_ts in self._sessions:
                 session = self._sessions[thread_ts]
-                # If model changed, recreate session with resume
                 if flags.model and flags.model != session.model_override:
-                    old_session = session
-                    # Fall through to create new session
+                    # Atomically remove so no other coroutine can reference it
+                    old_session = self._sessions.pop(thread_ts)
                 else:
                     session.touch()
                     return session
@@ -122,7 +121,6 @@ class SDKSessionManager:
             model_pricing=model_pricing or {},
         )
 
-        # Carry over state from old session if model switch
         if old_session:
             session.worktree_path = old_session.worktree_path
             session.cost_tracker = old_session.cost_tracker or cost_tracker
@@ -135,8 +133,8 @@ class SDKSessionManager:
                 self._session_worktrees[session.session_id] = old_session.worktree_path
 
         async with self._lock:
-            if thread_ts in self._sessions and old_session is None:
-                # Race condition: another coroutine created session first
+            if thread_ts in self._sessions:
+                # Another coroutine already installed a session — defer to it
                 await client.__aexit__(None, None, None)
                 existing = self._sessions[thread_ts]
                 existing.touch()
