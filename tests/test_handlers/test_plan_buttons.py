@@ -15,27 +15,35 @@ from strike.handlers.plan_buttons import (
 
 
 class TestBuildPlanButtons:
-    """Tests for build_plan_buttons function."""
+    """Tests for build_plan_buttons function.
+
+    build_plan_buttons() returns [section_block, actions_block].
+    The section block contains the prompt text, the actions block contains buttons.
+    """
 
     def test_returns_list(self):
         result = build_plan_buttons()
         assert isinstance(result, list)
 
-    def test_returns_single_block(self):
+    def test_returns_two_blocks(self):
         result = build_plan_buttons()
-        assert len(result) == 1
+        assert len(result) == 2
 
-    def test_block_is_actions_type(self):
+    def test_first_block_is_section(self):
         result = build_plan_buttons()
-        assert result[0]["type"] == "actions"
+        assert result[0]["type"] == "section"
+
+    def test_second_block_is_actions_type(self):
+        result = build_plan_buttons()
+        assert result[1]["type"] == "actions"
 
     def test_has_three_elements(self):
         result = build_plan_buttons()
-        assert len(result[0]["elements"]) == 3
+        assert len(result[1]["elements"]) == 3
 
     def test_first_button_is_proceed(self):
         result = build_plan_buttons()
-        proceed_btn = result[0]["elements"][0]
+        proceed_btn = result[1]["elements"][0]
 
         assert proceed_btn["type"] == "button"
         assert proceed_btn["text"]["type"] == "plain_text"
@@ -45,7 +53,7 @@ class TestBuildPlanButtons:
 
     def test_second_button_is_give_feedback(self):
         result = build_plan_buttons()
-        feedback_btn = result[0]["elements"][1]
+        feedback_btn = result[1]["elements"][1]
 
         assert feedback_btn["type"] == "button"
         assert feedback_btn["text"]["text"] == "Give Feedback"
@@ -54,7 +62,7 @@ class TestBuildPlanButtons:
 
     def test_third_button_is_cancel(self):
         result = build_plan_buttons()
-        cancel_btn = result[0]["elements"][2]
+        cancel_btn = result[1]["elements"][2]
 
         assert cancel_btn["type"] == "button"
         assert cancel_btn["text"]["text"] == "Cancel"
@@ -63,20 +71,20 @@ class TestBuildPlanButtons:
 
     def test_action_ids_are_unique(self):
         result = build_plan_buttons()
-        action_ids = [btn["action_id"] for btn in result[0]["elements"]]
+        action_ids = [btn["action_id"] for btn in result[1]["elements"]]
 
         assert len(action_ids) == len(set(action_ids))
 
     def test_button_texts_are_plain_text(self):
         result = build_plan_buttons()
 
-        for btn in result[0]["elements"]:
+        for btn in result[1]["elements"]:
             assert btn["text"]["type"] == "plain_text"
 
     def test_all_elements_are_buttons(self):
         result = build_plan_buttons()
 
-        for element in result[0]["elements"]:
+        for element in result[1]["elements"]:
             assert element["type"] == "button"
 
 
@@ -131,7 +139,7 @@ class TestBlockKitCompliance:
     def test_plan_buttons_valid_structure(self):
         result = build_plan_buttons()
 
-        block = result[0]
+        block = result[1]  # actions block (index 1; index 0 is the section)
         assert "type" in block
         assert "elements" in block
         assert isinstance(block["elements"], list)
@@ -160,7 +168,7 @@ class TestBlockKitCompliance:
         valid_styles = {"primary", "danger", None}
 
         result = build_plan_buttons()
-        for btn in result[0]["elements"]:
+        for btn in result[1]["elements"]:
             style = btn.get("style")
             assert style in valid_styles or style not in ["primary", "danger"]
 
@@ -172,7 +180,7 @@ class TestBlockKitCompliance:
     def test_action_id_format(self):
         result = build_plan_buttons()
 
-        for btn in result[0]["elements"]:
+        for btn in result[1]["elements"]:
             action_id = btn["action_id"]
             assert action_id.startswith("plan_")
             assert action_id.islower() or "_" in action_id
@@ -200,8 +208,9 @@ class TestButtonIntegrations:
             ],
         }
 
-        assert len(message["blocks"]) == 2
-        assert message["blocks"][1]["type"] == "actions"
+        # 1 content section + 2 button blocks (section + actions)
+        assert len(message["blocks"]) == 3
+        assert message["blocks"][2]["type"] == "actions"
 
     def test_show_plan_buttons_can_be_nested_in_message(self):
         buttons = build_show_plan_buttons()
@@ -242,7 +251,8 @@ class TestButtonIntegrations:
             ],
         }
 
-        assert len(message1["blocks"]) == 2
+        # plan_buttons has 2 blocks (section + actions), show_buttons has 1 (actions)
+        assert len(message1["blocks"]) == 3
         assert len(message2["blocks"]) == 2
 
 
@@ -255,7 +265,7 @@ class TestButtonConsistency:
 
         plan_cancel = next(
             btn
-            for btn in plan_buttons[0]["elements"]
+            for btn in plan_buttons[1]["elements"]
             if btn["text"]["text"] == "Cancel"
         )
         show_cancel = next(
@@ -271,7 +281,7 @@ class TestButtonConsistency:
         plan_buttons = build_plan_buttons()
         show_buttons = build_show_plan_buttons()
 
-        proceed_btn = plan_buttons[0]["elements"][0]
+        proceed_btn = plan_buttons[1]["elements"][0]
         show_btn = show_buttons[0]["elements"][0]
 
         assert proceed_btn["style"] == "primary"
@@ -281,11 +291,16 @@ class TestButtonConsistency:
         plan_buttons = build_plan_buttons()
         show_buttons = build_show_plan_buttons()
 
-        for buttons in [plan_buttons, show_buttons]:
-            cancel_btn = next(
-                btn for btn in buttons[0]["elements"] if btn["text"]["text"] == "Cancel"
-            )
-            assert cancel_btn["style"] == "danger"
+        # plan_buttons: actions block is at index 1, show_buttons: at index 0
+        plan_cancel = next(
+            btn for btn in plan_buttons[1]["elements"] if btn["text"]["text"] == "Cancel"
+        )
+        assert plan_cancel["style"] == "danger"
+
+        show_cancel = next(
+            btn for btn in show_buttons[0]["elements"] if btn["text"]["text"] == "Cancel"
+        )
+        assert show_cancel["style"] == "danger"
 
 
 class TestButtonActionIds:
@@ -295,7 +310,7 @@ class TestButtonActionIds:
         plan_buttons = build_plan_buttons()
         show_buttons = build_show_plan_buttons()
 
-        plan_ids = [btn["action_id"] for btn in plan_buttons[0]["elements"]]
+        plan_ids = [btn["action_id"] for btn in plan_buttons[1]["elements"]]
         show_ids = [btn["action_id"] for btn in show_buttons[0]["elements"]]
 
         assert len(plan_ids) == len(set(plan_ids))
@@ -313,7 +328,7 @@ class TestButtonActionIds:
         show_buttons = build_show_plan_buttons()
 
         found_ids = set()
-        for btn in plan_buttons[0]["elements"]:
+        for btn in plan_buttons[1]["elements"]:
             found_ids.add(btn["action_id"])
         for btn in show_buttons[0]["elements"]:
             found_ids.add(btn["action_id"])
@@ -333,7 +348,7 @@ class TestButtonImmutability:
 
     def test_modifying_result_doesnt_affect_future_calls(self):
         result1 = build_plan_buttons()
-        result1[0]["elements"][0]["text"]["text"] = "Modified"
+        result1[1]["elements"][0]["text"]["text"] = "Modified"
 
         result2 = build_plan_buttons()
-        assert result2[0]["elements"][0]["text"]["text"] == "Proceed"
+        assert result2[1]["elements"][0]["text"]["text"] == "Proceed"

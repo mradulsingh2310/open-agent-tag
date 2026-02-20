@@ -9,6 +9,14 @@ from pathlib import Path
 import yaml
 from dotenv import load_dotenv
 
+from strike.common.llm_settings import (
+    DEFAULT_CHANGELOG_MODEL,
+    DEFAULT_CHANGELOG_TRIAGE_MODEL,
+    DEFAULT_MODEL,
+    DEFAULT_PROXY_MODEL,
+    DEFAULT_VISION_MODEL,
+)
+
 ROOT_DIR = Path(__file__).resolve().parent.parent.parent.parent
 DATA_DIR = ROOT_DIR / "data"
 REPOS_DIR = ROOT_DIR / "repos"
@@ -62,6 +70,11 @@ class Settings:
     # GitHub
     github_token: str = ""
 
+    # NVIDIA NIM proxy
+    nvidia_api_key: str = ""
+    proxy_port: int = 8082
+    default_proxy_model: str = DEFAULT_PROXY_MODEL
+
     # Company
     company_name: str = "Your company name"
 
@@ -69,8 +82,8 @@ class Settings:
     repos: list[RepoConfig] = field(default_factory=list)
 
     # Agent settings
-    claude_model: str = "claude-haiku-4-5-20251001"
-    claude_vision_model: str = "claude-sonnet-4-5-20250929"
+    claude_model: str = DEFAULT_MODEL
+    claude_vision_model: str = DEFAULT_VISION_MODEL
     max_tool_rounds: int = 30
     sync_interval_seconds: int = 900
     stale_threshold_seconds: int = 300
@@ -90,8 +103,8 @@ class Settings:
     lsp_enabled: bool = True
 
     # Changelog / release notes
-    changelog_model: str = "claude-sonnet-4-5-20250929"
-    changelog_triage_model: str = "claude-sonnet-4-5-20250929"
+    changelog_model: str = DEFAULT_CHANGELOG_MODEL
+    changelog_triage_model: str = DEFAULT_CHANGELOG_TRIAGE_MODEL
     changelog_max_tool_rounds: int = 15
     confluence_changelog_parent_id: str = ""
 
@@ -158,13 +171,16 @@ def load_config() -> Settings:
     return Settings(
         slack_bot_token=_require_env("SLACK_BOT_TOKEN"),
         slack_app_token=_require_env("SLACK_APP_TOKEN"),
-        anthropic_api_key=_require_env("ANTHROPIC_API_KEY"),
+        anthropic_api_key=os.getenv("ANTHROPIC_API_KEY", ""),
         confluence_base_url=_require_env("CONFLUENCE_BASE_URL"),
         confluence_email=_require_env("CONFLUENCE_EMAIL"),
         confluence_api_token=_require_env("CONFLUENCE_API_TOKEN"),
         figma_access_token=_require_env("FIGMA_ACCESS_TOKEN"),
         figma_team_id=_require_env("FIGMA_TEAM_ID"),
         github_token=os.getenv("GITHUB_TOKEN", ""),
+        nvidia_api_key=os.getenv("NVIDIA_NIM_API_KEY", ""),
+        proxy_port=int(os.getenv("PROXY_PORT", "8082")),
+        default_proxy_model=os.getenv("DEFAULT_PROXY_MODEL", DEFAULT_PROXY_MODEL),
         slack_user_token=os.getenv("SLACK_USER_TOKEN", ""),
         company_name=os.getenv("COMPANY_NAME", "Your company name"),
         repos=repos,
@@ -175,15 +191,15 @@ def load_config() -> Settings:
             "thread_summary_model": slack_ctx_settings.thread_summary_model,
             "max_image_bytes": slack_ctx_settings.max_image_bytes,
         },
-        claude_model=yaml_settings.get("claude_model", "claude-haiku-4-5-20251001"),
-        claude_vision_model=yaml_settings.get("claude_vision_model", "claude-sonnet-4-5-20250929"),
+        claude_model=yaml_settings.get("claude_model", DEFAULT_MODEL),
+        claude_vision_model=yaml_settings.get("claude_vision_model", DEFAULT_VISION_MODEL),
         max_tool_rounds=yaml_settings.get("max_tool_rounds", 30),
         sync_interval_seconds=yaml_settings.get("sync_interval_seconds", 900),
         stale_threshold_seconds=yaml_settings.get("stale_threshold_seconds", 300),
         model_pricing=yaml_settings.get("model_pricing", {}),
         webhook_secret=os.getenv("STRIKE_WEBHOOK_SECRET", ""),
-        changelog_model=yaml_settings.get("changelog_model", "claude-sonnet-4-5-20250929"),
-        changelog_triage_model=yaml_settings.get("changelog_triage_model", "claude-sonnet-4-5-20250929"),
+        changelog_model=yaml_settings.get("changelog_model", DEFAULT_CHANGELOG_MODEL),
+        changelog_triage_model=yaml_settings.get("changelog_triage_model", DEFAULT_CHANGELOG_TRIAGE_MODEL),
         changelog_max_tool_rounds=yaml_settings.get("changelog_max_tool_rounds", 15),
         confluence_changelog_parent_id=yaml_settings.get("confluence_changelog_parent_id", ""),
         sandbox_enabled=yaml_settings.get("sandbox_enabled", True),

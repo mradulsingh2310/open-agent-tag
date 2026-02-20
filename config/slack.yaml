@@ -1,9 +1,14 @@
 channels:
   # Add your Slack channels here. Strike uses these for search guidance.
-  # - id: C01234ABCDE
-  #   name: "#engineering"
-  #   description: "Engineering discussion, incidents, deployments"
-  #   keywords: [deploy, incident, outage, release]
+  - id: C0A8GAZSQ79
+    name: "#proj-resident-portal"
+    description: "This is a resident portal related channel. All discussions related to the resident portal should be in this channel."
+    keywords: [resident, portal, resident portal, resident portal related]
+
+  - id: C09S0S60MRB
+    name: "#pod-maintenance-mgt"
+    description: "This is a maintenance service/ resident service is Zeus related channel. All discussions related to the maintenance service of resident service of Zeus should be in this channel."
+    keywords: [maintenance, service, maintenance service, maintenance service related, work order, inspection, Unit turns]
 
 settings:
   max_search_results: 20

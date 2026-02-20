@@ -9,6 +9,13 @@ from pathlib import Path
 import yaml
 from dotenv import load_dotenv
 
+from strike.common.llm_settings import (
+    DEFAULT_CHANGELOG_MODEL,
+    DEFAULT_CHANGELOG_TRIAGE_MODEL,
+    DEFAULT_MODEL,
+    DEFAULT_VISION_MODEL,
+)
+
 ROOT_DIR = Path(__file__).resolve().parent.parent.parent
 DATA_DIR = ROOT_DIR / "data"
 REPOS_DIR = ROOT_DIR / "repos"
@@ -69,8 +76,8 @@ class Settings:
     repos: list[RepoConfig] = field(default_factory=list)
 
     # Agent settings
-    claude_model: str = "claude-haiku-4-5-20251001"
-    claude_vision_model: str = "claude-sonnet-4-5-20250929"
+    claude_model: str = DEFAULT_MODEL
+    claude_vision_model: str = DEFAULT_VISION_MODEL
     max_tool_rounds: int = 30
     sync_interval_seconds: int = 900
     stale_threshold_seconds: int = 300
@@ -82,8 +89,8 @@ class Settings:
     webhook_secret: str = ""
 
     # Changelog / release notes
-    changelog_model: str = "claude-sonnet-4-5-20250929"
-    changelog_triage_model: str = "claude-sonnet-4-5-20250929"
+    changelog_model: str = DEFAULT_CHANGELOG_MODEL
+    changelog_triage_model: str = DEFAULT_CHANGELOG_TRIAGE_MODEL
     changelog_max_tool_rounds: int = 15
     confluence_changelog_parent_id: str = ""
 
@@ -148,15 +155,15 @@ def load_config() -> Settings:
         github_token=os.getenv("GITHUB_TOKEN", ""),
         company_name=os.getenv("COMPANY_NAME", "Your company name"),
         repos=repos,
-        claude_model=yaml_settings.get("claude_model", "claude-haiku-4-5-20251001"),
-        claude_vision_model=yaml_settings.get("claude_vision_model", "claude-sonnet-4-5-20250929"),
+        claude_model=yaml_settings.get("claude_model", DEFAULT_MODEL),
+        claude_vision_model=yaml_settings.get("claude_vision_model", DEFAULT_VISION_MODEL),
         max_tool_rounds=yaml_settings.get("max_tool_rounds", 30),
         sync_interval_seconds=yaml_settings.get("sync_interval_seconds", 900),
         stale_threshold_seconds=yaml_settings.get("stale_threshold_seconds", 300),
         model_pricing=yaml_settings.get("model_pricing", {}),
         webhook_secret=os.getenv("STRIKE_WEBHOOK_SECRET", ""),
-        changelog_model=yaml_settings.get("changelog_model", "claude-sonnet-4-5-20250929"),
-        changelog_triage_model=yaml_settings.get("changelog_triage_model", "claude-sonnet-4-5-20250929"),
+        changelog_model=yaml_settings.get("changelog_model", DEFAULT_CHANGELOG_MODEL),
+        changelog_triage_model=yaml_settings.get("changelog_triage_model", DEFAULT_CHANGELOG_TRIAGE_MODEL),
         changelog_max_tool_rounds=yaml_settings.get("changelog_max_tool_rounds", 15),
         confluence_changelog_parent_id=yaml_settings.get("confluence_changelog_parent_id", ""),
     )

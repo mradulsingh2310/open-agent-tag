@@ -33,8 +33,8 @@ RUN curl -fsSL https://packages.adoptium.net/artifactory/api/gpg/key/public \
     && apt-get update && apt-get install -y --no-install-recommends temurin-21-jdk \
     && rm -rf /var/lib/apt/lists/*
 
-# ── Maven 3.9.9 ─────────────────────────────────────────────────
-ARG MAVEN_VERSION=3.9.9
+# ── Maven 3.9.12 ────────────────────────────────────────────────
+ARG MAVEN_VERSION=3.9.12
 RUN curl -fsSL "https://dlcdn.apache.org/maven/maven-3/${MAVEN_VERSION}/binaries/apache-maven-${MAVEN_VERSION}-bin.tar.gz" \
         | tar -xz -C /opt \
     && ln -s "/opt/apache-maven-${MAVEN_VERSION}/bin/mvn" /usr/local/bin/mvn
@@ -48,7 +48,7 @@ COPY --from=buf /usr/local/bin/buf /usr/local/bin/buf
 
 # ── Eclipse jdtls (Java LSP) ────────────────────────────────────
 RUN mkdir -p /opt/jdtls && \
-    curl -fsSL "https://download.eclipse.org/jdtls/milestones/1.43.0/jdt-language-server-1.43.0-202501231522.tar.gz" \
+    curl -fsSL "https://download.eclipse.org/jdtls/milestones/1.54.0/jdt-language-server-1.54.0-202511261751.tar.gz" \
         | tar -xz -C /opt/jdtls
 
 # ── Git config ───────────────────────────────────────────────────
@@ -60,7 +60,6 @@ RUN git config --global commit.gpgsign false && \
 # Maven settings.xml (Buf + Confluent repos)
 RUN --mount=type=secret,id=BUF_TOKEN \
     mkdir -p /root/.m2 && \
-    BUF_TOKEN=$(cat /run/secrets/BUF_TOKEN) && \
     cat > /root/.m2/settings.xml <<EOF
 <settings>
   <servers>
@@ -70,7 +69,7 @@ RUN --mount=type=secret,id=BUF_TOKEN \
         <httpHeaders>
           <property>
             <name>Authorization</name>
-            <value>Bearer ${BUF_TOKEN}</value>
+            <value>Bearer $(cat /run/secrets/BUF_TOKEN)</value>
           </property>
         </httpHeaders>
       </configuration>
@@ -106,13 +105,9 @@ RUN --mount=type=secret,id=BUF_TOKEN \
 EOF
 
 # .netrc (Buf CLI auth)
-RUN --mount=type=secret,id=BUF_TOKEN \
-    BUF_TOKEN=$(cat /run/secrets/BUF_TOKEN) && \
-    cat > /root/.netrc <<'TMPL'
-machine buf.build
-    login _token
-TMPL
-    echo "    password ${BUF_TOKEN}" >> /root/.netrc && \
+RUN --mount=type=secret,id=BUF_USERNAME \
+    --mount=type=secret,id=BUF_TOKEN \
+    printf 'machine buf.build\n    login %s\n    password %s\n' "$(cat /run/secrets/BUF_USERNAME)" "$(cat /run/secrets/BUF_TOKEN)" > /root/.netrc && \
     chmod 600 /root/.netrc
 
 # ── Application user ─────────────────────────────────────────────
@@ -147,4 +142,4 @@ ENV ENABLE_LSP_TOOL=1
 EXPOSE 8080
 
 # Start as root to fix volume ownership, then drop to strike user
-CMD chown -R strike:strike /app/data /app/repos 2>/dev/null; exec gosu strike python -m strike.main
+CMD ["sh", "-c", "chown -R strike:strike /app/data /app/repos 2>/dev/null; exec gosu strike python -m strike.main"]

@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-VALID_MODELS = {"opus", "sonnet", "haiku"}
+VALID_MODELS = {"opus", "sonnet", "haiku", "glm5"}
 
 # Flags that consume the next token as their value.
 _VALUE_FLAGS = {"--model", "--repo", "--branch", "--pr"}
@@ -78,12 +78,12 @@ def parse_message_flags(text: str) -> MessageFlags:
                 continue
 
             if token_lower == "--model":
-                if value.lower() in VALID_MODELS:
-                    flags.model = value.lower()
+                val = value.lower()
+                if val in VALID_MODELS or "/" in value:
+                    flags.model = val if val in VALID_MODELS else value
                     i += 2
                     continue
                 else:
-                    # Invalid model — leave value in raw_query, discard flag.
                     remaining.append(value)
                     i += 2
                     continue

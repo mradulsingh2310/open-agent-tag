@@ -91,10 +91,25 @@ class SDKSessionManager:
         async with self._lock:
             if thread_ts in self._sessions:
                 session = self._sessions[thread_ts]
-                session.touch()
-                return session
+                # If model changed, recreate session with resume
+                if flags.model and flags.model != session.model_override:
+                    old_session = session
+                    # Fall through to create new session
+                else:
+                    session.touch()
+                    return session
+            else:
+                old_session = None
 
+        # Create new session (or re-create with model switch)
         options = options_factory()
+        if old_session:
+            options.resume = old_session.session_id
+            try:
+                await old_session.client.__aexit__(None, None, None)
+            except Exception:
+                log.warning("Error closing old session during model switch", exc_info=True)
+
         client = ClaudeSDKClient(options=options)
         await client.__aenter__()
 
@@ -107,8 +122,21 @@ class SDKSessionManager:
             model_pricing=model_pricing or {},
         )
 
+        # Carry over state from old session if model switch
+        if old_session:
+            session.worktree_path = old_session.worktree_path
+            session.cost_tracker = old_session.cost_tracker or cost_tracker
+            session.loaded_claude_mds = old_session.loaded_claude_mds
+            session.total_input_tokens = old_session.total_input_tokens
+            session.total_output_tokens = old_session.total_output_tokens
+            session.round_count = old_session.round_count
+            session.model_pricing = old_session.model_pricing
+            if old_session.worktree_path:
+                self._session_worktrees[session.session_id] = old_session.worktree_path
+
         async with self._lock:
-            if thread_ts in self._sessions:
+            if thread_ts in self._sessions and old_session is None:
+                # Race condition: another coroutine created session first
                 await client.__aexit__(None, None, None)
                 existing = self._sessions[thread_ts]
                 existing.touch()
@@ -117,7 +145,8 @@ class SDKSessionManager:
             self._sessions[thread_ts] = session
             self._track_session(thread_ts, session)
             log.info(
-                "Created new SDK session %s for thread %s",
+                "Created %s SDK session %s for thread %s",
+                "model-switched" if old_session else "new",
                 session.session_id,
                 thread_ts,
             )

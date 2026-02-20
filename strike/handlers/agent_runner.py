@@ -25,6 +25,7 @@ from strike.common.config import Settings
 from strike.common.context import current_thread_ts
 from strike.common.cost import CostTracker
 from strike.common.flags import MessageFlags
+from strike.common.llm_settings import MODEL_ALIASES
 from strike.handlers.delivery import deliver_response
 from strike.handlers.plan_buttons import build_plan_buttons
 from strike.prompts.builder import build_system_prompt, get_plan_mode_prefix
@@ -32,12 +33,7 @@ from strike.services.worktree import WorktreeManager
 
 log = logging.getLogger("strike.agent_runner")
 
-# Model alias → full model ID mapping
-_MODEL_ALIASES: dict[str, str] = {
-    "opus": "claude-opus-4-6",
-    "sonnet": "claude-sonnet-4-5-20250929",
-    "haiku": "claude-haiku-4-5-20251001",
-}
+_MODEL_ALIASES = MODEL_ALIASES
 
 _AGENT_MAX_RETRIES = 3
 _AGENT_BACKOFF_BASE = 2.0
@@ -46,8 +42,30 @@ _AGENT_BACKOFF_BASE = 2.0
 def resolve_model(flags: MessageFlags, config: Settings) -> str:
     """Resolve the model to use based on flags and config."""
     if flags.model:
-        return _MODEL_ALIASES.get(flags.model, config.claude_model)
+        if flags.model in _MODEL_ALIASES:
+            return _MODEL_ALIASES[flags.model]
+        if "/" in flags.model:
+            return flags.model
+        return config.claude_model
     return config.claude_model
+
+
+def _is_anthropic_model(model: str) -> bool:
+    """Check if a model is a native Anthropic model."""
+    return model.startswith("claude-")
+
+
+def _build_model_env(model: str, config: Settings) -> dict[str, str]:
+    """Build env vars for the SDK based on model routing."""
+    env: dict[str, str] = {}
+    if not _is_anthropic_model(model):
+        # Route through embedded proxy
+        env["ANTHROPIC_BASE_URL"] = f"http://127.0.0.1:{config.proxy_port}"
+        env["ANTHROPIC_AUTH_TOKEN"] = "strike-proxy"
+        env["ANTHROPIC_DEFAULT_HAIKU_MODEL"] = model
+        env["ANTHROPIC_DEFAULT_SONNET_MODEL"] = model
+        env["ANTHROPIC_DEFAULT_OPUS_MODEL"] = model
+    return env
 
 
 def build_options(
@@ -121,6 +139,11 @@ def build_options(
         allowed.append("LSP")
         plugins = [{"type": "local", "path": p} for p in config.lsp_plugin_dirs]
         env["ENABLE_LSP_TOOL"] = "1"
+
+    # Model routing env vars
+    model = resolve_model(flags, config)
+    model_env = _build_model_env(model, config)
+    env.update(model_env)
 
     return ClaudeAgentOptions(
         mcp_servers={"strike": mcp_server},

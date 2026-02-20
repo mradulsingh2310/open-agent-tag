@@ -86,7 +86,7 @@ class TestDeliverResponse:
         fake_response.usage = MagicMock(input_tokens=100, output_tokens=20)
 
         with patch(
-            "strike.handlers.delivery.TrackedAnthropic"
+            "strike.common.cost.TrackedAnthropic"
         ) as MockLLM:
             instance = MockLLM.return_value
             instance.messages = MagicMock()
@@ -121,7 +121,7 @@ class TestDeliverResponse:
         answer = "First line\nSecond line\n" + "x" * 50_000
 
         with patch(
-            "strike.handlers.delivery.TrackedAnthropic"
+            "strike.common.cost.TrackedAnthropic"
         ) as MockLLM:
             instance = MockLLM.return_value
             instance.messages = MagicMock()

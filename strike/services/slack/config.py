@@ -7,6 +7,8 @@ from pathlib import Path
 
 import yaml
 
+from strike.common.llm_settings import DEFAULT_THREAD_SUMMARY_MODEL
+
 
 @dataclass
 class SlackChannelConfig:
@@ -20,7 +22,7 @@ class SlackChannelConfig:
 class SlackContextSettings:
     max_search_results: int = 20
     max_thread_messages: int = 50
-    thread_summary_model: str = "claude-haiku-4-5-20251001"
+    thread_summary_model: str = DEFAULT_THREAD_SUMMARY_MODEL
     max_image_bytes: int = 5 * 1024 * 1024
 
 
@@ -50,7 +52,7 @@ def load_slack_config(
         max_search_results=raw_settings.get("max_search_results", 20),
         max_thread_messages=raw_settings.get("max_thread_messages", 50),
         thread_summary_model=raw_settings.get(
-            "thread_summary_model", "claude-haiku-4-5-20251001"
+            "thread_summary_model", DEFAULT_THREAD_SUMMARY_MODEL
         ),
         max_image_bytes=raw_settings.get("max_image_bytes", 5 * 1024 * 1024),
     )

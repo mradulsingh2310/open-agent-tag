@@ -62,7 +62,13 @@ def _is_already_processed(event_ts: str) -> bool:
 
 
 def _should_handle_dm(event: dict[str, Any], bot_user_id: str) -> bool:
-    """Return True if this message event is a DM without a mention."""
+    """Return True if this DM should be handled by the message handler.
+
+    Messages that contain a bot mention are left for the app_mention
+    handler instead.  This check MUST run before _is_already_processed
+    so that skipped messages don't poison the dedup cache and block
+    the app_mention handler from firing on the same ts.
+    """
     if event.get("channel_type", "") not in ("im", "mpim"):
         return False
     if event.get("bot_id") or event.get("subtype"):
@@ -379,9 +385,9 @@ async def start_slack(
 
     @app.event("message")
     async def handle_dm(event: dict[str, Any], say, client) -> None:
-        if _is_already_processed(event.get("ts", "")):
-            return
         if not _should_handle_dm(event, bot_user_id):
+            return
+        if _is_already_processed(event.get("ts", "")):
             return
         raw_text = event.get("text", "")
         user_query = _MENTION_RE.sub("", raw_text).strip()

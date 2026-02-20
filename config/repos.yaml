@@ -57,7 +57,7 @@ repos:
       enabled: false
 
 settings:
-  claude_model: claude-haiku-4-5-20251001
+  claude_model: z-ai/glm5
   claude_vision_model: claude-sonnet-4-5-20250929
   max_tool_rounds: 30
   sync_interval_seconds: 900
@@ -75,3 +75,6 @@ settings:
     claude-sonnet-4-5-20250929:
       input: 3.0
       output: 15.0
+    z-ai/glm5:
+      input: 1.0
+      output: 3.2

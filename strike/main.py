@@ -29,6 +29,21 @@ async def _start() -> None:
     REPOS_DIR.mkdir(exist_ok=True)
     WORKTREE_DIR.mkdir(exist_ok=True)
 
+    # Start embedded proxy for non-Anthropic models
+    if config.nvidia_api_key:
+        from strike.proxy import start_proxy
+        proxy_task = asyncio.create_task(
+            start_proxy(
+                port=config.proxy_port,
+                nvidia_api_key=config.nvidia_api_key,
+                model=config.default_proxy_model,
+            )
+        )
+        log.info("Embedded proxy starting on port %d", config.proxy_port)
+    else:
+        proxy_task = None
+        log.info("No NVIDIA_NIM_API_KEY set — proxy not started")
+
     # Boot services
     from strike.services.confluence import ConfluenceClient
     from strike.services.figma import FigmaClient
@@ -138,6 +153,12 @@ async def _start() -> None:
             slack_context_client=slack_context_client,
         )
     finally:
+        if proxy_task:
+            proxy_task.cancel()
+            try:
+                await proxy_task
+            except asyncio.CancelledError:
+                pass
         await health_runner.cleanup()
         if github_client:
             await github_client.close()

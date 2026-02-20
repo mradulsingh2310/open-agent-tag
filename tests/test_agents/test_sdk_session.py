@@ -557,3 +557,199 @@ class TestSDKSessionManagerIntegration:
             await manager.get_or_create("thread_factory", flags, factory)
 
         await manager.cancel("thread_factory")
+
+
+class TestModelSwitching:
+    """Tests for model-switching behaviour in SDKSessionManager.get_or_create()."""
+
+    @pytest.fixture
+    def manager(self):
+        from strike.agents.sdk_session import SDKSessionManager
+
+        return SDKSessionManager()
+
+    def _make_mock_client(self):
+        client = MagicMock()
+        client.__aenter__ = AsyncMock(return_value=client)
+        client.__aexit__ = AsyncMock(return_value=None)
+        client.query = AsyncMock()
+        client.receive_response = AsyncMock(return_value=[])
+        return client
+
+    @pytest.mark.asyncio
+    async def test_model_change_closes_old_session_and_creates_new(self, manager):
+        """When flags.model differs from session.model_override, the old
+        session is closed and a brand-new session is returned."""
+        old_client = self._make_mock_client()
+        new_client = self._make_mock_client()
+
+        flags_v1 = MessageFlags(model="sonnet")
+        flags_v2 = MessageFlags(model="opus")
+
+        with patch("strike.agents.sdk_session.ClaudeSDKClient") as MockClient:
+            MockClient.side_effect = [old_client, new_client]
+
+            session_v1 = await manager.get_or_create(
+                "thread_switch",
+                flags_v1,
+                lambda: MagicMock(),
+            )
+            assert session_v1.model_override == "sonnet"
+
+            session_v2 = await manager.get_or_create(
+                "thread_switch",
+                flags_v2,
+                lambda: MagicMock(),
+            )
+
+        # Old session was closed
+        old_client.__aexit__.assert_called_once()
+        # New session is a different object
+        assert session_v2 is not session_v1
+        assert session_v2.model_override == "opus"
+        # Only one session active for this thread
+        assert manager.active_count() == 1
+
+        await manager.cancel("thread_switch")
+
+    @pytest.mark.asyncio
+    async def test_model_switch_carries_over_state(self, manager):
+        """State like worktree_path, token counts, cost_tracker and
+        loaded_claude_mds must be transferred to the new session."""
+        from strike.common.cost import CostTracker
+
+        old_client = self._make_mock_client()
+        new_client = self._make_mock_client()
+
+        flags_v1 = MessageFlags(model="sonnet")
+
+        with patch("strike.agents.sdk_session.ClaudeSDKClient") as MockClient:
+            MockClient.side_effect = [old_client, new_client]
+
+            session_v1 = await manager.get_or_create(
+                "thread_carry",
+                flags_v1,
+                lambda: MagicMock(),
+            )
+
+            # Simulate accumulated state
+            session_v1.worktree_path = "/tmp/worktree/thread_carry"
+            session_v1.total_input_tokens = 5000
+            session_v1.total_output_tokens = 2000
+            session_v1.round_count = 3
+            tracker = CostTracker("carry_test")
+            session_v1.cost_tracker = tracker
+            session_v1.loaded_claude_mds = {"repo_a/CLAUDE.md", "repo_b/CLAUDE.md"}
+            session_v1.model_pricing = {"claude-sonnet-4-5-20250929": {"input": 3.0, "output": 15.0}}
+
+            flags_v2 = MessageFlags(model="opus")
+            session_v2 = await manager.get_or_create(
+                "thread_carry",
+                flags_v2,
+                lambda: MagicMock(),
+            )
+
+        assert session_v2.worktree_path == "/tmp/worktree/thread_carry"
+        assert session_v2.total_input_tokens == 5000
+        assert session_v2.total_output_tokens == 2000
+        assert session_v2.round_count == 3
+        assert session_v2.cost_tracker is tracker
+        assert session_v2.loaded_claude_mds == {"repo_a/CLAUDE.md", "repo_b/CLAUDE.md"}
+        assert session_v2.model_pricing == {"claude-sonnet-4-5-20250929": {"input": 3.0, "output": 15.0}}
+
+        await manager.cancel("thread_carry")
+
+    @pytest.mark.asyncio
+    async def test_same_model_returns_existing_session(self, manager):
+        """When flags.model matches the existing session's model_override,
+        the same session object is returned without recreation."""
+        mock_client = self._make_mock_client()
+
+        flags = MessageFlags(model="sonnet")
+
+        with patch(
+            "strike.agents.sdk_session.ClaudeSDKClient", return_value=mock_client
+        ):
+            session_1 = await manager.get_or_create(
+                "thread_same",
+                flags,
+                lambda: MagicMock(),
+            )
+            session_2 = await manager.get_or_create(
+                "thread_same",
+                flags,
+                lambda: MagicMock(),
+            )
+
+        assert session_1 is session_2
+        # __aexit__ should NOT have been called (no close/recreate)
+        mock_client.__aexit__.assert_not_called()
+        assert manager.active_count() == 1
+
+        await manager.cancel("thread_same")
+
+    @pytest.mark.asyncio
+    async def test_no_model_flag_returns_existing_session(self, manager):
+        """When flags.model is None (no --model flag), the existing session
+        is returned regardless of its model_override."""
+        mock_client = self._make_mock_client()
+
+        create_flags = MessageFlags(model="sonnet")
+        reuse_flags = MessageFlags()  # model=None
+
+        with patch(
+            "strike.agents.sdk_session.ClaudeSDKClient", return_value=mock_client
+        ):
+            session_1 = await manager.get_or_create(
+                "thread_noflag",
+                create_flags,
+                lambda: MagicMock(),
+            )
+            session_2 = await manager.get_or_create(
+                "thread_noflag",
+                reuse_flags,
+                lambda: MagicMock(),
+            )
+
+        assert session_1 is session_2
+        mock_client.__aexit__.assert_not_called()
+
+        await manager.cancel("thread_noflag")
+
+    @pytest.mark.asyncio
+    async def test_model_switch_sets_resume_on_options(self, manager):
+        """The new session's options should have resume set to the old
+        session's session_id for conversation continuity."""
+        old_client = self._make_mock_client()
+        new_client = self._make_mock_client()
+
+        flags_v1 = MessageFlags(model="sonnet")
+        flags_v2 = MessageFlags(model="opus")
+        captured_options = []
+
+        def capturing_factory():
+            opts = MagicMock()
+            captured_options.append(opts)
+            return opts
+
+        with patch("strike.agents.sdk_session.ClaudeSDKClient") as MockClient:
+            MockClient.side_effect = [old_client, new_client]
+
+            session_v1 = await manager.get_or_create(
+                "thread_resume",
+                flags_v1,
+                capturing_factory,
+            )
+            old_session_id = session_v1.session_id
+
+            await manager.get_or_create(
+                "thread_resume",
+                flags_v2,
+                capturing_factory,
+            )
+
+        # The second options object should have resume set
+        assert len(captured_options) == 2
+        assert captured_options[1].resume == old_session_id
+
+        await manager.cancel("thread_resume")
