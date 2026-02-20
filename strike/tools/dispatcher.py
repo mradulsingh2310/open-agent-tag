@@ -2,12 +2,41 @@
 
 from __future__ import annotations
 
+import fnmatch
 import logging
 import time
 from typing import Any
 
 from strike.common.retry import retry
 from strike.infra.telemetry import get_instruments
+
+MAX_PATCH_CHARS = 8000
+MAX_DIFF_TOTAL_CHARS = 60000
+
+
+def _filter_diff_files(
+    files: list[dict],
+    app_paths: list[str],
+    all_app_paths: dict[str, list[str]],
+) -> list[dict]:
+    """Keep files matching this app's paths OR shared files (matching no app).
+
+    Excludes files belonging exclusively to other apps.
+    """
+    filtered = []
+    for f in files:
+        fname = f["filename"]
+        if any(fnmatch.fnmatch(fname, p) for p in app_paths):
+            filtered.append(f)
+            continue
+        belongs_to_other = any(
+            any(fnmatch.fnmatch(fname, p) for p in paths)
+            for paths in all_app_paths.values()
+            if paths is not app_paths
+        )
+        if not belongs_to_other:
+            filtered.append(f)
+    return filtered
 
 log = logging.getLogger("strike.tools")
 
@@ -202,3 +231,48 @@ class ToolDispatcher:
         if not self._slack:
             return [{"type": "text", "text": self._SLACK_UNAVAILABLE}]
         return await self._slack.fetch_image(file_id=inp["file_id"])
+
+    # ── Changelog tools ──────────────────────────────────────────────
+
+    async def _handle_fetch_changelog_pr_diff(self, inp: dict) -> str:
+        """Fetch a PR diff, optionally filtered for monorepo app paths."""
+        if not self._github:
+            return "PR tools not available — GITHUB_TOKEN is not configured."
+
+        repo = inp["repo"]
+        pr_number = inp["pr_number"]
+        app_paths: list[str] = inp.get("app_paths") or []
+        all_app_paths: dict[str, list[str]] = inp.get("all_app_paths") or {}
+
+        if not app_paths:
+            return await self._github.get_pr_diff(
+                repo=repo, pr_number=pr_number,
+            )
+
+        # Fetch raw files and filter to this app + shared
+        raw_files = await self._github.get_pr_files_list(repo, pr_number)
+        files = _filter_diff_files(raw_files, app_paths, all_app_paths)
+
+        if not files:
+            return f"No relevant files for this app in PR #{pr_number}."
+
+        lines: list[str] = []
+        total_chars = 0
+        for f in files:
+            patch = f.get("patch", "(binary or too large)")
+            if len(patch) > MAX_PATCH_CHARS:
+                patch = patch[:MAX_PATCH_CHARS] + "\n... (patch truncated)"
+            entry = (
+                f"--- {f['filename']} ({f['status']}, "
+                f"+{f.get('additions', 0)}/−{f.get('deletions', 0)})\n"
+                f"{patch}"
+            )
+            total_chars += len(entry)
+            if total_chars > MAX_DIFF_TOTAL_CHARS:
+                lines.append(
+                    f"\n... ({len(files) - len(lines)} more files omitted, total diff too large)"
+                )
+                break
+            lines.append(entry)
+
+        return "\n\n".join(lines)

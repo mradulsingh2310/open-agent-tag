@@ -36,7 +36,6 @@ async def _start() -> None:
             start_proxy(
                 port=config.proxy_port,
                 nvidia_api_key=config.nvidia_api_key,
-                model=config.default_proxy_model,
             )
         )
         log.info("Embedded proxy starting on port %d", config.proxy_port)

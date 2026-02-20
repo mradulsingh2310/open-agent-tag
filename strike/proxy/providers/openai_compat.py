@@ -1,14 +1,19 @@
 """Shared base class for OpenAI-compatible providers (NIM, OpenRouter, LM Studio)."""
 
 import json
+import os
 import uuid
 from collections.abc import AsyncIterator, Iterator
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 import httpx
 import logging
 
 logger = logging.getLogger(__name__)
+
+_DUMP_DIR = Path(os.getenv("STRIKE_PROXY_DUMP_DIR", "/tmp/strike_proxy_dumps"))
 from openai import AsyncOpenAI
 
 from strike.proxy.providers.base import BaseProvider, ProviderConfig
@@ -146,6 +151,27 @@ class OpenAICompatibleProvider(BaseProvider):
             len(body.get("tools", [])),
         )
 
+        # ── Debug dump: write request + response to file ─────────────
+        dump_enabled = _DUMP_DIR.name != "off"
+        dump_file = None
+        if dump_enabled:
+            _DUMP_DIR.mkdir(parents=True, exist_ok=True)
+            ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S_%f")
+            rid = request_id or "noid"
+            dump_file = _DUMP_DIR / f"{ts}_{rid}.txt"
+            # Write request (truncate long message content for readability)
+            dump_body = dict(body)
+            dump_body.pop("extra_body", None)  # keep dump focused
+            with open(dump_file, "w") as f:
+                f.write("=" * 80 + "\n")
+                f.write(f"REQUEST  {rid}  {datetime.now(timezone.utc).isoformat()}\n")
+                f.write("=" * 80 + "\n")
+                f.write(json.dumps(dump_body, indent=2, default=str) + "\n\n")
+                f.write("=" * 80 + "\n")
+                f.write("RESPONSE CHUNKS\n")
+                f.write("=" * 80 + "\n")
+            logger.info("%s_DUMP: writing to %s", tag, dump_file)
+
         yield sse.message_start()
 
         think_parser = ThinkTagParser()
@@ -161,6 +187,11 @@ class OpenAICompatibleProvider(BaseProvider):
                 self._client.chat.completions.create, **body, stream=True
             )
             async for chunk in stream:
+                # Dump raw chunk
+                if dump_file is not None:
+                    with open(dump_file, "a") as f:
+                        f.write(chunk.model_dump_json() + "\n")
+
                 if getattr(chunk, "usage", None):
                     usage_info = chunk.usage
 

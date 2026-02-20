@@ -115,7 +115,9 @@ class MessagesRequest(BaseModel):
             self.original_model = self.model
 
         # Use centralized model normalization
-        normalized = normalize_model_name(self.model, settings.model)
+        normalized = normalize_model_name(
+            self.model, settings.model_haiku, settings.model_sonnet, settings.model_opus
+        )
         if normalized != self.model:
             self.model = normalized
 
@@ -144,4 +146,6 @@ class TokenCountRequest(BaseModel):
         """Map any Claude model name to the configured model."""
         settings = get_settings()
         # Use centralized model normalization
-        return normalize_model_name(v, settings.model)
+        return normalize_model_name(
+            v, settings.model_haiku, settings.model_sonnet, settings.model_opus
+        )

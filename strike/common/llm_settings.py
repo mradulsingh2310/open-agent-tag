@@ -3,17 +3,45 @@
 from __future__ import annotations
 
 # ── Default models ────────────────────────────────────────────────────
-DEFAULT_MODEL = "z-ai/glm5"
+DEFAULT_MODEL = "claude-haiku-4-5-20251001"
 DEFAULT_VISION_MODEL = "claude-sonnet-4-5-20250929"
 DEFAULT_CHANGELOG_MODEL = "claude-sonnet-4-5-20250929"
-DEFAULT_CHANGELOG_TRIAGE_MODEL = "claude-sonnet-4-5-20250929"
-DEFAULT_PROXY_MODEL = "z-ai/glm5"
-DEFAULT_THREAD_SUMMARY_MODEL = "z-ai/glm5"
+DEFAULT_CHANGELOG_TRIAGE_MODEL = "claude-haiku-4-5-20251001"
+DEFAULT_THREAD_SUMMARY_MODEL = "claude-haiku-4-5-20251001"
+
+# ── Proxy tier models — per-tier routing through the embedded proxy ────
+DEFAULT_PROXY_HAIKU_MODEL = "moonshotai/kimi-k2.5"
+DEFAULT_PROXY_SONNET_MODEL = "moonshotai/kimi-k2.5"
+DEFAULT_PROXY_OPUS_MODEL = "moonshotai/kimi-k2.5"
+
+# Legacy alias kept for backward compatibility
+DEFAULT_PROXY_MODEL = DEFAULT_PROXY_SONNET_MODEL
 
 # ── User-facing aliases (used by --model flag) ────────────────────────
 MODEL_ALIASES: dict[str, str] = {
     "opus": "claude-opus-4-6",
     "sonnet": "claude-sonnet-4-5-20250929",
     "haiku": "claude-haiku-4-5-20251001",
-    "glm5": "z-ai/glm5",
+    "kimi-k2.5": "moonshotai/kimi-k2.5",
 }
+
+
+def is_anthropic_model(model: str) -> bool:
+    """Check if a model is a native Anthropic model."""
+    return model.startswith("claude-")
+
+
+def build_model_env(model: str, proxy_port: int) -> dict[str, str]:
+    """Build env vars to route a non-Anthropic model through the embedded proxy.
+
+    When the user explicitly selects a single model (e.g. via --model flag),
+    all Claude tiers are routed to that one model.
+    """
+    env: dict[str, str] = {}
+    if not is_anthropic_model(model):
+        env["ANTHROPIC_BASE_URL"] = f"http://127.0.0.1:{proxy_port}"
+        env["ANTHROPIC_AUTH_TOKEN"] = "strike-proxy"
+        env["ANTHROPIC_DEFAULT_HAIKU_MODEL"] = model
+        env["ANTHROPIC_DEFAULT_SONNET_MODEL"] = model
+        env["ANTHROPIC_DEFAULT_OPUS_MODEL"] = model
+    return env

@@ -299,11 +299,11 @@ def build_tool_logging_hook() -> Callable:
             short_name = short_name[len("mcp__strike__") :]
 
         if tool_response is not None:
-            if isinstance(tool_response, dict):
-                result_preview = str(tool_response)[:200]
+            result_str = str(tool_response)
+            if log.isEnabledFor(logging.DEBUG):
+                log.debug("Tool result: %s -> %s", short_name, result_str)
             else:
-                result_preview = str(tool_response)[:200]
-            log.info("Tool result: %s -> %s", short_name, result_preview)
+                log.info("Tool result: %s -> %s", short_name, result_str[:200])
         else:
             log.info("Tool call: %s(%s)", short_name, tool_input)
 

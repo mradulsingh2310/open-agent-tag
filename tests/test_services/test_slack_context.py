@@ -81,7 +81,7 @@ class TestLoadSlackConfig:
         assert channels[1].keywords == []
         assert settings.max_search_results == 15
         assert settings.max_thread_messages == 30
-        assert settings.thread_summary_model == "claude-haiku-4-5-20251001"
+        assert settings.thread_summary_model == "z-ai/glm5"
 
     def test_load_missing_file_returns_defaults(self, tmp_path: Path):
         channels, settings = load_slack_config(tmp_path / "nonexistent.yaml")

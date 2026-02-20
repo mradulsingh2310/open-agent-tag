@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from strike.common.cost import CostTracker, TrackedAnthropic
-from strike.services.changelog_tools import _filter_diff_files
+from strike.tools.dispatcher import _filter_diff_files
 from strike.services.release_notes import (
     ReleaseNotesGenerator,
     _build_index_html,
@@ -28,6 +28,7 @@ def _make_generator(*, agent_dispatcher=None) -> ReleaseNotesGenerator:
     config.changelog_model = "claude-sonnet-4-5-20250929"
     config.changelog_triage_model = "claude-haiku-4-5-20251001"
     config.changelog_max_tool_rounds = 15
+    config.proxy_port = 8082
     config.confluence_base_url = "https://test.atlassian.net/wiki"
     config.confluence_changelog_parent_id = "12345"
     config.model_pricing = {}
@@ -314,17 +315,38 @@ class TestTriagePrs:
 
 @pytest.mark.asyncio
 class TestAgenticGeneration:
-    async def test_no_tool_use_single_round(self):
+    async def test_delegates_to_sdk_agent(self):
+        """Verify _agentic_generation calls run_release_notes_agent with SDK."""
         gen = _make_generator(agent_dispatcher=MagicMock())
         tracker, client = _make_tracker_and_client(gen._config)
         prs = [{"number": 1, "title": "Add auth", "body": "OAuth", "html_url": "https://gh/1", "merged_at": "2025-01-01"}]
         triage = [{"pr_number": 1, "category": "new_feature", "summary": "OAuth", "needs_deeper_analysis": False}]
         app_config = ChangelogConfig(enabled=True)
 
-        mock_response = MagicMock()
-        mock_response.stop_reason = "end_turn"
-        mock_response.content = [MagicMock(text="# Release Notes\n\n## Summary\nAdded OAuth")]
-        client.messages.create = AsyncMock(return_value=mock_response)
+        with patch("strike.services.release_notes.run_release_notes_agent", new_callable=AsyncMock) as mock_agent:
+            mock_agent.return_value = "<h1>Summary</h1><p>OAuth2 login</p>"
+
+            result = await gen._agentic_generation(
+                repo_name="Zeus", display_name="Zeus", tag="v1.0.0",
+                prs=prs, triage_results=triage, app_config=app_config,
+                client=client, tracker=tracker,
+            )
+
+        assert "Summary" in result
+        mock_agent.assert_awaited_once()
+        call_kwargs = mock_agent.call_args.kwargs
+        assert call_kwargs["config"] is gen._config
+        assert call_kwargs["dispatcher"] is gen._agent_dispatcher
+        assert call_kwargs["tracker"] is tracker
+        assert "fetch_changelog_pr_diff" in call_kwargs["system_prompt"]
+
+    async def test_no_dispatcher_returns_error(self):
+        """Without an agent_dispatcher, generation should return error."""
+        gen = _make_generator(agent_dispatcher=None)
+        tracker, client = _make_tracker_and_client(gen._config)
+        prs = [{"number": 1, "title": "X", "body": "", "html_url": "", "merged_at": "2025-01-01"}]
+        triage = [{"pr_number": 1, "category": "technical", "summary": "X", "needs_deeper_analysis": False}]
+        app_config = ChangelogConfig(enabled=True)
 
         result = await gen._agentic_generation(
             repo_name="Zeus", display_name="Zeus", tag="v1.0.0",
@@ -332,90 +354,7 @@ class TestAgenticGeneration:
             client=client, tracker=tracker,
         )
 
-        assert "Release Notes" in result
-        client.messages.create.assert_awaited_once()
-
-    async def test_tool_call_flow(self):
-        gen = _make_generator(agent_dispatcher=MagicMock())
-        tracker, client = _make_tracker_and_client(gen._config)
-        prs = [{"number": 1, "title": "Add auth", "body": "OAuth", "html_url": "https://gh/1", "merged_at": "2025-01-01"}]
-        triage = [{"pr_number": 1, "category": "new_feature", "summary": "OAuth", "needs_deeper_analysis": True}]
-        app_config = ChangelogConfig(enabled=True)
-
-        # Round 1: tool call
-        tool_block = MagicMock()
-        tool_block.type = "tool_use"
-        tool_block.name = "fetch_pr_diff"
-        tool_block.input = {"pr_number": 1}
-        tool_block.id = "tool_123"
-
-        round1_response = MagicMock()
-        round1_response.stop_reason = "tool_use"
-        round1_response.content = [tool_block]
-
-        # Round 2: final answer
-        round2_response = MagicMock()
-        round2_response.stop_reason = "end_turn"
-        round2_response.content = [MagicMock(text="# Notes with diff context")]
-
-        client.messages.create = AsyncMock(side_effect=[round1_response, round2_response])
-
-        # Mock the changelog dispatcher's dispatch method
-        with patch("strike.services.release_notes.ChangelogToolDispatcher") as MockDispatcher:
-            mock_dispatcher_instance = MagicMock()
-            mock_dispatcher_instance.dispatch = AsyncMock(return_value="diff content here")
-            MockDispatcher.return_value = mock_dispatcher_instance
-
-            result = await gen._agentic_generation(
-                repo_name="Zeus", display_name="Zeus", tag="v1.0.0",
-                prs=prs, triage_results=triage, app_config=app_config,
-                client=client, tracker=tracker,
-            )
-
-        assert "Notes with diff context" in result
-        assert client.messages.create.await_count == 2
-
-    async def test_max_rounds_wraps_up(self):
-        gen = _make_generator(agent_dispatcher=MagicMock())
-        gen._config.changelog_max_tool_rounds = 2
-        tracker, client = _make_tracker_and_client(gen._config)
-        prs = [{"number": 1, "title": "X", "body": "", "html_url": "", "merged_at": "2025-01-01"}]
-        triage = [{"pr_number": 1, "category": "technical", "summary": "X", "needs_deeper_analysis": True}]
-        app_config = ChangelogConfig(enabled=True)
-
-        # All rounds return tool_use
-        tool_block = MagicMock()
-        tool_block.type = "tool_use"
-        tool_block.name = "fetch_pr_diff"
-        tool_block.input = {"pr_number": 1}
-        tool_block.id = "tool_1"
-
-        tool_response = MagicMock()
-        tool_response.stop_reason = "tool_use"
-        tool_response.content = [tool_block]
-
-        wrap_up_response = MagicMock()
-        wrap_up_response.stop_reason = "end_turn"
-        wrap_up_response.content = [MagicMock(text="# Partial notes")]
-
-        with patch("strike.services.release_notes.ChangelogToolDispatcher") as MockDispatcher:
-            mock_dispatcher_instance = MagicMock()
-            mock_dispatcher_instance.dispatch = AsyncMock(return_value="diff")
-            MockDispatcher.return_value = mock_dispatcher_instance
-
-            client.messages.create = AsyncMock(
-                side_effect=[tool_response, tool_response, wrap_up_response]
-            )
-
-            result = await gen._agentic_generation(
-                repo_name="Zeus", display_name="Zeus", tag="v1.0.0",
-                prs=prs, triage_results=triage, app_config=app_config,
-                client=client, tracker=tracker,
-            )
-
-        assert "Partial notes" in result
-        # 2 tool rounds + 1 wrap-up = 3 calls
-        assert client.messages.create.await_count == 3
+        assert "not configured" in result
 
 
 # ── System prompt tests ──────────────────────────────────────────────
@@ -425,12 +364,14 @@ class TestChangelogSystemPrompt:
     def test_standard_prompt(self):
         gen = _make_generator()
         app_config = ChangelogConfig(enabled=True)
-        prompt = gen._build_system_prompt(app_config)
+        prompt = gen._build_system_prompt(app_config, repo_name="Zeus")
 
         assert "release notes generator" in prompt
         assert "Summary" in prompt
         assert "Testing Guide" in prompt
         assert "In-Depth Testing" not in prompt
+        assert "fetch_changelog_pr_diff" in prompt
+        assert "Task tool" in prompt
 
     def test_in_depth_testing_prompt(self):
         gen = _make_generator()
@@ -440,7 +381,7 @@ class TestChangelogSystemPrompt:
             staging_url="https://athena.staging.accoladehq.com/",
             in_depth_testing=True,
         )
-        prompt = gen._build_system_prompt(app_config)
+        prompt = gen._build_system_prompt(app_config, repo_name="Zeus")
 
         assert "In-Depth Testing" in prompt
         assert "athena.staging.accoladehq.com" in prompt
@@ -455,8 +396,29 @@ class TestChangelogSystemPrompt:
             staging_url="",
             in_depth_testing=True,
         )
-        prompt = gen._build_system_prompt(app_config)
+        prompt = gen._build_system_prompt(app_config, repo_name="Zeus")
         assert "In-Depth Testing" not in prompt
+
+    def test_monorepo_context_in_prompt(self):
+        gen = _make_generator()
+        app_config = ChangelogConfig(enabled=True)
+        prompt = gen._build_system_prompt(
+            app_config,
+            repo_name="UI Monorepo",
+            app_paths=["apps/athena/**"],
+            all_app_paths={"Athena": ["apps/athena/**"], "Apollo": ["apps/apollo/**"]},
+        )
+        assert "Monorepo Context" in prompt
+        assert "apps/athena/**" in prompt
+        assert "all_app_paths" in prompt
+
+    def test_no_monorepo_context_when_no_paths(self):
+        gen = _make_generator()
+        app_config = ChangelogConfig(enabled=True)
+        prompt = gen._build_system_prompt(
+            app_config, repo_name="Zeus", app_paths=[], all_app_paths={},
+        )
+        assert "Monorepo Context" not in prompt
 
 
 # ── _resolve_app_config ──────────────────────────────────────────────
@@ -780,3 +742,136 @@ class TestDiffFiltering:
             all_app_paths=ALL_APP_PATHS,
         )
         assert len(result) == 0
+
+
+# ── ToolDispatcher.fetch_changelog_pr_diff ────────────────────────────
+
+
+@pytest.mark.asyncio
+class TestFetchChangelogPrDiff:
+    async def test_no_app_paths_returns_raw_diff(self):
+        from strike.tools.dispatcher import ToolDispatcher
+
+        github = MagicMock()
+        github.get_pr_diff = AsyncMock(return_value="raw diff content")
+        dispatcher = ToolDispatcher(
+            repo_manager=MagicMock(), confluence_client=MagicMock(),
+            figma_client=MagicMock(), memory=MagicMock(),
+            github_client=github,
+        )
+
+        result = await dispatcher._handle_fetch_changelog_pr_diff({
+            "repo": "Zeus", "pr_number": 42,
+        })
+
+        assert result == "raw diff content"
+        github.get_pr_diff.assert_awaited_once_with(repo="Zeus", pr_number=42)
+
+    async def test_with_app_paths_filters_files(self):
+        from strike.tools.dispatcher import ToolDispatcher
+
+        github = MagicMock()
+        github.get_pr_files_list = AsyncMock(return_value=[
+            {"filename": "apps/athena/src/page.tsx", "status": "modified", "additions": 10, "deletions": 2, "patch": "+code"},
+            {"filename": "apps/apollo/src/main.ts", "status": "modified", "additions": 5, "deletions": 1, "patch": "+other"},
+            {"filename": "packages/shared/utils.ts", "status": "modified", "additions": 3, "deletions": 0, "patch": "+shared"},
+        ])
+        dispatcher = ToolDispatcher(
+            repo_manager=MagicMock(), confluence_client=MagicMock(),
+            figma_client=MagicMock(), memory=MagicMock(),
+            github_client=github,
+        )
+
+        result = await dispatcher._handle_fetch_changelog_pr_diff({
+            "repo": "UI Monorepo", "pr_number": 10,
+            "app_paths": ["apps/athena/**"],
+            "all_app_paths": {"Athena": ["apps/athena/**"], "Apollo": ["apps/apollo/**"]},
+        })
+
+        assert "apps/athena/src/page.tsx" in result
+        assert "packages/shared/utils.ts" in result
+        assert "apps/apollo/src/main.ts" not in result
+
+    async def test_no_relevant_files_returns_message(self):
+        from strike.tools.dispatcher import ToolDispatcher
+
+        github = MagicMock()
+        github.get_pr_files_list = AsyncMock(return_value=[
+            {"filename": "apps/apollo/src/main.ts", "status": "modified", "patch": "+x"},
+        ])
+        dispatcher = ToolDispatcher(
+            repo_manager=MagicMock(), confluence_client=MagicMock(),
+            figma_client=MagicMock(), memory=MagicMock(),
+            github_client=github,
+        )
+
+        result = await dispatcher._handle_fetch_changelog_pr_diff({
+            "repo": "UI Monorepo", "pr_number": 5,
+            "app_paths": ["apps/athena/**"],
+            "all_app_paths": {"Athena": ["apps/athena/**"], "Apollo": ["apps/apollo/**"]},
+        })
+
+        assert "No relevant files" in result
+
+    async def test_no_github_returns_error(self):
+        from strike.tools.dispatcher import ToolDispatcher
+
+        dispatcher = ToolDispatcher(
+            repo_manager=MagicMock(), confluence_client=MagicMock(),
+            figma_client=MagicMock(), memory=MagicMock(),
+            github_client=None,
+        )
+
+        result = await dispatcher._handle_fetch_changelog_pr_diff({
+            "repo": "Zeus", "pr_number": 1,
+        })
+
+        assert "not available" in result
+
+
+# ── MCP server tool_sets filtering ────────────────────────────────────
+
+
+class TestMCPToolSets:
+    def test_tool_sets_none_registers_all(self):
+        from strike.tools.mcp_server import create_strike_mcp_server, _TOOL_GROUPS
+
+        dispatcher = MagicMock()
+        server = create_strike_mcp_server(dispatcher, tool_sets=None)
+        # Should have all tools from all groups + changelog tool
+        all_tool_names = set()
+        for group in _TOOL_GROUPS.values():
+            all_tool_names |= group
+        # Server is an opaque object — we verify by checking creation doesn't error
+        assert server is not None
+
+    def test_tool_sets_code_only(self):
+        from strike.tools.mcp_server import create_strike_mcp_server
+
+        dispatcher = MagicMock()
+        server = create_strike_mcp_server(dispatcher, tool_sets={"code"})
+        assert server is not None
+
+    def test_tool_sets_changelog_and_code(self):
+        from strike.tools.mcp_server import create_strike_mcp_server
+
+        dispatcher = MagicMock()
+        server = create_strike_mcp_server(dispatcher, tool_sets={"changelog", "code"})
+        assert server is not None
+
+    def test_tool_groups_are_complete(self):
+        """Verify all expected tool groups exist."""
+        from strike.tools.mcp_server import _TOOL_GROUPS
+
+        expected_groups = {"code", "confluence", "figma", "memory", "github", "slack", "changelog"}
+        assert set(_TOOL_GROUPS.keys()) == expected_groups
+
+    def test_code_group_has_3_tools(self):
+        from strike.tools.mcp_server import _TOOL_GROUPS
+
+        assert _TOOL_GROUPS["code"] == {"search_code", "read_file", "list_files"}
+
+    def test_changelog_group_has_fetch_tool(self):
+        from strike.tools.mcp_server import _TOOL_GROUPS
+
+        assert _TOOL_GROUPS["changelog"] == {"fetch_changelog_pr_diff"}

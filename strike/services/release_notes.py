@@ -12,15 +12,12 @@ from typing import Any
 
 import anthropic
 
-from strike.agents import run_release_notes_agent
+from strike.agents.release_notes import run_release_notes_agent
 from strike.common.cost import CostTracker, TrackedAnthropic
-from strike.services.changelog_tools import (
-    CHANGELOG_TOOL_SCHEMAS,
-    ChangelogToolDispatcher,
-)
+from strike.common.llm_settings import is_anthropic_model
 from strike.services.confluence import ConfluenceClient
 from strike.services.github import GitHubClient
-from strike.tools import ToolDispatcher
+from strike.tools.dispatcher import ToolDispatcher
 from strike.common.config import (
     ChangelogAppConfig,
     ChangelogConfig,
@@ -180,10 +177,14 @@ class ReleaseNotesGenerator:
 
         # Set up cost tracking for this operation
         tracker = CostTracker(f"release_notes:{display_name}:{tag}")
+        # Only route through proxy for non-Anthropic models
+        uses_proxy = not is_anthropic_model(self._config.changelog_model) or \
+                     not is_anthropic_model(self._config.changelog_triage_model)
         client = TrackedAnthropic(
             api_key=self._config.anthropic_api_key,
             tracker=tracker,
             model_pricing=self._config.model_pricing,
+            proxy_port=self._config.proxy_port if uses_proxy else None,
         )
 
         # Phase 1: Triage with Haiku
@@ -349,45 +350,36 @@ class ReleaseNotesGenerator:
         client: TrackedAnthropic,
         tracker: CostTracker,
     ) -> str:
-        """Thin wrapper for backward compatibility with tests.
-
-        Delegates to run_release_notes_agent.
-        """
-        # Compute path context for monorepo filtering
+        """Delegates to the SDK-based release notes agent."""
         app_paths = self._get_app_paths(repo_name, display_name)
         all_app_paths = self._get_all_app_paths(repo_name)
 
-        # Build tool dispatcher
-        changelog_dispatcher = ChangelogToolDispatcher(
-            github_client=self._github,
+        system_prompt = self._build_system_prompt(
+            app_config,
             repo_name=repo_name,
-            config=self._config,
-            agent_dispatcher=self._agent_dispatcher,
-            parent_tracker=tracker,
             app_paths=app_paths,
             all_app_paths=all_app_paths,
-        ) if self._agent_dispatcher else None
-
-        system_prompt = self._build_system_prompt(app_config)
+        )
         user_message = self._build_user_message(display_name, tag, prs, triage_results)
 
+        if not self._agent_dispatcher:
+            return "Agent dispatcher not configured — cannot generate release notes."
+
         return await run_release_notes_agent(
-            repo_name=repo_name,
-            display_name=display_name,
-            tag=tag,
-            prs=prs,
-            triage_results=triage_results,
-            app_config=app_config,
             config=self._config,
-            client=client,
+            dispatcher=self._agent_dispatcher,
             tracker=tracker,
-            changelog_dispatcher=changelog_dispatcher,
             system_prompt=system_prompt,
             user_message=user_message,
         )
 
     def _build_system_prompt(
-        self, app_config: ChangelogAppConfig | ChangelogConfig,
+        self,
+        app_config: ChangelogAppConfig | ChangelogConfig,
+        *,
+        repo_name: str = "",
+        app_paths: list[str] | None = None,
+        all_app_paths: dict[str, list[str]] | None = None,
     ) -> str:
         """Build the system prompt for the changelog Sonnet agent."""
         # Determine testing mode
@@ -413,6 +405,20 @@ class ReleaseNotesGenerator:
                 "- Include edge cases (empty state, error state, boundary values)\n"
                 "- Include both happy path and error path testing\n"
                 "- Group tests by feature/PR when possible"
+            )
+
+        # Monorepo context for the model to pass to fetch_changelog_pr_diff
+        monorepo_section = ""
+        if app_paths:
+            import json as _json
+            monorepo_section = (
+                "\n\n## Monorepo Context\n"
+                f"Repository: {repo_name}\n"
+                f"App paths: {_json.dumps(app_paths)}\n"
+                f"All app paths: {_json.dumps(all_app_paths or {})}\n"
+                "When calling fetch_changelog_pr_diff, always pass these as "
+                "`app_paths` and `all_app_paths` parameters to filter diffs "
+                "to this app's relevant files."
             )
 
         return (
@@ -446,17 +452,20 @@ class ReleaseNotesGenerator:
             "- Related PRs: List of PRs included with links\n\n"
             "## Tools\n"
             "You have access to tools:\n"
-            "- **fetch_pr_diff(pr_number)**: Get the full diff for a PR. Use this when "
-            "the triage flagged needs_deeper_analysis=true or when the summary is unclear.\n"
-            "- **call_strike_agent(prompt)**: Search the codebase to understand impact. "
-            "Use sparingly — only when you need to understand how a feature works.\n\n"
+            f"- **fetch_changelog_pr_diff(repo=\"{repo_name}\", pr_number=N)**: "
+            "Get the diff for a merged PR. Use this when the triage flagged "
+            "needs_deeper_analysis=true or when the summary is unclear.\n"
+            "- **Task tool (explore agent)**: Search the codebase to understand "
+            "impact. Use sparingly — only when you need to understand how a "
+            "feature works.\n\n"
             "## Strategy\n"
             "1. Read all PR data and triage results provided in the user message\n"
             "2. For PRs flagged with needs_deeper_analysis=true, fetch their diffs\n"
-            "3. For complex or unclear changes, use call_strike_agent to explore\n"
+            "3. For complex or unclear changes, use the explore agent via Task tool\n"
             "4. Write comprehensive release notes based on everything gathered\n"
             "5. Be specific about WHAT changed and HOW to test it\n"
             "6. Merge related PRs into coherent feature descriptions"
+            + monorepo_section
             + testing_section
         )
 

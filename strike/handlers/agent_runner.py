@@ -25,7 +25,7 @@ from strike.common.config import Settings
 from strike.common.context import current_thread_ts
 from strike.common.cost import CostTracker
 from strike.common.flags import MessageFlags
-from strike.common.llm_settings import MODEL_ALIASES
+from strike.common.llm_settings import MODEL_ALIASES, build_model_env
 from strike.handlers.delivery import deliver_response
 from strike.handlers.plan_buttons import build_plan_buttons
 from strike.prompts.builder import build_system_prompt, get_plan_mode_prefix
@@ -49,23 +49,6 @@ def resolve_model(flags: MessageFlags, config: Settings) -> str:
         return config.claude_model
     return config.claude_model
 
-
-def _is_anthropic_model(model: str) -> bool:
-    """Check if a model is a native Anthropic model."""
-    return model.startswith("claude-")
-
-
-def _build_model_env(model: str, config: Settings) -> dict[str, str]:
-    """Build env vars for the SDK based on model routing."""
-    env: dict[str, str] = {}
-    if not _is_anthropic_model(model):
-        # Route through embedded proxy
-        env["ANTHROPIC_BASE_URL"] = f"http://127.0.0.1:{config.proxy_port}"
-        env["ANTHROPIC_AUTH_TOKEN"] = "strike-proxy"
-        env["ANTHROPIC_DEFAULT_HAIKU_MODEL"] = model
-        env["ANTHROPIC_DEFAULT_SONNET_MODEL"] = model
-        env["ANTHROPIC_DEFAULT_OPUS_MODEL"] = model
-    return env
 
 
 def build_options(
@@ -142,7 +125,7 @@ def build_options(
 
     # Model routing env vars
     model = resolve_model(flags, config)
-    model_env = _build_model_env(model, config)
+    model_env = build_model_env(model, config.proxy_port)
     env.update(model_env)
 
     return ClaudeAgentOptions(

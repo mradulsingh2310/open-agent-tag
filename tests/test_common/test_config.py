@@ -61,7 +61,7 @@ class TestSettingsDefaults:
 
     def test_claude_model_default(self):
         settings = _make_minimal_settings()
-        assert settings.claude_model == "claude-haiku-4-5-20251001"
+        assert settings.claude_model == "z-ai/glm5"
 
     def test_sandbox_enabled_default(self):
         settings = _make_minimal_settings()

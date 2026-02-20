@@ -199,8 +199,15 @@ class TrackedAnthropic:
         api_key: str,
         tracker: CostTracker,
         model_pricing: dict[str, dict[str, float]],
+        proxy_port: int | None = None,
+        base_url: str | None = None,
     ) -> None:
-        self._inner = anthropic.AsyncAnthropic(api_key=api_key)
+        if base_url is None and proxy_port is not None:
+            base_url = f"http://127.0.0.1:{proxy_port}"
+        kwargs: dict[str, Any] = {"api_key": api_key}
+        if base_url is not None:
+            kwargs["base_url"] = base_url
+        self._inner = anthropic.AsyncAnthropic(**kwargs)
         self._tracker = tracker
         self._model_pricing = model_pricing
         self.messages = TrackedMessages(

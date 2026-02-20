@@ -57,13 +57,13 @@ repos:
       enabled: false
 
 settings:
-  claude_model: z-ai/glm5
+  claude_model: claude-haiku-4-5-20251001
   claude_vision_model: claude-sonnet-4-5-20250929
   max_tool_rounds: 30
   sync_interval_seconds: 900
   stale_threshold_seconds: 300
   changelog_model: claude-sonnet-4-5-20250929
-  changelog_triage_model: claude-sonnet-4-5-20250929
+  changelog_triage_model: claude-haiku-4-5-20251001
   changelog_max_tool_rounds: 15
   confluence_changelog_parent_id: "229965825"
 
@@ -75,6 +75,6 @@ settings:
     claude-sonnet-4-5-20250929:
       input: 3.0
       output: 15.0
-    z-ai/glm5:
+    moonshotai/kimi-k2.5:
       input: 1.0
       output: 3.2

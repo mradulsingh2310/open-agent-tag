@@ -9,31 +9,6 @@ import pytest
 from strike.common.cost import CostTracker
 
 
-# ── Fixtures for test_changelog_tools.py ──────────────────────────────────
-
-
-@pytest.fixture
-def make_changelog_dispatcher():
-    """Factory fixture for creating ChangelogToolDispatcher with mocked dependencies."""
-
-    def _make_dispatcher(*, parent_tracker: CostTracker | None = None):
-        from strike.services.changelog_tools import ChangelogToolDispatcher
-
-        github = MagicMock()
-        config = MagicMock()
-        config.anthropic_api_key = "test-key"
-        agent_dispatcher = MagicMock()
-        return ChangelogToolDispatcher(
-            github_client=github,
-            repo_name="Zeus",
-            config=config,
-            agent_dispatcher=agent_dispatcher,
-            parent_tracker=parent_tracker,
-        )
-
-    return _make_dispatcher
-
-
 # ── Fixtures for test_release_notes.py ────────────────────────────────────
 
 

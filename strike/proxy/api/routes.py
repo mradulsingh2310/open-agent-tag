@@ -104,7 +104,11 @@ async def root(settings: Settings = Depends(get_settings)):
     return {
         "status": "ok",
         "provider": settings.provider_type,
-        "model": settings.model,
+        "models": {
+            "haiku": settings.model_haiku,
+            "sonnet": settings.model_sonnet,
+            "opus": settings.model_opus,
+        },
     }
 
 

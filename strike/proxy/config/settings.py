@@ -6,6 +6,12 @@ from dotenv import load_dotenv
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from strike.common.llm_settings import (
+    DEFAULT_PROXY_HAIKU_MODEL,
+    DEFAULT_PROXY_OPUS_MODEL,
+    DEFAULT_PROXY_SONNET_MODEL,
+)
+
 from .nim import NimSettings
 
 load_dotenv()
@@ -39,9 +45,12 @@ class Settings(BaseSettings):
         validation_alias="LM_STUDIO_BASE_URL",
     )
 
-    # ==================== Model ====================
-    # All Claude model requests are mapped to this single model
-    model: str = "moonshotai/kimi-k2-thinking"
+    # ==================== Model Tier Routing ====================
+    # Claude haiku/sonnet/opus requests are mapped to these models respectively.
+    # Override via MODEL_HAIKU, MODEL_SONNET, MODEL_OPUS env vars.
+    model_haiku: str = Field(default=DEFAULT_PROXY_HAIKU_MODEL, validation_alias="MODEL_HAIKU")
+    model_sonnet: str = Field(default=DEFAULT_PROXY_SONNET_MODEL, validation_alias="MODEL_SONNET")
+    model_opus: str = Field(default=DEFAULT_PROXY_OPUS_MODEL, validation_alias="MODEL_OPUS")
 
     # ==================== Provider Rate Limiting ====================
     provider_rate_limit: int = Field(default=40, validation_alias="PROVIDER_RATE_LIMIT")

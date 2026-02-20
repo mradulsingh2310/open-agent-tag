@@ -1,7 +1,10 @@
 """Message and tool format converters."""
 
 import json
+import logging
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 
 def get_block_attr(block: Any, attr: str, default: Any = None) -> Any:
@@ -149,20 +152,75 @@ class AnthropicToOpenAIConverter:
         flush_text()
         return result
 
+    # Claude Code SDK client-side tools that are IDE constructs, not callable by
+    # a backend model. These are stripped when proxying to non-Anthropic providers
+    # to avoid burning ~10k tokens per request on schemas the model can never use.
+    _CLAUDE_CODE_CLIENT_TOOLS = frozenset({
+        "Bash", "Glob", "Grep", "Read", "Edit", "Write", "NotebookEdit",
+        "WebFetch", "WebSearch", "ExitPlanMode", "EnterPlanMode",
+        "AskUserQuestion", "Skill", "EnterWorktree",
+        "TaskCreate", "TaskGet", "TaskUpdate", "TaskList",
+        # Legacy names that may appear in older SDK versions
+        "TodoWrite", "TodoRead",
+    })
+
     @staticmethod
     def convert_tools(tools: list[Any]) -> list[dict[str, Any]]:
-        """Convert Anthropic tools to OpenAI format."""
-        return [
-            {
+        """Convert Anthropic tools to OpenAI format.
+
+        Claude Code SDK injects its own client-side tool schemas (Bash, Glob, Read,
+        etc.) into every request regardless of allowed_tools. These are meaningless
+        to backend models and waste thousands of tokens. Strip them here, keeping
+        only MCP tools and the Task/TaskOutput/TaskStop agentic primitives.
+        """
+        converted = []
+        stripped = 0
+        for tool in tools:
+            name = tool.name
+            if name in AnthropicToOpenAIConverter._CLAUDE_CODE_CLIENT_TOOLS:
+                stripped += 1
+                continue
+            converted.append({
                 "type": "function",
                 "function": {
-                    "name": tool.name,
+                    "name": name,
                     "description": tool.description or "",
                     "parameters": tool.input_schema,
                 },
+            })
+
+        if stripped:
+            logger.debug("TOOL_FILTER: stripped %d Claude Code client-side tools", stripped)
+
+        if logger.isEnabledFor(logging.DEBUG):
+            for t in converted:
+                fn = t["function"]
+                logger.debug(
+                    "TOOL_SCHEMA: name=%s params=%s",
+                    fn["name"],
+                    json.dumps(fn["parameters"]),
+                )
+        return converted
+
+    @staticmethod
+    def convert_tool_choice(tool_choice: dict[str, Any]) -> str | dict[str, Any]:
+        """Convert Anthropic tool_choice to OpenAI format.
+
+        Anthropic: {"type": "auto"} | {"type": "any"} | {"type": "tool", "name": "X"}
+        OpenAI:    "auto"           | "required"       | {"type": "function", "function": {"name": "X"}}
+        """
+        choice_type = tool_choice.get("type")
+        if choice_type == "auto":
+            return "auto"
+        if choice_type == "any":
+            return "required"
+        if choice_type == "tool":
+            return {
+                "type": "function",
+                "function": {"name": tool_choice["name"]},
             }
-            for tool in tools
-        ]
+        # Unrecognised — pass through as-is (may already be OpenAI format)
+        return tool_choice
 
     @staticmethod
     def convert_system_prompt(system: Any) -> dict[str, str] | None:

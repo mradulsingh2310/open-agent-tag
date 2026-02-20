@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-VALID_MODELS = {"opus", "sonnet", "haiku", "glm5"}
+VALID_MODELS = {"opus", "sonnet", "haiku", "kimi-k2.5"}
 
 # Flags that consume the next token as their value.
 _VALUE_FLAGS = {"--model", "--repo", "--branch", "--pr"}

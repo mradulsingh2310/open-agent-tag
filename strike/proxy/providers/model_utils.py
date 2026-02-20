@@ -3,7 +3,11 @@
 Centralizes model name mapping logic to avoid duplication across the codebase.
 """
 
-import os
+from strike.common.llm_settings import (
+    DEFAULT_PROXY_HAIKU_MODEL,
+    DEFAULT_PROXY_OPUS_MODEL,
+    DEFAULT_PROXY_SONNET_MODEL,
+)
 
 # Provider prefixes to strip from model names
 _PROVIDER_PREFIXES = ["anthropic/", "openai/", "gemini/"]
@@ -24,7 +28,7 @@ def strip_provider_prefixes(model: str) -> str:
     """
     for prefix in _PROVIDER_PREFIXES:
         if model.startswith(prefix):
-            return model[len(prefix) :]
+            return model[len(prefix):]
     return model
 
 
@@ -42,32 +46,43 @@ def is_claude_model(model: str) -> bool:
     return any(name in model_lower for name in _CLAUDE_IDENTIFIERS)
 
 
-def normalize_model_name(model: str, default_model: str | None = None) -> str:
+def normalize_model_name(
+    model: str,
+    haiku_model: str | None = None,
+    sonnet_model: str | None = None,
+    opus_model: str | None = None,
+) -> str:
     """
-    Normalize a model name by stripping prefixes and mapping to default if needed.
+    Normalize a model name by stripping prefixes and mapping to the appropriate
+    tier model.
 
-    This is the central function for model name normalization across the API.
-    It strips provider prefixes and maps Claude model names to the configured model.
+    Claude haiku requests map to haiku_model, opus to opus_model, and all other
+    Claude models (sonnet, generic claude-*) to sonnet_model. Non-Claude models
+    are returned unchanged.
 
     Args:
         model: The model name (may include provider prefix)
-        default_model: The default model to use for Claude models.
-                       If None, uses settings.model from config.
+        haiku_model: Target model for haiku-tier requests. Falls back to
+                     DEFAULT_PROXY_HAIKU_MODEL.
+        sonnet_model: Target model for sonnet-tier requests. Falls back to
+                      DEFAULT_PROXY_SONNET_MODEL.
+        opus_model: Target model for opus-tier requests. Falls back to
+                    DEFAULT_PROXY_OPUS_MODEL.
 
     Returns:
-        Normalized model name (original if not a Claude model, mapped if Claude)
+        Normalized model name
     """
-    # Strip provider prefixes
     clean = strip_provider_prefixes(model)
 
-    # Map Claude models to default
-    if is_claude_model(clean):
-        if default_model is None:
-            # Use environment/config default
-            default_model = os.getenv("MODEL", "moonshotai/kimi-k2-thinking")
-        return default_model
+    if not is_claude_model(clean):
+        return model
 
-    return model
+    model_lower = clean.lower()
+    if "haiku" in model_lower:
+        return haiku_model or DEFAULT_PROXY_HAIKU_MODEL
+    if "opus" in model_lower:
+        return opus_model or DEFAULT_PROXY_OPUS_MODEL
+    return sonnet_model or DEFAULT_PROXY_SONNET_MODEL
 
 
 def get_original_model(model: str) -> str:
