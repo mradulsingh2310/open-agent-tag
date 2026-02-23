@@ -513,6 +513,34 @@ class TestBuildIndexHtml:
         assert "2025-06-13" in html
         assert html.index("2025-06-15") < html.index("2025-06-14") < html.index("2025-06-13")
 
+    def test_confluence_roundtrip_html_preserves_entries(self):
+        """Test that Confluence-transformed HTML (extra attributes, whitespace) doesn't lose entries."""
+        # Simulate Confluence-transformed HTML: <ul> has class attribute, extra whitespace
+        existing = (
+            '<h2>2025-06-15</h2>\n<ul class="release-list" data-id="abc123">\n'
+            '<li><a href="https://url/1">First deploy</a> — v1.0.0</li>\n'
+            '</ul>\n'
+            '<h2>2025-06-14</h2>\n<ul class="release-list">\n'
+            '<li><a href="https://url/2">Second deploy</a> — v0.9.0</li>\n'
+            '</ul>'
+        )
+        html = _build_index_html(existing, "2025-06-15", "New entry", "https://url/3", "v1.1.0")
+
+        # All previous entries should be preserved
+        assert "First deploy" in html
+        assert "Second deploy" in html
+        assert "New entry" in html
+
+        # New entry should be prepended to 2025-06-15 section
+        pos_new = html.index("New entry")
+        pos_old = html.index("First deploy")
+        assert pos_new < pos_old
+
+        # Date ordering should be descending
+        assert "2025-06-15" in html
+        assert "2025-06-14" in html
+        assert html.index("2025-06-15") < html.index("2025-06-14")
+
 
 # ── _classify_pr_files ────────────────────────────────────────────────
 
