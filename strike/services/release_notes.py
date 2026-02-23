@@ -11,6 +11,7 @@ from datetime import date
 from typing import Any
 
 import anthropic
+from bs4 import BeautifulSoup
 
 from strike.agents.release_notes import run_release_notes_agent
 from strike.common.cost import CostTracker, TrackedAnthropic
@@ -66,24 +67,38 @@ def _classify_pr_files(
 def _build_index_html(
     existing_html: str, entry_date: str, title: str, url: str, tag: str,
 ) -> str:
-    """Build a date-grouped index page in Confluence storage HTML."""
+    """Build a date-grouped index page in Confluence storage HTML.
+
+    Uses BeautifulSoup to robustly parse existing HTML, handling Confluence's
+    round-tripped HTML transformations (extra attributes, whitespace, wrapping).
+    """
     new_li = f'<li><a href="{url}">{title}</a> — {tag}</li>'
 
-    pattern = re.compile(
-        r"<h2>(\d{4}-\d{2}-\d{2})</h2>\s*<ul>(.*?)</ul>",
-        re.DOTALL,
-    )
+    # Parse existing HTML with BeautifulSoup
+    soup = BeautifulSoup(existing_html, "html.parser")
     sections: dict[str, list[str]] = {}
-    for m in pattern.finditer(existing_html):
-        d = m.group(1)
-        items = re.findall(r"<li>.*?</li>", m.group(2), re.DOTALL)
-        sections[d] = items
 
+    # Find all <h2> tags and extract date-grouped entries
+    for h2 in soup.find_all("h2"):
+        # Extract text content, handling nested elements (e.g., <span> within <h2>)
+        date_text = h2.get_text(strip=True)
+
+        # Check if text matches YYYY-MM-DD format
+        if re.match(r"^\d{4}-\d{2}-\d{2}$", date_text):
+            # Find the next <ul> sibling
+            ul = h2.find_next_sibling("ul")
+            if ul:
+                # Extract all <li> items and preserve their original HTML
+                items = [str(li) for li in ul.find_all("li", recursive=False)]
+                sections[date_text] = items
+
+    # Insert or create the new entry
     if entry_date in sections:
         sections[entry_date].insert(0, new_li)
     else:
         sections[entry_date] = [new_li]
 
+    # Rebuild HTML, sorted by date descending
     parts: list[str] = []
     for d in sorted(sections, reverse=True):
         items_html = "\n".join(sections[d])
