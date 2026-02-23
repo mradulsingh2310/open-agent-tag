@@ -61,6 +61,12 @@ repos:
     description: "This is the repo for our Engg Agent - Strike. It is our internal agent used by the team mainly to answer questions from slack."
     changelog:
       enabled: false
+  - name: Hera
+    url: https://github.com/dealmeridian/hera.git
+    branch: main
+    description: "This repo is responsible for all the synthetic data generation for our main software. The data is processed via our backend Zeus and viewed at several places like Athena and Apollo."
+    changelog:
+      enabled: false
 
 settings:
   claude_model: claude-haiku-4-5-20251001
@@ -68,7 +74,7 @@ settings:
   max_tool_rounds: 30
   sync_interval_seconds: 900
   stale_threshold_seconds: 300
-  changelog_model: claude-sonnet-4-5-20250929
+  changelog_model: claude-sonnet-4-6
   changelog_triage_model: claude-haiku-4-5-20251001
   changelog_max_tool_rounds: 15
   confluence_changelog_parent_id: "229965825"
@@ -79,6 +85,9 @@ settings:
       input: 1.0
       output: 5.0
     claude-sonnet-4-5-20250929:
+      input: 3.0
+      output: 15.0
+    claude-sonnet-4-6:
       input: 3.0
       output: 15.0
     moonshotai/kimi-k2.5:
