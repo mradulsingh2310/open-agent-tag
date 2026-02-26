@@ -1494,3 +1494,53 @@ class TestStreamTaskCompleteHook:
             stream.append_task.assert_not_called()
         finally:
             current_stream.reset(token)
+
+
+class TestStreamTaskCompleteHookSubagent:
+    """Tests for PostToolUse hook with subagent prefix."""
+
+    @pytest.mark.asyncio
+    async def test_subagent_prefix_in_title(self):
+        """When current_subagent is set, title should include prefix."""
+        from strike.handlers.stream_manager import current_stream, current_subagent
+
+        mock_stream = AsyncMock()
+        mock_stream.is_active = True
+        stream_token = current_stream.set(mock_stream)
+        subagent_token = current_subagent.set("bug-detective")
+
+        hook = build_stream_task_complete_hook()
+        await hook(
+            {"tool_name": "mcp__strike__search_code", "tool_input": {"pattern": "auth", "repo": "zeus"}, "tool_response": "results"},
+            "tool_123",
+            {"signal": None},
+        )
+
+        mock_stream.append_task.assert_awaited_once()
+        call_kwargs = mock_stream.append_task.call_args.kwargs
+        assert call_kwargs["title"] == "bug-detective: Searching for 'auth' in zeus..."
+        assert call_kwargs["status"] == "complete"
+
+        current_stream.reset(stream_token)
+        current_subagent.reset(subagent_token)
+
+    @pytest.mark.asyncio
+    async def test_no_subagent_no_prefix(self):
+        """When current_subagent is None, title has no prefix."""
+        from strike.handlers.stream_manager import current_stream, current_subagent
+
+        mock_stream = AsyncMock()
+        mock_stream.is_active = True
+        stream_token = current_stream.set(mock_stream)
+
+        hook = build_stream_task_complete_hook()
+        await hook(
+            {"tool_name": "mcp__strike__search_code", "tool_input": {"pattern": "auth", "repo": "zeus"}, "tool_response": "results"},
+            "tool_123",
+            {"signal": None},
+        )
+
+        call_kwargs = mock_stream.append_task.call_args.kwargs
+        assert call_kwargs["title"] == "Searching for 'auth' in zeus..."
+
+        current_stream.reset(stream_token)

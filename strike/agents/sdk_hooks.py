@@ -484,7 +484,7 @@ def build_stream_task_complete_hook() -> Callable:
         if not tool_use_id:
             return {}
 
-        from strike.handlers.stream_manager import current_stream
+        from strike.handlers.stream_manager import current_stream, current_subagent
 
         stream = current_stream.get(None)
         if stream is None or not stream.is_active:
@@ -494,7 +494,8 @@ def build_stream_task_complete_hook() -> Callable:
         tool_input = input_data.get("tool_input", {})
         tool_response = input_data.get("tool_response")
 
-        title = format_tool_status(tool_name, tool_input)
+        subagent = current_subagent.get(None)
+        title = format_tool_status(tool_name, tool_input, prefix=subagent or "")
         status = "complete"
         if tool_response is not None and str(tool_response).startswith("Error:"):
             status = "error"
