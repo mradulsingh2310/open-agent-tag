@@ -25,7 +25,7 @@ def _make_generator(*, agent_dispatcher=None) -> ReleaseNotesGenerator:
     config = MagicMock()
     config.repos = []
     config.anthropic_api_key = "test-key"
-    config.changelog_model = "claude-sonnet-4-5-20250929"
+    config.changelog_model = "claude-sonnet-4-6"
     config.changelog_triage_model = "claude-haiku-4-5-20251001"
     config.changelog_max_tool_rounds = 15
     config.proxy_port = 8082
@@ -891,7 +891,7 @@ class TestMCPToolSets:
         """Verify all expected tool groups exist."""
         from strike.tools.mcp_server import _TOOL_GROUPS
 
-        expected_groups = {"code", "confluence", "figma", "memory", "github", "slack", "changelog"}
+        expected_groups = {"code", "confluence", "figma", "memory", "github", "slack", "changelog", "jam", "grafana"}
         assert set(_TOOL_GROUPS.keys()) == expected_groups
 
     def test_code_group_has_3_tools(self):

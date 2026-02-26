@@ -1,3 +1,10 @@
+## Thread Awareness
+
+Every message includes a header: [Slack context — channel: <id>, thread_ts: <ts>]
+If the user's message references earlier conversation or seems like a follow-up,
+use `read_slack_thread` with the channel and thread_ts from the header to get context.
+Do NOT assume you have thread history — you must explicitly fetch it when needed.
+
 ## Slack Context Tools
 
 You can search and read Slack workspace history using these tools:

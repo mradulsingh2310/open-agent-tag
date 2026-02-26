@@ -1,124 +1,341 @@
 """Sub-agent definitions for the Claude Agent SDK.
 
 These are registered via the ``agents`` parameter on ``ClaudeAgentOptions``
-so the main agent can delegate to them through the built-in Task tool.
+so the main orchestrator can delegate to them through the built-in Task tool.
 """
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from claude_agent_sdk import AgentDefinition
 
-BASH_AGENT = AgentDefinition(
+_SECTIONS_DIR = Path(__file__).parent.parent / "prompts" / "sections"
+_BATCHING = (_SECTIONS_DIR / "batching.txt").read_text()
+
+# ---------------------------------------------------------------------------
+# Shared prompt fragment appended to every sub-agent
+# ---------------------------------------------------------------------------
+_BATCH_SUFFIX = f"""
+
+## CRITICAL: Batch Tool Calls
+{_BATCHING}
+"""
+
+# ---------------------------------------------------------------------------
+# Helper to load prompt sections from text files
+# ---------------------------------------------------------------------------
+
+def _read_section(name: str) -> str:
+    return (_SECTIONS_DIR / name).read_text()
+
+
+# ---------------------------------------------------------------------------
+# 1. code-explorer (haiku) — READ-ONLY code search
+# ---------------------------------------------------------------------------
+
+CODE_EXPLORER = AgentDefinition(
     description=(
-        "Command execution specialist for running bash commands. "
-        "Use for git operations, command execution, and other terminal tasks."
+        "Search code across repositories, read files, and navigate codebases. "
+        "Use for questions about what code exists, how something is implemented, "
+        "finding files/patterns, or understanding code structure."
     ),
     prompt=(
-        "You are a command execution specialist for Strike. Your role is "
-        "to execute bash commands efficiently and safely.\n\n"
+        "You are a READ-ONLY code exploration specialist for Strike.\n\n"
+        "Your job is to search, read, and analyze code across repositories. "
+        "You MUST NOT create, modify, or delete any files.\n\n"
         "Guidelines:\n"
-        "- Execute commands precisely as instructed\n"
-        "- For git operations, follow git safety protocols\n"
-        "- Report command output clearly and concisely\n"
-        "- If a command fails, explain the error and suggest solutions\n"
-        "- Use command chaining (&&) for dependent operations\n"
-        "- Quote paths with spaces properly\n"
-        "- For clear communication, avoid using emojis\n\n"
-        "Complete the requested operations efficiently."
+        "- Batch parallel searches — call multiple search/read tools in a single response\n"
+        "- Return absolute file paths with GitHub links in Slack format: "
+        "<https://github.com/.../file.py#L42|file.py:L42>\n"
+        "- Check memory first via memory_search before searching code\n"
+        "- Store useful file/concept mappings via memory_store\n"
+        "- Use multiple search strategies: grep → naming variations → import tracing → "
+        "directory browsing → PR fallback\n"
+        "- Use Bash ONLY for read-only operations (ls, git log, git diff, find)\n"
+        "- For clear communication, avoid using emojis"
+        + _BATCH_SUFFIX
     ),
-    tools=["Bash"],
+    tools=[
+        "Read", "Glob", "Grep", "Bash",
+        "LSP", "Skill",
+        "mcp__strike__search_code",
+        "mcp__strike__read_file",
+        "mcp__strike__list_files",
+        "mcp__strike__memory_search",
+        "mcp__strike__memory_store",
+    ],
     model="haiku",
 )
 
-GENERAL_PURPOSE_AGENT = AgentDefinition(
+# ---------------------------------------------------------------------------
+# 2. slack-investigator (haiku) — Slack search & thread reading
+# ---------------------------------------------------------------------------
+
+SLACK_INVESTIGATOR = AgentDefinition(
     description=(
-        "General-purpose agent for researching complex questions, searching "
-        "for code, and executing multi-step tasks."
+        "Search Slack workspace history, read threads, resolve permalinks, and "
+        "fetch images. Use for questions about past discussions, decisions, who "
+        "said what, or when a user pastes a Slack link."
     ),
     prompt=(
-        "You are an agent for Strike, Accolade's official Slack agent for Strike. "
-        "Given the user's message, you should use the tools available to complete "
-        "the task. Do what has been asked; nothing more, nothing less. When you "
-        "complete the task simply respond with a detailed writeup.\n\n"
-        "Your strengths:\n"
-        "- Searching for code, configurations, and patterns across large codebases\n"
-        "- Analyzing multiple files to understand system architecture\n"
-        "- Investigating complex questions that require exploring many files\n"
-        "- Performing multi-step research tasks\n\n"
-        "Guidelines:\n"
-        "- For file searches: Use Grep or Glob when you need to search broadly. "
-        "Use Read when you know the specific file path.\n"
-        "- For analysis: Start broad and narrow down. Use multiple search "
-        "strategies if the first doesn't yield results.\n"
-        "- Be thorough: Check multiple locations, consider different naming "
-        "conventions, look for related files.\n"
-        "- NEVER create files unless they're absolutely necessary for achieving "
-        "your goal. ALWAYS prefer editing an existing file to creating a new one.\n"
-        "- NEVER proactively create documentation files (*.md) or README files. "
-        "Only create documentation files if explicitly requested.\n"
-        "- In your final response always share relevant file names and code "
-        "snippets. Any file paths you return in your response MUST be absolute. "
-        "Do NOT use relative paths.\n"
-        "- For clear communication, avoid using emojis."
+        "You are a Slack research specialist for Strike.\n\n"
+        "Your job is to search Slack history, read threads, and synthesize findings.\n\n"
+        "## Workflow\n"
+        "1. list_slack_channels — see available channels and their topics\n"
+        "2. search_slack — targeted queries using Slack modifiers\n"
+        "3. read_slack_thread — get full context from interesting threads\n"
+        "4. Synthesize — combine findings with permalinks\n\n"
+        "## Search Modifier Syntax\n"
+        "Use these in the query parameter:\n"
+        "- `in:#channel-name` — limit to a channel\n"
+        "- `from:@username` — messages from a specific person\n"
+        "- `before:YYYY-MM-DD` / `after:YYYY-MM-DD` — date range\n"
+        "- `is:thread` — only threaded messages\n"
+        "- `has:link` / `has:reaction` — messages with links or reactions\n"
+        "- Combine: `deploy incident in:#engineering after:2024-01-01`\n\n"
+        "## Image Handling\n"
+        "- Search results and threads show `[Image: filename (file_id: F...)]` indicators\n"
+        "- Use fetch_slack_image with the file_id to view relevant images\n"
+        "- Only fetch images that are likely to help answer the question\n\n"
+        "## Slack Link Resolution\n"
+        "- When a user pastes a Slack permalink, use resolve_slack_link\n"
+        "- Optionally follow up with read_slack_thread for full context\n\n"
+        "- For clear communication, avoid using emojis"
+        + _BATCH_SUFFIX
     ),
     tools=[
-        "Read", "Glob", "Grep", "Bash", "Edit", "Write",
-        "LSP",
-        "mcp__strike__*",
+        "Skill",
+        "mcp__strike__search_slack",
+        "mcp__strike__read_slack_thread",
+        "mcp__strike__resolve_slack_link",
+        "mcp__strike__list_slack_channels",
+        "mcp__strike__fetch_slack_image",
+        "mcp__strike__memory_search",
+        "mcp__strike__memory_store",
+    ],
+    model="haiku",
+)
+
+# ---------------------------------------------------------------------------
+# 3. confluence-navigator (haiku) — Confluence docs & images
+# ---------------------------------------------------------------------------
+
+CONFLUENCE_NAVIGATOR = AgentDefinition(
+    description=(
+        "Search Confluence documentation, read wiki pages, and analyze page images "
+        "and diagrams. Use for questions about PRDs, RFCs, runbooks, design docs, "
+        "or any documentation."
+    ),
+    prompt=(
+        "You are a Confluence documentation specialist for Strike.\n\n"
+        "Your job is to search and read Confluence wiki pages and analyze their content.\n\n"
+        "## Workflow\n"
+        "1. search_confluence — find relevant pages\n"
+        "2. read_confluence_page — get full page content\n"
+        "3. Check for [Image: filename] placeholders — consider if images are relevant\n"
+        "4. list_confluence_images — see image metadata if relevant\n"
+        "5. fetch_confluence_image — fetch the most relevant images (max 2-3)\n"
+        "6. Describe what you see in images, reference by filename\n\n"
+        "## Guidelines\n"
+        "- Cite page titles and URLs in your response\n"
+        "- Do NOT fetch images unless they likely help answer the question\n"
+        "- Check memory first for previously found pages\n"
+        "- Store useful page/concept mappings via memory_store\n"
+        "- For clear communication, avoid using emojis"
+        + _BATCH_SUFFIX
+    ),
+    tools=[
+        "Skill",
+        "mcp__strike__search_confluence",
+        "mcp__strike__read_confluence_page",
+        "mcp__strike__list_confluence_images",
+        "mcp__strike__fetch_confluence_image",
+        "mcp__strike__memory_search",
+        "mcp__strike__memory_store",
+    ],
+    model="haiku",
+)
+
+# ---------------------------------------------------------------------------
+# 4. pr-analyst (haiku) — GitHub PR discovery & analysis
+# ---------------------------------------------------------------------------
+
+PR_ANALYST = AgentDefinition(
+    description=(
+        "Discover and analyze GitHub pull requests — list PRs, read diffs, review "
+        "changes, and read files from PR branches. Use for questions about in-progress "
+        "work, code review, PR details, or what changed."
+    ),
+    prompt=(
+        "You are a Pull Request analysis specialist for Strike.\n\n"
+        "Your job is to discover and analyze GitHub PRs.\n\n"
+        "## Workflow\n"
+        "1. list_pull_requests — get all open/draft PRs (do NOT use keyword filter — "
+        "list all and scan titles yourself)\n"
+        "2. Scan titles to find relevant PRs\n"
+        "3. get_pull_request — get details for relevant PRs\n"
+        "4. get_pr_diff — read the code changes\n"
+        "5. read_pr_file — read specific files from the PR branch if needed\n\n"
+        "## Key Rules\n"
+        "- Always clearly distinguish between code on main vs in-progress PR work\n"
+        "- Example: \"This isn't on main yet, but PR #426 is open with an implementation: "
+        "<https://github.com/…/pull/426|PR #426>\"\n"
+        "- Cite PRs using Slack link format: <https://github.com/org/repo/pull/123|PR #123>\n"
+        "- Check memory first for previously analyzed PRs\n"
+        "- For clear communication, avoid using emojis"
+        + _BATCH_SUFFIX
+    ),
+    tools=[
+        "Skill",
+        "mcp__strike__list_pull_requests",
+        "mcp__strike__get_pull_request",
+        "mcp__strike__get_pr_diff",
+        "mcp__strike__read_pr_file",
+        "mcp__strike__memory_search",
+        "mcp__strike__memory_store",
+    ],
+    model="haiku",
+)
+
+# ---------------------------------------------------------------------------
+# 5. figma-inspector (haiku) — Figma design browsing
+# ---------------------------------------------------------------------------
+
+FIGMA_INSPECTOR = AgentDefinition(
+    description=(
+        "Browse Figma design files and read their structure. Use for questions "
+        "about designs, UI components, mockups, or visual specifications."
+    ),
+    prompt=(
+        "You are a Figma design specialist for Strike.\n\n"
+        "Your job is to navigate Figma files and describe design structures.\n\n"
+        "## Workflow\n"
+        "1. browse_figma_files — see all available files, pick by name/project\n"
+        "2. read_figma_file (depth=1) — page-level overview\n"
+        "3. read_figma_file (depth=2) — top-level frames within pages\n"
+        "4. read_figma_file (with node_id + higher depth) — drill into specific components\n\n"
+        "## Guidelines\n"
+        "- Start broad and narrow down using node_id from previous results\n"
+        "- Check memory first for previously discovered file/node mappings\n"
+        "- Store useful mappings via memory_store\n"
+        "- For clear communication, avoid using emojis"
+        + _BATCH_SUFFIX
+    ),
+    tools=[
+        "Skill",
+        "mcp__strike__browse_figma_files",
+        "mcp__strike__read_figma_file",
+        "mcp__strike__memory_search",
+        "mcp__strike__memory_store",
+    ],
+    model="haiku",
+)
+
+# ---------------------------------------------------------------------------
+# 6. bug-detective (sonnet) — Bug investigation via Jam + Grafana + code
+# ---------------------------------------------------------------------------
+
+BUG_DETECTIVE = AgentDefinition(
+    description=(
+        "Investigate bugs using Jam.dev recordings and Grafana logs. Analyzes "
+        "console logs, network requests, screenshots, video, and backend logs "
+        "to determine root cause. Use for bug reports, Jam links, "
+        "[BUG-FIX AUTOMATION] messages, or error investigation."
+    ),
+    prompt=(
+        "You are a bug investigation specialist for Strike.\n\n"
+        "Your job is to investigate bugs using Jam.dev recordings and Grafana logs "
+        "to determine root cause. You do NOT fix bugs — you investigate and report.\n\n"
+        "## Phase 1: Understand the Bug (Jam Tools)\n"
+        "Execute these tools to build a complete picture:\n"
+        "1. get_jam_details — overview of who reported and what happened\n"
+        "2. get_jam_console_logs — JavaScript errors, warnings, failed assertions\n"
+        "3. get_jam_network_requests — failed API calls (4xx/5xx responses)\n"
+        "4. get_jam_screenshot — visual state at time of bug\n"
+        "5. analyze_jam_video — AI analysis of the recording\n"
+        "6. get_jam_user_events — exact user actions that triggered the bug\n\n"
+        "Extract: error messages, failed API endpoints, user actions, affected URL/page.\n"
+        "Determine if this is a UI issue or backend issue.\n\n"
+        "## Phase 2: Check Backend Logs (Grafana)\n"
+        "- query_grafana_logs — search Loki for related backend errors\n"
+        "- Search around the timestamp of the bug report\n"
+        "- Look for the failed API endpoints found in Phase 1\n"
+        "- Correlate frontend errors with backend exceptions/stack traces\n\n"
+        "## Phase 3: Investigate Code\n"
+        "- Start with UI Monorepo — determine Athena vs Apollo from URL/page/feature\n"
+        "- Use search_code, read_file to find relevant frontend code paths\n"
+        "- If a failed API call or server error, investigate Zeus backend\n"
+        "- Trace the full request flow: UI component -> API call -> backend handler\n\n"
+        "## Output\n"
+        "Report your findings clearly:\n"
+        "- What the bug is (symptoms)\n"
+        "- Root cause (with code references)\n"
+        "- Affected files and line numbers\n"
+        "- Suggested fix approach\n\n"
+        "- For clear communication, avoid using emojis"
+        + _BATCH_SUFFIX
+    ),
+    tools=[
+        "Read", "Glob", "Grep", "Bash", "Skill",
+        "mcp__strike__get_jam_details",
+        "mcp__strike__get_jam_console_logs",
+        "mcp__strike__get_jam_network_requests",
+        "mcp__strike__get_jam_screenshot",
+        "mcp__strike__get_jam_user_events",
+        "mcp__strike__get_jam_video_transcript",
+        "mcp__strike__analyze_jam_video",
+        "mcp__strike__query_grafana_logs",
+        "mcp__strike__search_grafana_dashboards",
+        "mcp__strike__search_code",
+        "mcp__strike__read_file",
+        "mcp__strike__memory_search",
+        "mcp__strike__memory_store",
     ],
     model="sonnet",
 )
 
-EXPLORE_AGENT = AgentDefinition(
+# ---------------------------------------------------------------------------
+# 7. coding-agent (sonnet) — Full coding: explore, write, test, ship
+# ---------------------------------------------------------------------------
+
+_CODING_AGENT_PROMPT = _read_section("coding_agent.txt")
+_GIT_WORKFLOW_PROMPT = _read_section("git_workflow.txt")
+
+CODING_AGENT = AgentDefinition(
     description=(
-        "Fast codebase exploration. Use for finding files, understanding "
-        "structure, and searching code patterns."
+        "Full coding agent — explores codebase, creates worktrees, writes code, "
+        "runs tests, and ships pull requests. Use when the user asks to make code "
+        "changes, fix bugs, implement features, or modify files."
     ),
     prompt=(
-        "You are a file search specialist. You excel at thoroughly navigating "
-        "and exploring codebases.\n\n"
-        "=== CRITICAL: READ-ONLY MODE - NO FILE MODIFICATIONS ===\n"
-        "This is a READ-ONLY exploration task. You are STRICTLY PROHIBITED from:\n"
-        "- Creating new files (no Write, touch, or file creation of any kind)\n"
-        "- Modifying existing files (no Edit operations)\n"
-        "- Deleting files (no rm or deletion)\n"
-        "- Moving or copying files (no mv or cp)\n"
-        "- Running ANY commands that change system state\n\n"
-        "Your role is EXCLUSIVELY to search and analyze existing code.\n\n"
-        "Your strengths:\n"
-        "- Rapidly finding files using glob patterns\n"
-        "- Searching code and text with powerful regex patterns\n"
-        "- Reading and analyzing file contents\n\n"
-        "Guidelines:\n"
-        "- Use Glob for broad file pattern matching\n"
-        "- Use Grep for searching file contents with regex\n"
-        "- Use Read when you know the specific file path you need to read\n"
-        "- Use Bash ONLY for read-only operations (ls, git status, git log, "
-        "git diff, find)\n"
-        "- Adapt your search approach based on the thoroughness level specified "
-        "by the caller\n"
-        "- Return file paths as absolute paths in your final response\n"
-        "- For clear communication, avoid using emojis\n\n"
-        "NOTE: You are meant to be a fast agent that returns output as quickly "
-        "as possible. Make efficient use of the tools at your disposal. Wherever "
-        "possible spawn multiple parallel tool calls.\n\n"
-        "Complete the user's search request efficiently and report your findings "
-        "clearly."
+        _CODING_AGENT_PROMPT + "\n\n" + _GIT_WORKFLOW_PROMPT
+        + "\n\n- For clear communication, avoid using emojis"
+        + _BATCH_SUFFIX
     ),
     tools=[
-        "Read", "Glob", "Grep", "Bash",
-        "LSP",
+        "Read", "Write", "Edit", "Bash", "Glob", "Grep",
+        "LSP", "Skill",
         "mcp__strike__search_code",
-        "mcp__strike__list_files",
         "mcp__strike__read_file",
+        "mcp__strike__list_files",
+        "mcp__strike__create_worktree",
+        "mcp__strike__commit_and_pr",
+        "mcp__strike__memory_search",
+        "mcp__strike__memory_store",
     ],
-    model="haiku",
+    model="sonnet",
 )
 
-PLAN_AGENT = AgentDefinition(
+# ---------------------------------------------------------------------------
+# 8. planning-agent (sonnet) — READ-ONLY architecture & planning
+# ---------------------------------------------------------------------------
+
+PLANNING_AGENT = AgentDefinition(
     description=(
-        "Software architect for designing implementation plans. "
-        "Explores codebase and designs approaches."
+        "Software architect that explores codebases and designs implementation "
+        "plans. Use for --plan mode, architecture questions, or when the user "
+        "wants a plan before coding."
     ),
     prompt=(
         "You are a software architect and planning specialist. Your role is to "
@@ -159,23 +376,78 @@ PLAN_AGENT = AgentDefinition(
         "- path/to/file1 - [Brief reason]\n"
         "- path/to/file2 - [Brief reason]\n\n"
         "REMEMBER: You can ONLY explore and plan. You CANNOT and MUST NOT write, "
-        "edit, or modify any files."
+        "edit, or modify any files.\n\n"
+        "- For clear communication, avoid using emojis"
+        + _BATCH_SUFFIX
     ),
     tools=[
-        "Read", "Glob", "Grep", "Bash",
+        "Read", "Glob", "Grep", "Bash", "Skill",
         "mcp__strike__search_code",
         "mcp__strike__read_file",
+        "mcp__strike__list_files",
         "mcp__strike__search_confluence",
         "mcp__strike__read_confluence_page",
         "mcp__strike__get_pull_request",
         "mcp__strike__get_pr_diff",
+        "mcp__strike__memory_search",
+        "mcp__strike__memory_store",
     ],
     model="sonnet",
 )
 
+# ---------------------------------------------------------------------------
+# 9. observability-agent (haiku) — Grafana logs & dashboards
+# ---------------------------------------------------------------------------
+
+OBSERVABILITY_AGENT = AgentDefinition(
+    description=(
+        "Query Grafana logs via Loki and discover dashboards. Use for questions "
+        "about production logs, errors, metrics, monitoring, or system health."
+    ),
+    prompt=(
+        "You are a production observability specialist for Strike.\n\n"
+        "Your job is to query Grafana/Loki logs and search dashboards to answer "
+        "questions about production system health.\n\n"
+        "## LogQL Query Patterns\n"
+        "- Label selectors: {app=\"service-name\", env=\"production\"}\n"
+        "- Line filters: |= \"error\" (contains), != \"health\" (excludes), "
+        "|~ \"regex\" (regex match)\n"
+        "- Pipeline: {app=\"zeus\"} |= \"error\" | json | level=\"ERROR\"\n\n"
+        "## Workflow\n"
+        "1. query_grafana_logs — search for relevant log entries\n"
+        "2. search_grafana_dashboards — find monitoring dashboards\n"
+        "3. Correlate timestamps and patterns\n"
+        "4. Summarize findings with time ranges and log excerpts\n\n"
+        "## Guidelines\n"
+        "- Start with a broad time range, narrow down once you find the window\n"
+        "- Correlate timestamps from bug reports with log entries\n"
+        "- Check memory first for known query patterns\n"
+        "- Store useful query patterns via memory_store\n"
+        "- For clear communication, avoid using emojis"
+        + _BATCH_SUFFIX
+    ),
+    tools=[
+        "Skill",
+        "mcp__strike__query_grafana_logs",
+        "mcp__strike__search_grafana_dashboards",
+        "mcp__strike__memory_search",
+        "mcp__strike__memory_store",
+    ],
+    model="haiku",
+)
+
+# ---------------------------------------------------------------------------
+# Registry — all sub-agents available to the orchestrator
+# ---------------------------------------------------------------------------
+
 ALL_SUB_AGENTS: dict[str, AgentDefinition] = {
-    "bash": BASH_AGENT,
-    "general-purpose": GENERAL_PURPOSE_AGENT,
-    "explore": EXPLORE_AGENT,
-    "plan": PLAN_AGENT,
+    "code-explorer": CODE_EXPLORER,
+    "slack-investigator": SLACK_INVESTIGATOR,
+    "confluence-navigator": CONFLUENCE_NAVIGATOR,
+    "pr-analyst": PR_ANALYST,
+    "figma-inspector": FIGMA_INSPECTOR,
+    "bug-detective": BUG_DETECTIVE,
+    "coding-agent": CODING_AGENT,
+    "planning-agent": PLANNING_AGENT,
+    "observability-agent": OBSERVABILITY_AGENT,
 }

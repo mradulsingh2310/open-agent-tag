@@ -14,10 +14,30 @@ from typing import Any
 
 from claude_agent_sdk import create_sdk_mcp_server, tool
 
-from strike.common.context import current_thread_ts
+from strike.common.context import current_thread_ts, current_slack_context
 from strike.tools.dispatcher import ToolDispatcher
 from strike.services.worktree import WorktreeManager
 from strike.services.git_ops import GitOpsService
+from strike.services.rlm_reader import RLMReader
+
+# ── Result truncation ────────────────────────────────────────────────
+
+_MAX_RESULT_CHARS = 300_000  # ~300KB, well under 1MB buffer
+
+
+def _truncate(text: str) -> str:
+    if len(text) <= _MAX_RESULT_CHARS:
+        return text
+    return (
+        text[:_MAX_RESULT_CHARS]
+        + f"\n\n... [TRUNCATED — {len(text):,} chars total. "
+        f"Use process_large_result to explore full output with a focused query.]"
+    )
+
+
+def _text_result(text: str) -> dict[str, Any]:
+    return {"content": [{"type": "text", "text": _truncate(text)}]}
+
 
 # ── Tool group definitions ───────────────────────────────────────────
 
@@ -38,6 +58,14 @@ _TOOL_GROUPS: dict[str, set[str]] = {
         "list_slack_channels", "fetch_slack_image",
     },
     "changelog": {"fetch_changelog_pr_diff"},
+    "jam": {
+        "get_jam_details", "get_jam_console_logs", "get_jam_network_requests",
+        "get_jam_screenshot", "get_jam_user_events", "get_jam_video_transcript",
+        "analyze_jam_video",
+    },
+    "grafana": {
+        "query_grafana_logs", "search_grafana_dashboards",
+    },
 }
 
 
@@ -62,6 +90,133 @@ def _schema(*props: tuple[str, str, str], required: list[str] | None = None) -> 
 _REPO = ("repo", "string", "Repository name, e.g. 'my-org/my-repo'.")
 _PR_NUMBER = ("pr_number", "integer", "Pull request number.")
 _PAGE_ID = ("page_id", "string", "Confluence page ID.")
+
+# ── Tool schema registry ────────────────────────────────────────────
+
+_TOOL_SCHEMAS: dict[str, dict] = {
+    "search_code": _schema(
+        ("pattern", "string", "Grep pattern to search for across repositories."),
+    ),
+    "read_file": _schema(
+        _REPO,
+        ("path", "string", "File path relative to the repository root."),
+    ),
+    "list_files": _schema(_REPO),
+    "search_confluence": _schema(
+        ("query", "string", "CQL search query string."),
+    ),
+    "read_confluence_page": _schema(_PAGE_ID),
+    "list_confluence_images": _schema(_PAGE_ID),
+    "fetch_confluence_image": _schema(
+        _PAGE_ID,
+        ("filename", "string", "Image filename as returned by list_confluence_images."),
+    ),
+    "browse_figma_files": {"type": "object", "properties": {}, "required": []},
+    "read_figma_file": _schema(
+        ("file_key", "string", "Figma file key from browse_figma_files."),
+    ),
+    "memory_search": _schema(
+        ("query", "string", "Natural-language search query."),
+    ),
+    "memory_store": _schema(
+        ("content", "string", "The fact or information to remember."),
+        ("category", "string", "Category label, e.g. 'correction', 'mapping', 'fact'."),
+        ("source", "string", "Where this information came from."),
+    ),
+    "list_pull_requests": _schema(_REPO),
+    "get_pull_request": _schema(_REPO, _PR_NUMBER),
+    "get_pr_diff": _schema(_REPO, _PR_NUMBER),
+    "read_pr_file": _schema(
+        _REPO,
+        _PR_NUMBER,
+        ("path", "string", "File path within the repository to read."),
+    ),
+    "search_slack": _schema(
+        ("query", "string", "Slack search query with optional modifiers."),
+    ),
+    "read_slack_thread": _schema(
+        ("channel", "string", "Slack channel ID."),
+        ("thread_ts", "string", "Thread timestamp identifier."),
+    ),
+    "resolve_slack_link": _schema(
+        ("url", "string", "Slack permalink URL to resolve."),
+    ),
+    "list_slack_channels": {"type": "object", "properties": {}, "required": []},
+    "fetch_slack_image": _schema(
+        ("file_id", "string", "Slack file ID of the image to fetch."),
+    ),
+    "fetch_changelog_pr_diff": _schema(_REPO, _PR_NUMBER),
+    # Jam.dev tools
+    "get_jam_details": _schema(
+        ("jam_id", "string", "Jam recording ID (the slug from the jam.dev URL)."),
+    ),
+    "get_jam_console_logs": _schema(
+        ("jam_id", "string", "Jam recording ID."),
+        required=["jam_id"],
+    ),
+    "get_jam_network_requests": _schema(
+        ("jam_id", "string", "Jam recording ID."),
+        required=["jam_id"],
+    ),
+    "get_jam_screenshot": _schema(
+        ("jam_id", "string", "Jam recording ID."),
+    ),
+    "get_jam_user_events": _schema(
+        ("jam_id", "string", "Jam recording ID."),
+    ),
+    "get_jam_video_transcript": _schema(
+        ("jam_id", "string", "Jam recording ID."),
+    ),
+    "analyze_jam_video": _schema(
+        ("jam_id", "string", "Jam recording ID."),
+    ),
+    # Grafana tools
+    "query_grafana_logs": _schema(
+        ("query", "string", "LogQL query string, e.g. '{app=\"zeus\"} |= \"error\"'."),
+        required=["query"],
+    ),
+    "search_grafana_dashboards": _schema(
+        ("query", "string", "Search term to find Grafana dashboards."),
+    ),
+}
+
+# ── Validation helpers ──────────────────────────────────────────────
+
+_JSON_TYPE_MAP: dict[str, type | tuple[type, ...]] = {
+    "string": str,
+    "integer": int,
+    "number": (int, float),
+    "boolean": bool,
+    "object": dict,
+    "array": list,
+}
+
+
+def _validate_tool_args(tool_name: str, tool_args: dict) -> str | None:
+    """Return an error message if invalid, or None if valid."""
+    schema = _TOOL_SCHEMAS.get(tool_name)
+    if schema is None:
+        valid = ", ".join(sorted(_TOOL_SCHEMAS))
+        return f"Unknown tool: '{tool_name}'. Valid tools: {valid}"
+
+    required = schema.get("required", [])
+    properties = schema.get("properties", {})
+
+    missing = [r for r in required if r not in tool_args]
+    if missing:
+        return f"Missing required args for '{tool_name}': {missing}"
+
+    for key, value in tool_args.items():
+        if key in properties:
+            expected_type = properties[key].get("type")
+            py_type = _JSON_TYPE_MAP.get(expected_type)
+            if py_type and not isinstance(value, py_type):
+                return (
+                    f"Arg '{key}' for '{tool_name}' must be {expected_type}, "
+                    f"got {type(value).__name__}"
+                )
+
+    return None
 
 
 def create_strike_mcp_server(
@@ -98,38 +253,33 @@ def create_strike_mcp_server(
     @tool(
         "search_code",
         "Search across cloned repos using grep. Returns matching lines with file paths and line numbers.",
-        _schema(
-            ("pattern", "string", "Grep pattern to search for across repositories."),
-        ),
+        _TOOL_SCHEMAS["search_code"],
     )
     async def search_code(args: dict[str, Any]) -> dict[str, Any]:
         result = await dispatcher.dispatch("search_code", args)
-        return {"content": [{"type": "text", "text": result}]}
+        return _text_result(result)
 
     tool_registry["search_code"] = search_code
 
     @tool(
         "read_file",
         "Read a specific file from a cloned repo, optionally a line range.",
-        _schema(
-            _REPO,
-            ("path", "string", "File path relative to the repository root."),
-        ),
+        _TOOL_SCHEMAS["read_file"],
     )
     async def read_file(args: dict[str, Any]) -> dict[str, Any]:
         result = await dispatcher.dispatch("read_file", args)
-        return {"content": [{"type": "text", "text": result}]}
+        return _text_result(result)
 
     tool_registry["read_file"] = read_file
 
     @tool(
         "list_files",
         "List files in a repo directory, optionally filtered by glob pattern.",
-        _schema(_REPO),
+        _TOOL_SCHEMAS["list_files"],
     )
     async def list_files(args: dict[str, Any]) -> dict[str, Any]:
         result = await dispatcher.dispatch("list_files", args)
-        return {"content": [{"type": "text", "text": result}]}
+        return _text_result(result)
 
     tool_registry["list_files"] = list_files
 
@@ -138,24 +288,22 @@ def create_strike_mcp_server(
     @tool(
         "search_confluence",
         "Search Confluence pages using CQL. Returns titles, excerpts, and URLs.",
-        _schema(
-            ("query", "string", "CQL search query string."),
-        ),
+        _TOOL_SCHEMAS["search_confluence"],
     )
     async def search_confluence(args: dict[str, Any]) -> dict[str, Any]:
         result = await dispatcher.dispatch("search_confluence", args)
-        return {"content": [{"type": "text", "text": result}]}
+        return _text_result(result)
 
     tool_registry["search_confluence"] = search_confluence
 
     @tool(
         "read_confluence_page",
         "Read a Confluence page by ID. Returns the page content as plain text.",
-        _schema(_PAGE_ID),
+        _TOOL_SCHEMAS["read_confluence_page"],
     )
     async def read_confluence_page(args: dict[str, Any]) -> dict[str, Any]:
         result = await dispatcher.dispatch("read_confluence_page", args)
-        return {"content": [{"type": "text", "text": result}]}
+        return _text_result(result)
 
     tool_registry["read_confluence_page"] = read_confluence_page
 
@@ -166,11 +314,11 @@ def create_strike_mcp_server(
             "Returns filenames, types, and sizes. Use after read_confluence_page "
             "shows [Image: ...] placeholders."
         ),
-        _schema(_PAGE_ID),
+        _TOOL_SCHEMAS["list_confluence_images"],
     )
     async def list_confluence_images(args: dict[str, Any]) -> dict[str, Any]:
         result = await dispatcher.dispatch("list_confluence_images", args)
-        return {"content": [{"type": "text", "text": result}]}
+        return _text_result(result)
 
     tool_registry["list_confluence_images"] = list_confluence_images
 
@@ -180,10 +328,7 @@ def create_strike_mcp_server(
             "Fetch a single image from a Confluence page for visual analysis. "
             "Use when you need to understand diagrams, screenshots, or charts."
         ),
-        _schema(
-            _PAGE_ID,
-            ("filename", "string", "Image filename as returned by list_confluence_images."),
-        ),
+        _TOOL_SCHEMAS["fetch_confluence_image"],
     )
     async def fetch_confluence_image(args: dict[str, Any]) -> dict[str, Any]:
         result = await dispatcher.dispatch("fetch_confluence_image", args)
@@ -201,11 +346,11 @@ def create_strike_mcp_server(
             "List all Figma files as a compact list (name, key, project, date). "
             "Review the list yourself and pick relevant files to read with read_figma_file."
         ),
-        {"type": "object", "properties": {}},
+        _TOOL_SCHEMAS["browse_figma_files"],
     )
     async def browse_figma_files(args: dict[str, Any]) -> dict[str, Any]:
         result = await dispatcher.dispatch("browse_figma_files", args)
-        return {"content": [{"type": "text", "text": result}]}
+        return _text_result(result)
 
     tool_registry["browse_figma_files"] = browse_figma_files
 
@@ -216,13 +361,11 @@ def create_strike_mcp_server(
             "top-level frames. To drill into a specific section, call again "
             "with that node_id and a higher depth."
         ),
-        _schema(
-            ("file_key", "string", "Figma file key from browse_figma_files."),
-        ),
+        _TOOL_SCHEMAS["read_figma_file"],
     )
     async def read_figma_file(args: dict[str, Any]) -> dict[str, Any]:
         result = await dispatcher.dispatch("read_figma_file", args)
-        return {"content": [{"type": "text", "text": result}]}
+        return _text_result(result)
 
     tool_registry["read_figma_file"] = read_figma_file
 
@@ -231,28 +374,22 @@ def create_strike_mcp_server(
     @tool(
         "memory_search",
         "Search Strike's memory for previously learned facts, corrections, and mappings.",
-        _schema(
-            ("query", "string", "Natural-language search query."),
-        ),
+        _TOOL_SCHEMAS["memory_search"],
     )
     async def memory_search(args: dict[str, Any]) -> dict[str, Any]:
         result = await dispatcher.dispatch("memory_search", args)
-        return {"content": [{"type": "text", "text": result}]}
+        return _text_result(result)
 
     tool_registry["memory_search"] = memory_search
 
     @tool(
         "memory_store",
         "Store a fact, correction, or mapping in Strike's memory for future use.",
-        _schema(
-            ("content", "string", "The fact or information to remember."),
-            ("category", "string", "Category label, e.g. 'correction', 'mapping', 'fact'."),
-            ("source", "string", "Where this information came from."),
-        ),
+        _TOOL_SCHEMAS["memory_store"],
     )
     async def memory_store(args: dict[str, Any]) -> dict[str, Any]:
         result = await dispatcher.dispatch("memory_store", args)
-        return {"content": [{"type": "text", "text": result}]}
+        return _text_result(result)
 
     tool_registry["memory_store"] = memory_store
 
@@ -265,48 +402,44 @@ def create_strike_mcp_server(
             "Use this to discover in-progress work when code search on main branch "
             "finds nothing relevant."
         ),
-        _schema(_REPO),
+        _TOOL_SCHEMAS["list_pull_requests"],
     )
     async def list_pull_requests(args: dict[str, Any]) -> dict[str, Any]:
         result = await dispatcher.dispatch("list_pull_requests", args)
-        return {"content": [{"type": "text", "text": result}]}
+        return _text_result(result)
 
     tool_registry["list_pull_requests"] = list_pull_requests
 
     @tool(
         "get_pull_request",
         "Get details of a specific pull request: title, description, author, labels, and change stats.",
-        _schema(_REPO, _PR_NUMBER),
+        _TOOL_SCHEMAS["get_pull_request"],
     )
     async def get_pull_request(args: dict[str, Any]) -> dict[str, Any]:
         result = await dispatcher.dispatch("get_pull_request", args)
-        return {"content": [{"type": "text", "text": result}]}
+        return _text_result(result)
 
     tool_registry["get_pull_request"] = get_pull_request
 
     @tool(
         "get_pr_diff",
         "Get the file-level diff for a pull request. Use path_filter to narrow to relevant files.",
-        _schema(_REPO, _PR_NUMBER),
+        _TOOL_SCHEMAS["get_pr_diff"],
     )
     async def get_pr_diff(args: dict[str, Any]) -> dict[str, Any]:
         result = await dispatcher.dispatch("get_pr_diff", args)
-        return {"content": [{"type": "text", "text": result}]}
+        return _text_result(result)
 
     tool_registry["get_pr_diff"] = get_pr_diff
 
     @tool(
         "read_pr_file",
         "Read a full file from a PR's head branch. Use after get_pr_diff to read specific files of interest.",
-        _schema(
-            _REPO,
-            _PR_NUMBER,
-            ("path", "string", "File path within the repository to read."),
-        ),
+        _TOOL_SCHEMAS["read_pr_file"],
     )
     async def read_pr_file(args: dict[str, Any]) -> dict[str, Any]:
         result = await dispatcher.dispatch("read_pr_file", args)
-        return {"content": [{"type": "text", "text": result}]}
+        return _text_result(result)
 
     tool_registry["read_pr_file"] = read_pr_file
 
@@ -318,13 +451,11 @@ def create_strike_mcp_server(
             "Search Slack workspace messages. Supports modifiers: "
             "in:#channel, from:@user, before:, after:, is:thread, has:link."
         ),
-        _schema(
-            ("query", "string", "Slack search query with optional modifiers."),
-        ),
+        _TOOL_SCHEMAS["search_slack"],
     )
     async def search_slack(args: dict[str, Any]) -> dict[str, Any]:
         result = await dispatcher.dispatch("search_slack", args)
-        return {"content": [{"type": "text", "text": result}]}
+        return _text_result(result)
 
     tool_registry["search_slack"] = search_slack
 
@@ -334,47 +465,40 @@ def create_strike_mcp_server(
             "Read a Slack thread. Returns verbatim messages for short threads, "
             "or a context-aware summary for longer ones."
         ),
-        _schema(
-            ("channel", "string", "Slack channel ID."),
-            ("thread_ts", "string", "Thread timestamp identifier."),
-        ),
+        _TOOL_SCHEMAS["read_slack_thread"],
     )
     async def read_slack_thread(args: dict[str, Any]) -> dict[str, Any]:
         result = await dispatcher.dispatch("read_slack_thread", args)
-        return {"content": [{"type": "text", "text": result}]}
+        return _text_result(result)
 
     tool_registry["read_slack_thread"] = read_slack_thread
 
     @tool(
         "resolve_slack_link",
         "Resolve a Slack permalink URL to its message content and thread context.",
-        _schema(
-            ("url", "string", "Slack permalink URL to resolve."),
-        ),
+        _TOOL_SCHEMAS["resolve_slack_link"],
     )
     async def resolve_slack_link(args: dict[str, Any]) -> dict[str, Any]:
         result = await dispatcher.dispatch("resolve_slack_link", args)
-        return {"content": [{"type": "text", "text": result}]}
+        return _text_result(result)
 
     tool_registry["resolve_slack_link"] = resolve_slack_link
 
     @tool(
         "list_slack_channels",
         "List pre-configured Slack channels with descriptions and keywords.",
-        {"type": "object", "properties": {}},
+        _TOOL_SCHEMAS["list_slack_channels"],
     )
     async def list_slack_channels(args: dict[str, Any]) -> dict[str, Any]:
         result = await dispatcher.dispatch("list_slack_channels", args)
-        return {"content": [{"type": "text", "text": result}]}
+        return _text_result(result)
 
     tool_registry["list_slack_channels"] = list_slack_channels
 
     @tool(
         "fetch_slack_image",
         "Fetch a Slack image by file ID for visual analysis.",
-        _schema(
-            ("file_id", "string", "Slack file ID of the image to fetch."),
-        ),
+        _TOOL_SCHEMAS["fetch_slack_image"],
     )
     async def fetch_slack_image(args: dict[str, Any]) -> dict[str, Any]:
         result = await dispatcher.dispatch("fetch_slack_image", args)
@@ -393,13 +517,121 @@ def create_strike_mcp_server(
             "app paths. Use when the triage flagged a PR as needing deeper "
             "analysis, or when the PR title/description is unclear."
         ),
-        _schema(_REPO, _PR_NUMBER),
+        _TOOL_SCHEMAS["fetch_changelog_pr_diff"],
     )
     async def fetch_changelog_pr_diff(args: dict[str, Any]) -> dict[str, Any]:
         result = await dispatcher.dispatch("fetch_changelog_pr_diff", args)
-        return {"content": [{"type": "text", "text": result}]}
+        return _text_result(result)
 
     tool_registry["fetch_changelog_pr_diff"] = fetch_changelog_pr_diff
+
+    # ── Jam.dev tools ────────────────────────────────────────────────
+
+    @tool(
+        "get_jam_details",
+        "Get an overview of a Jam.dev recording — reporter, description, and context.",
+        _TOOL_SCHEMAS["get_jam_details"],
+    )
+    async def get_jam_details(args: dict[str, Any]) -> dict[str, Any]:
+        result = await dispatcher.dispatch("get_jam_details", args)
+        return _text_result(result)
+
+    tool_registry["get_jam_details"] = get_jam_details
+
+    @tool(
+        "get_jam_console_logs",
+        "Get browser console logs from a Jam recording. Optionally filter by level (error, warn, info).",
+        _TOOL_SCHEMAS["get_jam_console_logs"],
+    )
+    async def get_jam_console_logs(args: dict[str, Any]) -> dict[str, Any]:
+        result = await dispatcher.dispatch("get_jam_console_logs", args)
+        return _text_result(result)
+
+    tool_registry["get_jam_console_logs"] = get_jam_console_logs
+
+    @tool(
+        "get_jam_network_requests",
+        "Get network requests from a Jam recording. Optionally filter by HTTP status code.",
+        _TOOL_SCHEMAS["get_jam_network_requests"],
+    )
+    async def get_jam_network_requests(args: dict[str, Any]) -> dict[str, Any]:
+        result = await dispatcher.dispatch("get_jam_network_requests", args)
+        return _text_result(result)
+
+    tool_registry["get_jam_network_requests"] = get_jam_network_requests
+
+    @tool(
+        "get_jam_screenshot",
+        "Get a screenshot from a Jam recording for visual analysis of the bug state.",
+        _TOOL_SCHEMAS["get_jam_screenshot"],
+    )
+    async def get_jam_screenshot(args: dict[str, Any]) -> dict[str, Any]:
+        result = await dispatcher.dispatch("get_jam_screenshot", args)
+        if isinstance(result, list):
+            return {"content": result}
+        return {"content": [{"type": "text", "text": result}]}
+
+    tool_registry["get_jam_screenshot"] = get_jam_screenshot
+
+    @tool(
+        "get_jam_user_events",
+        "Get user interaction events (clicks, inputs, navigations) from a Jam recording.",
+        _TOOL_SCHEMAS["get_jam_user_events"],
+    )
+    async def get_jam_user_events(args: dict[str, Any]) -> dict[str, Any]:
+        result = await dispatcher.dispatch("get_jam_user_events", args)
+        return _text_result(result)
+
+    tool_registry["get_jam_user_events"] = get_jam_user_events
+
+    @tool(
+        "get_jam_video_transcript",
+        "Get the video transcript from a Jam recording.",
+        _TOOL_SCHEMAS["get_jam_video_transcript"],
+    )
+    async def get_jam_video_transcript(args: dict[str, Any]) -> dict[str, Any]:
+        result = await dispatcher.dispatch("get_jam_video_transcript", args)
+        return _text_result(result)
+
+    tool_registry["get_jam_video_transcript"] = get_jam_video_transcript
+
+    @tool(
+        "analyze_jam_video",
+        "Get AI-powered analysis of a Jam recording video — summarizes what happened visually.",
+        _TOOL_SCHEMAS["analyze_jam_video"],
+    )
+    async def analyze_jam_video(args: dict[str, Any]) -> dict[str, Any]:
+        result = await dispatcher.dispatch("analyze_jam_video", args)
+        return _text_result(result)
+
+    tool_registry["analyze_jam_video"] = analyze_jam_video
+
+    # ── Grafana tools ────────────────────────────────────────────────
+
+    @tool(
+        "query_grafana_logs",
+        (
+            "Query backend logs via Grafana Loki. Use LogQL syntax. "
+            "Useful for finding server-side errors related to a frontend bug."
+        ),
+        _TOOL_SCHEMAS["query_grafana_logs"],
+    )
+    async def query_grafana_logs(args: dict[str, Any]) -> dict[str, Any]:
+        result = await dispatcher.dispatch("query_grafana_logs", args)
+        return _text_result(result)
+
+    tool_registry["query_grafana_logs"] = query_grafana_logs
+
+    @tool(
+        "search_grafana_dashboards",
+        "Search Grafana dashboards by keyword to find relevant monitoring views.",
+        _TOOL_SCHEMAS["search_grafana_dashboards"],
+    )
+    async def search_grafana_dashboards(args: dict[str, Any]) -> dict[str, Any]:
+        result = await dispatcher.dispatch("search_grafana_dashboards", args)
+        return _text_result(result)
+
+    tool_registry["search_grafana_dashboards"] = search_grafana_dashboards
 
     # ── Worktree & Git tools ─────────────────────────────────────────
 
@@ -424,14 +656,7 @@ def create_strike_mcp_server(
                 new_branch=args.get("new_branch"),
                 from_pr=args.get("from_pr"),
             )
-            return {
-                "content": [
-                    {
-                        "type": "text",
-                        "text": f"Worktree created at {path}. Work in this directory.",
-                    }
-                ]
-            }
+            return _text_result(f"Worktree created at {path}. Work in this directory.")
 
         tool_registry["create_worktree"] = create_worktree
 
@@ -458,13 +683,209 @@ def create_strike_mcp_server(
                 pr_body=args["pr_body"],
                 base=args.get("base", "main"),
             )
-            return {"content": [{"type": "text", "text": f"PR created: {pr_url}"}]}
+            return _text_result(f"PR created: {pr_url}")
 
         tool_registry["commit_and_pr"] = commit_and_pr
+
+    # ── RLM large-result processing tool (always active) ───────────
+
+    _rlm_reader = RLMReader()
+
+    @tool(
+        "process_large_result",
+        (
+            "Re-run a tool call and use RLM to extract focused answers from "
+            "large results. Use when a previous tool returned truncated output."
+        ),
+        _schema(
+            ("tool_name", "string", "Name of the tool to re-run (e.g. 'search_code')."),
+            ("tool_args", "object", "Original arguments to pass to the tool."),
+            ("query", "string", "What to extract from the full output."),
+        ),
+    )
+    async def process_large_result(args: dict[str, Any]) -> dict[str, Any]:
+        error = _validate_tool_args(args["tool_name"], args["tool_args"])
+        if error:
+            return _text_result(f"Validation error: {error}")
+        raw = await dispatcher.dispatch(args["tool_name"], args["tool_args"])
+        answer = await _rlm_reader.process(raw, args["query"])
+        return _text_result(answer)
+
+    # ── Ask-user-question tool (always active) ─────────────────────
+
+    _ASK_SCHEMA = {
+        "type": "object",
+        "properties": {
+            "questions": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "question": {
+                            "type": "string",
+                            "description": "The question to ask the user.",
+                        },
+                        "header": {
+                            "type": "string",
+                            "description": "Short label (max 12 chars) displayed as a chip, e.g. 'Auth method'.",
+                        },
+                        "options": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "label": {
+                                        "type": "string",
+                                        "description": "Display text for this option (1-5 words).",
+                                    },
+                                    "description": {
+                                        "type": "string",
+                                        "description": "Explanation of this option.",
+                                    },
+                                },
+                                "required": ["label", "description"],
+                            },
+                            "description": "2-4 options. An 'Other' option is always added automatically.",
+                        },
+                        "multiSelect": {
+                            "type": "boolean",
+                            "description": "Allow multiple selections. Default false.",
+                            "default": False,
+                        },
+                    },
+                    "required": ["question", "header", "options"],
+                },
+                "description": "1-4 questions to ask the user.",
+            },
+        },
+        "required": ["questions"],
+    }
+
+    @tool(
+        "ask_user_question",
+        (
+            "Ask the user clarifying questions via interactive Slack UI. "
+            "Use this when you need to clarify requirements, get decisions "
+            "on implementation choices, or gather user preferences. "
+            "Returns the user's answers as JSON."
+        ),
+        _ASK_SCHEMA,
+    )
+    async def ask_user_question(args: dict[str, Any]) -> dict[str, Any]:
+        import json
+        import logging
+
+        from strike.handlers.question_blocks import build_question_blocks
+        from strike.handlers.question_registry import QuestionRegistry
+
+        _log = logging.getLogger("strike.mcp.ask_user_question")
+
+        thread_ts = current_thread_ts.get()
+        slack_ctx = current_slack_context.get()
+
+        if slack_ctx is None:
+            return {
+                "content": [
+                    {
+                        "type": "text",
+                        "text": "Error: No Slack context available. Cannot post questions.",
+                    }
+                ]
+            }
+
+        questions = args.get("questions", [])
+        if not questions:
+            return {
+                "content": [{"type": "text", "text": "Error: No questions provided."}]
+            }
+
+        # Build and post Block Kit message
+        blocks = build_question_blocks(questions, thread_ts)
+        try:
+            resp = await slack_ctx.client.chat_postMessage(
+                channel=slack_ctx.channel,
+                thread_ts=thread_ts,
+                text="I have some questions for you:",
+                blocks=blocks,
+            )
+            message_ts = resp["ts"]
+        except Exception as exc:
+            _log.error("Failed to post question message: %s", exc)
+            return {
+                "content": [
+                    {
+                        "type": "text",
+                        "text": f"Error posting question to Slack: {exc}",
+                    }
+                ]
+            }
+
+        # Register and wait for answer
+        registry = QuestionRegistry.get_instance()
+        registry.register(
+            thread_ts=thread_ts,
+            questions=questions,
+            message_ts=message_ts,
+            channel=slack_ctx.channel,
+        )
+        registry.schedule_reminder(
+            thread_ts=thread_ts,
+            channel=slack_ctx.channel,
+            client=slack_ctx.client,
+        )
+
+        pq = await registry.wait_for_answer(thread_ts, timeout=300)
+
+        if pq is None:
+            # Timeout — update message to show expired
+            try:
+                await slack_ctx.client.chat_update(
+                    channel=slack_ctx.channel,
+                    ts=message_ts,
+                    text="Questions expired (no response).",
+                    blocks=[
+                        {
+                            "type": "section",
+                            "text": {
+                                "type": "mrkdwn",
+                                "text": ":hourglass: *Questions expired* — no response within 5 minutes.",
+                            },
+                        }
+                    ],
+                )
+            except Exception:
+                pass
+            return {
+                "content": [
+                    {
+                        "type": "text",
+                        "text": "The user did not respond within the timeout period. Continue with your best judgment or try a different approach.",
+                    }
+                ]
+            }
+
+        if pq.skipped:
+            return {
+                "content": [
+                    {
+                        "type": "text",
+                        "text": "The user skipped the questions. Continue with your best judgment.",
+                    }
+                ]
+            }
+
+        return {
+            "content": [
+                {"type": "text", "text": json.dumps(pq.answers, indent=2)},
+            ]
+        }
 
     # ── Assemble server ──────────────────────────────────────────────
 
     all_tools = [fn for name, fn in tool_registry.items() if _is_active(name)]
+    # Always-available tools regardless of tool_sets
+    all_tools.append(process_large_result)
+    all_tools.append(ask_user_question)
 
     return create_sdk_mcp_server(
         name="strike-tools",

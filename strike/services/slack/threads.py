@@ -67,11 +67,13 @@ class SlackThreadsMixin:
         if not messages:
             return "Thread is empty."
 
-        # Format all messages
+        # Format all messages (skip file-only uploads)
         formatted = []
         image_files = []
         for msg in messages:
-            formatted.append(await self._format_thread_message(msg))
+            fmt = await self._format_thread_message(msg)
+            if fmt is not None:
+                formatted.append(fmt)
             image_files.extend(_extract_image_files(msg))
 
         # If <= 10 messages, return verbatim
@@ -90,13 +92,15 @@ class SlackThreadsMixin:
 
         return result
 
-    async def _format_thread_message(self, msg: dict) -> str:
-        """Format a single thread message."""
+    async def _format_thread_message(self, msg: dict) -> str | None:
+        """Format a single thread message. Returns None for file-only messages."""
+        text = msg.get("text", "").strip()
+        if not text:
+            return None  # Skip file-only messages
         user_id = msg.get("user", "unknown")
         username = await self._resolve_user(user_id) if user_id != "unknown" else "unknown"
         ts = msg.get("ts", "")
         timestamp = _format_ts(ts)
-        text = msg.get("text", "")
         text = await self._resolve_mentions(text)
         return f"**{username}** ({timestamp}):\n{text}"
 

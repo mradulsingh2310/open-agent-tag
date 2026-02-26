@@ -62,8 +62,29 @@ class AgentSessionManager:
     async def unregister_session(self, thread_ts: str) -> None:
         async with self._lock:
             self._active_tasks.pop(thread_ts, None)
-            self._message_queues.pop(thread_ts, None)
+            # NOTE: _message_queues intentionally NOT cleared here; use clear_queue() explicitly
             self._checkpoints.pop(thread_ts, None)
+
+    async def clear_queue(self, thread_ts: str) -> None:
+        """Explicit queue cleanup after session loop is fully done."""
+        async with self._lock:
+            self._message_queues.pop(thread_ts, None)
+
+    async def update_queued(self, thread_ts: str, msg_ts: str, new_text: str) -> bool:
+        """In-place update of queued message by original ts. Returns True if found."""
+        async with self._lock:
+            for msg in self._message_queues.get(thread_ts, []):
+                if msg.ts == msg_ts:
+                    msg.text = new_text
+                    return True
+            return False
+
+    async def enqueue_priority(self, thread_ts: str, message: QueuedMessage) -> None:
+        """Insert message at front of queue (highest priority)."""
+        async with self._lock:
+            if thread_ts not in self._message_queues:
+                self._message_queues[thread_ts] = []
+            self._message_queues[thread_ts].insert(0, message)
 
 
 def get_session_manager() -> AgentSessionManager:

@@ -11,13 +11,13 @@ import logging
 import time
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator
-from uuid import uuid4
 
 from claude_agent_sdk import ClaudeSDKClient, ClaudeAgentOptions, HookMatcher
 from claude_agent_sdk.types import AssistantMessage, TextBlock, ToolUseBlock
 
 from strike.common.cost import CostTracker
 from strike.common.flags import MessageFlags
+from strike.services.session_store import SessionStore
 
 log = logging.getLogger("strike.sdk_session")
 
@@ -32,14 +32,14 @@ class SDKSession:
     model_override: str | None = None
     last_activity: float = field(default_factory=time.time)
     worktree_path: str | None = None
-    prev_session_id: str | None = None
-    session_id: str = field(default_factory=lambda: str(uuid4()))
+    sdk_session_id: str | None = None
     total_input_tokens: int = 0
     total_output_tokens: int = 0
     round_count: int = 0
     cost_tracker: CostTracker | None = None
     model_pricing: dict[str, dict[str, float]] = field(default_factory=dict)
     loaded_claude_mds: set[str] = field(default_factory=set)
+    can_code: bool = True
 
     def touch(self) -> None:
         """Update last_activity timestamp."""
@@ -65,11 +65,24 @@ class SDKSession:
 class SDKSessionManager:
     """Maps Slack thread_ts to Claude Agent SDK sessions."""
 
-    def __init__(self) -> None:
+    def __init__(self, session_store: SessionStore | None = None) -> None:
         self._sessions: dict[str, SDKSession] = {}
-        self._session_history: dict[str, list[str]] = {}  # thread_ts → [session_ids]
-        self._session_worktrees: dict[str, str] = {}  # session_id → worktree_path
+        self._worktrees: dict[str, str] = {}  # thread_ts → worktree_path
         self._lock = asyncio.Lock()
+        self._store = session_store
+
+    async def _resolve_resume_id(self, thread_ts: str) -> str | None:
+        """Look up the CLI session ID to resume, checking DB if available."""
+        if self._store:
+            record = await self._store.lookup(thread_ts)
+            if record:
+                log.info(
+                    "Resuming session for thread %s from DB (sdk_session_id=%s)",
+                    thread_ts,
+                    record.sdk_session_id,
+                )
+                return record.sdk_session_id
+        return None
 
     async def get_or_create(
         self,
@@ -78,6 +91,7 @@ class SDKSessionManager:
         options_factory: callable,
         cost_tracker: CostTracker | None = None,
         model_pricing: dict[str, dict[str, float]] | None = None,
+        can_code: bool = True,
     ) -> SDKSession:
         """Get existing session or create a new one.
 
@@ -102,12 +116,22 @@ class SDKSessionManager:
 
         # Create new session (or re-create with model switch)
         options = options_factory()
+
         if old_session:
-            options.resume = old_session.session_id
+            # Resume from the CLI's session ID
+            if old_session.sdk_session_id:
+                options.resume = old_session.sdk_session_id
             try:
                 await old_session.client.__aexit__(None, None, None)
             except Exception:
-                log.warning("Error closing old session during model switch", exc_info=True)
+                log.warning(
+                    "Error closing old session during model switch", exc_info=True
+                )
+        else:
+            # Cache miss — check DB for a previous session to resume
+            resume_id = await self._resolve_resume_id(thread_ts)
+            if resume_id:
+                options.resume = resume_id
 
         client = ClaudeSDKClient(options=options)
         await client.__aenter__()
@@ -119,18 +143,18 @@ class SDKSessionManager:
             model_override=flags.model,
             cost_tracker=cost_tracker,
             model_pricing=model_pricing or {},
+            can_code=can_code,
         )
 
         if old_session:
             session.worktree_path = old_session.worktree_path
+            session.sdk_session_id = old_session.sdk_session_id
             session.cost_tracker = old_session.cost_tracker or cost_tracker
             session.loaded_claude_mds = old_session.loaded_claude_mds
             session.total_input_tokens = old_session.total_input_tokens
             session.total_output_tokens = old_session.total_output_tokens
             session.round_count = old_session.round_count
             session.model_pricing = old_session.model_pricing
-            if old_session.worktree_path:
-                self._session_worktrees[session.session_id] = old_session.worktree_path
 
         async with self._lock:
             if thread_ts in self._sessions:
@@ -141,42 +165,30 @@ class SDKSessionManager:
                 return existing
 
             self._sessions[thread_ts] = session
-            self._track_session(thread_ts, session)
             log.info(
-                "Created %s SDK session %s for thread %s",
+                "Created %s SDK session for thread %s",
                 "model-switched" if old_session else "new",
-                session.session_id,
                 thread_ts,
             )
             return session
 
-    def _track_session(self, thread_ts: str, session: SDKSession) -> None:
-        """Record a session in the thread history (call under lock)."""
-        if thread_ts not in self._session_history:
-            self._session_history[thread_ts] = []
-        self._session_history[thread_ts].append(session.session_id)
-
-    def record_worktree(self, session_id: str, worktree_path: str) -> None:
-        """Store a session_id → worktree_path mapping."""
-        self._session_worktrees[session_id] = worktree_path
+    def record_worktree(self, thread_ts: str, worktree_path: str) -> None:
+        """Store thread_ts → worktree_path mapping."""
+        self._worktrees[thread_ts] = worktree_path
 
     def get_worktree_for_thread(self, thread_ts: str) -> str | None:
-        """Find the most recent worktree path for any session in this thread."""
-        session_ids = self._session_history.get(thread_ts, [])
-        for sid in reversed(session_ids):
-            wt = self._session_worktrees.get(sid)
-            if wt:
-                return wt
-        return None
+        """Find the worktree path for this thread."""
+        return self._worktrees.get(thread_ts)
 
     async def create_fresh_session(
         self,
         thread_ts: str,
         flags: MessageFlags,
         options_factory: callable,
-        prev_session_id: str | None = None,
+        is_proceed: bool = False,
         cost_tracker: CostTracker | None = None,
         model_pricing: dict[str, dict[str, float]] | None = None,
+        can_code: bool = True,
     ) -> SDKSession:
         """Always create a new session, destroying any existing one for this thread."""
         # Destroy existing session first
@@ -191,18 +203,15 @@ class SDKSessionManager:
             client=client,
             plan_mode=flags.plan_mode,
             model_override=flags.model,
-            prev_session_id=prev_session_id,
             cost_tracker=cost_tracker,
             model_pricing=model_pricing or {},
+            can_code=can_code,
         )
 
         async with self._lock:
             self._sessions[thread_ts] = session
-            self._track_session(thread_ts, session)
 
-        log.info(
-            "Created fresh SDK session %s for thread %s", session.session_id, thread_ts
-        )
+        log.info("Created fresh SDK session for thread %s", thread_ts)
         return session
 
     async def send_message(
@@ -221,6 +230,13 @@ class SDKSessionManager:
         await session.client.query(message)
         async for msg in session.client.receive_response():
             yield msg
+
+    async def evict_dead(self, thread_ts: str) -> None:
+        """Remove a session whose subprocess has died (no graceful close)."""
+        async with self._lock:
+            session = self._sessions.pop(thread_ts, None)
+        if session:
+            log.warning("Evicted dead session for thread %s", thread_ts)
 
     async def cancel(self, thread_ts: str) -> None:
         """Cancel and remove a session."""

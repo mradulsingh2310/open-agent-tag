@@ -92,6 +92,54 @@ def build_plan_mode_guard(
     return guard
 
 
+_BLOCKED_FOR_NON_ENGINEERS: set[str] = {
+    "Write",
+    "Edit",
+    "Bash",
+    "mcp__strike__create_worktree",
+    "mcp__strike__commit_and_pr",
+}
+
+
+def build_team_auth_guard(
+    session_holder: list[SDKSession | None],
+) -> Callable:
+    """Return a PreToolUse hook that blocks coding tools for non-engineers.
+
+    The hook reads session metadata to determine if the user is authorized.
+    """
+
+    async def guard(
+        input_data: HookInput,
+        tool_use_id: str | None,
+        context: HookContext,
+    ) -> HookJSONOutput:
+        session = session_holder[0]
+        if session is None:
+            return {}
+
+        can_code = getattr(session, "can_code", True)
+        if can_code:
+            return {}
+
+        tool_name = input_data.get("tool_name", "")
+        if tool_name in _BLOCKED_FOR_NON_ENGINEERS:
+            return {
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": (
+                        "You don't have permission to use this tool. "
+                        "Coding features are restricted to the engineering team. "
+                        "Contact Galen to get added to @dept-engineering."
+                    ),
+                }
+            }
+        return {}
+
+    return guard
+
+
 def build_aws_safety_hook() -> Callable:
     """Return a PreToolUse hook that blocks all AWS CLI commands."""
 
@@ -237,6 +285,7 @@ _TOOL_STATUS_MAP: dict[str, Callable[[dict[str, Any]], str]] = {
     "read_pr_file": lambda inp: f"Reading {inp.get('path', '')} from PR #{inp.get('pr_number', '')}...",
     "create_worktree": lambda inp: f"Setting up workspace for {inp.get('repo', '')}...",
     "commit_and_pr": lambda _: "Creating pull request...",
+    "ask_user_question": lambda _: "Waiting for your answer...",
 }
 
 
@@ -404,12 +453,53 @@ def build_claude_md_loader(
     return loader
 
 
+def build_stream_task_complete_hook() -> Callable:
+    """Return a PostToolUse hook that updates streaming timeline cards on tool completion.
+
+    Reads the active StreamSession from current_stream ContextVar.
+    No-op when no stream is active.
+    """
+
+    async def stream_task_complete(
+        input_data: HookInput,
+        tool_use_id: str | None,
+        context: HookContext,
+    ) -> HookJSONOutput:
+        if not tool_use_id:
+            return {}
+
+        from strike.handlers.stream_manager import current_stream
+
+        stream = current_stream.get(None)
+        if stream is None or not stream.is_active:
+            return {}
+
+        tool_name = input_data.get("tool_name", "")
+        tool_input = input_data.get("tool_input", {})
+        tool_response = input_data.get("tool_response")
+
+        title = format_tool_status(tool_name, tool_input)
+        status = "complete"
+        if tool_response is not None and str(tool_response).startswith("Error:"):
+            status = "error"
+
+        await stream.append_task(
+            task_id=tool_use_id,
+            title=title,
+            status=status,
+        )
+        return {}
+
+    return stream_task_complete
+
+
 def build_hooks(
     set_status: Callable[[str], Awaitable[None]] | None = None,
     session_holder: list[SDKSession | None] | None = None,
     start_time: float | None = None,
     lsp_enabled: bool = False,
     repo_manager: "RepoManager | None" = None,
+    can_code: bool = True,
 ) -> dict[str, list[HookMatcher]]:
     """Build the hooks dict for ClaudeAgentOptions.
 
@@ -424,6 +514,7 @@ def build_hooks(
                      when Edit/Write is used without prior LSP lookup.
         repo_manager: Optional RepoManager for loading CLAUDE.md files on
                       first repo access via search_code/read_file/list_files.
+        can_code: Whether the user is authorized to use coding tools.
     """
     hooks: dict[str, list[HookMatcher]] = {}
 
@@ -450,6 +541,10 @@ def build_hooks(
     if session_holder is not None:
         pre_tool_hooks.append(build_plan_mode_guard(session_holder))
 
+    # Add team authorization guard for non-engineers
+    if session_holder is not None and not can_code:
+        pre_tool_hooks.append(build_team_auth_guard(session_holder))
+
     pre_tool_hooks.append(build_aws_safety_hook())
     pre_tool_hooks.append(build_runtime_exec_guard())
 
@@ -460,6 +555,7 @@ def build_hooks(
         hooks["PreToolUse"] = [HookMatcher(hooks=pre_tool_hooks)]
 
     post_tool_hooks: list[Callable] = [build_tool_logging_hook()]
+    post_tool_hooks.append(build_stream_task_complete_hook())
 
     if session_holder is not None and repo_manager is not None:
         post_tool_hooks.append(build_claude_md_loader(session_holder, repo_manager))

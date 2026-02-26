@@ -43,9 +43,9 @@ class TestSettingsDefaults:
         settings = _make_minimal_settings()
         assert settings.proxy_port == 8082
 
-    def test_default_proxy_model_defaults_to_glm5(self):
+    def test_default_proxy_model(self):
         settings = _make_minimal_settings()
-        assert settings.default_proxy_model == "z-ai/glm5"
+        assert settings.default_proxy_model == "moonshotai/kimi-k2.5"
 
     def test_nvidia_api_key_can_be_overridden(self):
         settings = _make_minimal_settings(nvidia_api_key="nvapi-test-key")
@@ -61,8 +61,32 @@ class TestSettingsDefaults:
 
     def test_claude_model_default(self):
         settings = _make_minimal_settings()
-        assert settings.claude_model == "z-ai/glm5"
+        assert settings.claude_model == "claude-haiku-4-5-20251001"
 
     def test_sandbox_enabled_default(self):
         settings = _make_minimal_settings()
         assert settings.sandbox_enabled is True
+
+    def test_jam_api_key_defaults_to_empty(self):
+        settings = _make_minimal_settings()
+        assert settings.jam_api_key == ""
+
+    def test_grafana_url_defaults_to_empty(self):
+        settings = _make_minimal_settings()
+        assert settings.grafana_url == ""
+
+    def test_grafana_token_defaults_to_empty(self):
+        settings = _make_minimal_settings()
+        assert settings.grafana_token == ""
+
+    def test_bug_report_channel_id_defaults_to_empty(self):
+        settings = _make_minimal_settings()
+        assert settings.bug_report_channel_id == ""
+
+    def test_jam_api_key_can_be_overridden(self):
+        settings = _make_minimal_settings(jam_api_key="jam-key-123")
+        assert settings.jam_api_key == "jam-key-123"
+
+    def test_bug_report_channel_id_can_be_overridden(self):
+        settings = _make_minimal_settings(bug_report_channel_id="C12345")
+        assert settings.bug_report_channel_id == "C12345"

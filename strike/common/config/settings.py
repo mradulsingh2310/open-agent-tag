@@ -96,7 +96,18 @@ class Settings:
 
     # Sandbox
     sandbox_enabled: bool = True
-    sandbox_excluded_commands: list[str] = field(default_factory=lambda: ["git", "gh", "mvn", "poetry", "buf", "java", "javac", "pytest"])
+    sandbox_excluded_commands: list[str] = field(
+        default_factory=lambda: [
+            "git",
+            "gh",
+            "mvn",
+            "poetry",
+            "buf",
+            "java",
+            "javac",
+            "pytest",
+        ]
+    )
 
     # LSP plugins — each entry is a local plugin directory containing .lsp.json
     lsp_plugin_dirs: list[str] = field(default_factory=list)
@@ -112,6 +123,23 @@ class Settings:
     slack_user_token: str = ""
     slack_channels: list = field(default_factory=list)
     slack_context_settings: dict = field(default_factory=dict)
+
+    # Persistent session store
+    session_db_path: str = ""  # Default: ~/.strike/sessions.db
+    session_ttl_days: int = 30
+
+    # Team authorization for coding features
+    allowed_coding_usergroup_id: str = ""
+
+    # Jam.dev
+    jam_api_key: str = ""
+
+    # Grafana
+    grafana_url: str = ""
+    grafana_token: str = ""
+
+    # Bug automation
+    bug_report_channel_id: str = ""
 
 
 def _require_env(key: str) -> str:
@@ -192,18 +220,44 @@ def load_config() -> Settings:
             "max_image_bytes": slack_ctx_settings.max_image_bytes,
         },
         claude_model=yaml_settings.get("claude_model", DEFAULT_MODEL),
-        claude_vision_model=yaml_settings.get("claude_vision_model", DEFAULT_VISION_MODEL),
+        claude_vision_model=yaml_settings.get(
+            "claude_vision_model", DEFAULT_VISION_MODEL
+        ),
         max_tool_rounds=yaml_settings.get("max_tool_rounds", 30),
         sync_interval_seconds=yaml_settings.get("sync_interval_seconds", 900),
         stale_threshold_seconds=yaml_settings.get("stale_threshold_seconds", 300),
         model_pricing=yaml_settings.get("model_pricing", {}),
         webhook_secret=os.getenv("STRIKE_WEBHOOK_SECRET", ""),
+        allowed_coding_usergroup_id=os.getenv("ALLOWED_CODING_USERGROUP_ID", ""),
         changelog_model=yaml_settings.get("changelog_model", DEFAULT_CHANGELOG_MODEL),
-        changelog_triage_model=yaml_settings.get("changelog_triage_model", DEFAULT_CHANGELOG_TRIAGE_MODEL),
+        changelog_triage_model=yaml_settings.get(
+            "changelog_triage_model", DEFAULT_CHANGELOG_TRIAGE_MODEL
+        ),
         changelog_max_tool_rounds=yaml_settings.get("changelog_max_tool_rounds", 15),
-        confluence_changelog_parent_id=yaml_settings.get("confluence_changelog_parent_id", ""),
+        confluence_changelog_parent_id=yaml_settings.get(
+            "confluence_changelog_parent_id", ""
+        ),
         sandbox_enabled=yaml_settings.get("sandbox_enabled", True),
-        sandbox_excluded_commands=yaml_settings.get("sandbox_excluded_commands", ["git", "gh", "mvn", "pnpm", "poetry", "buf", "java", "javac", "node", "npx", "pytest"]),
+        sandbox_excluded_commands=yaml_settings.get(
+            "sandbox_excluded_commands",
+            [
+                "git",
+                "gh",
+                "mvn",
+                "pnpm",
+                "poetry",
+                "buf",
+                "java",
+                "javac",
+                "node",
+                "npx",
+                "pytest",
+            ],
+        ),
         lsp_plugin_dirs=yaml_settings.get("lsp_plugin_dirs", []),
         lsp_enabled=yaml_settings.get("lsp_enabled", True),
+        jam_api_key=os.getenv("JAM_API_KEY", ""),
+        grafana_url=os.getenv("GRAFANA_URL", ""),
+        grafana_token=os.getenv("GRAFANA_TOKEN", ""),
+        bug_report_channel_id=os.getenv("BUG_REPORT_CHANNEL_ID", ""),
     )

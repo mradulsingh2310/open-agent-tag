@@ -114,10 +114,10 @@ class TestHandleQuery:
         assert "Ask me a question" in say.call_args.kwargs["text"]
         client.chat_postMessage.assert_not_awaited()
 
-    @patch("strike.handlers.slack.run_agent_session", new_callable=AsyncMock)
+    @patch("strike.handlers.slack._run_session_loop", new_callable=AsyncMock)
     @patch("strike.handlers.slack._sdk_manager")
     @patch("strike.handlers.slack._mcp_server")
-    async def test_normal_query(self, mock_mcp, mock_sdk, mock_run_agent):
+    async def test_normal_query(self, mock_mcp, mock_sdk, mock_run_loop):
         say, client, config, dispatcher = _make_mocks()
 
         mock_sdk.get_session.return_value = None
@@ -134,13 +134,17 @@ class TestHandleQuery:
             dispatcher=dispatcher,
         )
 
-        mock_run_agent.assert_called_once()
+        # _handle_query creates an asyncio.Task wrapping _run_session_loop;
+        # give it a tick to start.
+        import asyncio
+        await asyncio.sleep(0)
+        mock_run_loop.assert_called_once()
 
-    @patch("strike.handlers.slack.run_agent_session", new_callable=AsyncMock)
+    @patch("strike.handlers.slack._run_session_loop", new_callable=AsyncMock)
     @patch("strike.handlers.slack._sdk_manager")
     @patch("strike.handlers.slack._mcp_server")
     async def test_thread_followup_builds_context(
-        self, mock_mcp, mock_sdk, mock_run_agent
+        self, mock_mcp, mock_sdk, mock_run_loop
     ):
         say, client, config, dispatcher = _make_mocks()
         client.conversations_replies.return_value = {
@@ -165,8 +169,10 @@ class TestHandleQuery:
             dispatcher=dispatcher,
         )
 
-        mock_run_agent.assert_called_once()
-        call_kwargs = mock_run_agent.call_args.kwargs
+        import asyncio
+        await asyncio.sleep(0)
+        mock_run_loop.assert_called_once()
+        call_kwargs = mock_run_loop.call_args.kwargs
         assert call_kwargs["thread_ts"] == "1.0"
 
     @patch("strike.handlers.slack.run_agent_session", new_callable=AsyncMock)

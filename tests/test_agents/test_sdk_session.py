@@ -246,7 +246,7 @@ class TestSDKSessionManager:
         async def mock_receive():
             yield AssistantMessage(
                 content=[TextBlock(text="Hello response")],
-                model="claude-sonnet-4-5-20250929",
+                model="claude-sonnet-4-6",
             )
 
         mock_client.receive_response = mock_receive
@@ -445,13 +445,13 @@ class TestSDKSessionManagerIntegration:
         async def mock_receive_1():
             yield AssistantMessage(
                 content=[TextBlock(text="Response 1")],
-                model="claude-sonnet-4-5-20250929",
+                model="claude-sonnet-4-6",
             )
 
         async def mock_receive_2():
             yield AssistantMessage(
                 content=[TextBlock(text="Response 2")],
-                model="claude-sonnet-4-5-20250929",
+                model="claude-sonnet-4-6",
             )
 
         mock_client.receive_response = mock_receive_1
@@ -640,7 +640,7 @@ class TestModelSwitching:
             tracker = CostTracker("carry_test")
             session_v1.cost_tracker = tracker
             session_v1.loaded_claude_mds = {"repo_a/CLAUDE.md", "repo_b/CLAUDE.md"}
-            session_v1.model_pricing = {"claude-sonnet-4-5-20250929": {"input": 3.0, "output": 15.0}}
+            session_v1.model_pricing = {"claude-sonnet-4-6": {"input": 3.0, "output": 15.0}}
 
             flags_v2 = MessageFlags(model="opus")
             session_v2 = await manager.get_or_create(
@@ -655,7 +655,7 @@ class TestModelSwitching:
         assert session_v2.round_count == 3
         assert session_v2.cost_tracker is tracker
         assert session_v2.loaded_claude_mds == {"repo_a/CLAUDE.md", "repo_b/CLAUDE.md"}
-        assert session_v2.model_pricing == {"claude-sonnet-4-5-20250929": {"input": 3.0, "output": 15.0}}
+        assert session_v2.model_pricing == {"claude-sonnet-4-6": {"input": 3.0, "output": 15.0}}
 
         await manager.cancel("thread_carry")
 
@@ -719,7 +719,7 @@ class TestModelSwitching:
     @pytest.mark.asyncio
     async def test_model_switch_sets_resume_on_options(self, manager):
         """The new session's options should have resume set to the old
-        session's session_id for conversation continuity."""
+        session's sdk_session_id for conversation continuity."""
         old_client = self._make_mock_client()
         new_client = self._make_mock_client()
 
@@ -740,7 +740,8 @@ class TestModelSwitching:
                 flags_v1,
                 capturing_factory,
             )
-            old_session_id = session_v1.session_id
+            # Simulate CLI returning a session ID
+            session_v1.sdk_session_id = "cli-session-for-resume"
 
             await manager.get_or_create(
                 "thread_resume",
@@ -748,8 +749,8 @@ class TestModelSwitching:
                 capturing_factory,
             )
 
-        # The second options object should have resume set
+        # The second options object should have resume set to the CLI's session ID
         assert len(captured_options) == 2
-        assert captured_options[1].resume == old_session_id
+        assert captured_options[1].resume == "cli-session-for-resume"
 
         await manager.cancel("thread_resume")

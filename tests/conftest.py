@@ -22,7 +22,7 @@ def make_release_notes_generator():
         config = MagicMock()
         config.repos = []
         config.anthropic_api_key = "test-key"
-        config.changelog_model = "claude-sonnet-4-5-20250929"
+        config.changelog_model = "claude-sonnet-4-6"
         config.changelog_triage_model = "claude-haiku-4-5-20251001"
         config.changelog_max_tool_rounds = 15
         config.confluence_base_url = "https://test.atlassian.net/wiki"
@@ -65,7 +65,7 @@ def make_repo_with_apps():
         config = MagicMock()
         config.repos = []
         config.anthropic_api_key = "test-key"
-        config.changelog_model = "claude-sonnet-4-5-20250929"
+        config.changelog_model = "claude-sonnet-4-6"
         config.changelog_triage_model = "claude-haiku-4-5-20251001"
         config.changelog_max_tool_rounds = 15
         config.confluence_base_url = "https://test.atlassian.net/wiki"
@@ -107,7 +107,7 @@ def model_pricing():
     """Standard model pricing for tests."""
     return {
         "claude-haiku-4-5-20251001": {"input": 1.0, "output": 5.0},
-        "claude-sonnet-4-5-20250929": {"input": 3.0, "output": 15.0},
+        "claude-sonnet-4-6": {"input": 3.0, "output": 15.0},
     }
 
 

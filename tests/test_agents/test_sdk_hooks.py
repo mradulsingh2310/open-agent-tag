@@ -17,11 +17,14 @@ from strike.agents.sdk_hooks import (
     _LSP_GATED_TOOLS,
     _LSP_QUALIFYING_OPS,
     _TOOL_STATUS_MAP,
+    _BLOCKED_FOR_NON_ENGINEERS,
     build_plan_mode_guard,
     build_slack_status_hook,
     build_aws_safety_hook,
     build_runtime_exec_guard,
     build_lsp_enforcement_hook,
+    build_team_auth_guard,
+    build_stream_task_complete_hook,
     build_hooks,
     format_tool_status,
 )
@@ -471,7 +474,9 @@ class TestBuildHooks:
 
         assert "PreToolUse" in result
         assert len(result["PreToolUse"]) == 1
-        assert len(result["PreToolUse"][0].hooks) == 3  # status + aws_safety + runtime_exec
+        assert (
+            len(result["PreToolUse"][0].hooks) == 3
+        )  # status + aws_safety + runtime_exec
 
     def test_creates_pre_tool_hook_with_session_holder(self):
         session_holder = [None]
@@ -479,7 +484,9 @@ class TestBuildHooks:
 
         assert "PreToolUse" in result
         assert len(result["PreToolUse"]) == 1
-        assert len(result["PreToolUse"][0].hooks) == 4  # touch + plan_guard + aws_safety + runtime_exec
+        assert (
+            len(result["PreToolUse"][0].hooks) == 4
+        )  # touch + plan_guard + aws_safety + runtime_exec
 
     def test_creates_all_hooks(self):
         set_status = AsyncMock()
@@ -488,7 +495,9 @@ class TestBuildHooks:
 
         assert "PreToolUse" in result
         assert len(result["PreToolUse"]) == 1
-        assert len(result["PreToolUse"][0].hooks) == 5  # touch + status + plan_guard + aws_safety + runtime_exec
+        assert (
+            len(result["PreToolUse"][0].hooks) == 5
+        )  # touch + status + plan_guard + aws_safety + runtime_exec
 
     def test_hooks_are_hook_matchers(self):
         set_status = AsyncMock()
@@ -649,8 +658,12 @@ class TestBuildRuntimeExecGuard:
     async def test_blocks_mvn_exec_plugin(self):
         hook = build_runtime_exec_guard()
         result = await hook(
-            {"tool_name": "Bash", "tool_input": {"command": "mvn exec:java -Dexec.mainClass=com.Main"}},
-            "tool_id", MagicMock(),
+            {
+                "tool_name": "Bash",
+                "tool_input": {"command": "mvn exec:java -Dexec.mainClass=com.Main"},
+            },
+            "tool_id",
+            MagicMock(),
         )
         assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
 
@@ -659,7 +672,8 @@ class TestBuildRuntimeExecGuard:
         hook = build_runtime_exec_guard()
         result = await hook(
             {"tool_name": "Bash", "tool_input": {"command": "mvn spring-boot:run"}},
-            "tool_id", MagicMock(),
+            "tool_id",
+            MagicMock(),
         )
         assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
 
@@ -668,7 +682,8 @@ class TestBuildRuntimeExecGuard:
         hook = build_runtime_exec_guard()
         result = await hook(
             {"tool_name": "Bash", "tool_input": {"command": "mvn compile"}},
-            "tool_id", MagicMock(),
+            "tool_id",
+            MagicMock(),
         )
         assert result == {}
 
@@ -677,7 +692,8 @@ class TestBuildRuntimeExecGuard:
         hook = build_runtime_exec_guard()
         result = await hook(
             {"tool_name": "Bash", "tool_input": {"command": "mvn test"}},
-            "tool_id", MagicMock(),
+            "tool_id",
+            MagicMock(),
         )
         assert result == {}
 
@@ -685,8 +701,12 @@ class TestBuildRuntimeExecGuard:
     async def test_allows_mvn_package(self):
         hook = build_runtime_exec_guard()
         result = await hook(
-            {"tool_name": "Bash", "tool_input": {"command": "mvn clean package -DskipTests"}},
-            "tool_id", MagicMock(),
+            {
+                "tool_name": "Bash",
+                "tool_input": {"command": "mvn clean package -DskipTests"},
+            },
+            "tool_id",
+            MagicMock(),
         )
         assert result == {}
 
@@ -695,7 +715,8 @@ class TestBuildRuntimeExecGuard:
         hook = build_runtime_exec_guard()
         result = await hook(
             {"tool_name": "Bash", "tool_input": {"command": "python script.py"}},
-            "tool_id", MagicMock(),
+            "tool_id",
+            MagicMock(),
         )
         assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
 
@@ -703,8 +724,12 @@ class TestBuildRuntimeExecGuard:
     async def test_blocks_python3_direct(self):
         hook = build_runtime_exec_guard()
         result = await hook(
-            {"tool_name": "Bash", "tool_input": {"command": "python3 -c 'import os; print(os.environ)'"}},
-            "tool_id", MagicMock(),
+            {
+                "tool_name": "Bash",
+                "tool_input": {"command": "python3 -c 'import os; print(os.environ)'"},
+            },
+            "tool_id",
+            MagicMock(),
         )
         assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
 
@@ -712,8 +737,12 @@ class TestBuildRuntimeExecGuard:
     async def test_blocks_poetry_run_python(self):
         hook = build_runtime_exec_guard()
         result = await hook(
-            {"tool_name": "Bash", "tool_input": {"command": "poetry run python script.py"}},
-            "tool_id", MagicMock(),
+            {
+                "tool_name": "Bash",
+                "tool_input": {"command": "poetry run python script.py"},
+            },
+            "tool_id",
+            MagicMock(),
         )
         assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
 
@@ -721,8 +750,12 @@ class TestBuildRuntimeExecGuard:
     async def test_allows_poetry_run_pytest(self):
         hook = build_runtime_exec_guard()
         result = await hook(
-            {"tool_name": "Bash", "tool_input": {"command": "poetry run pytest tests/"}},
-            "tool_id", MagicMock(),
+            {
+                "tool_name": "Bash",
+                "tool_input": {"command": "poetry run pytest tests/"},
+            },
+            "tool_id",
+            MagicMock(),
         )
         assert result == {}
 
@@ -731,7 +764,8 @@ class TestBuildRuntimeExecGuard:
         hook = build_runtime_exec_guard()
         result = await hook(
             {"tool_name": "Bash", "tool_input": {"command": "poetry install"}},
-            "tool_id", MagicMock(),
+            "tool_id",
+            MagicMock(),
         )
         assert result == {}
 
@@ -740,7 +774,8 @@ class TestBuildRuntimeExecGuard:
         hook = build_runtime_exec_guard()
         result = await hook(
             {"tool_name": "Bash", "tool_input": {"command": "pytest tests/ -v"}},
-            "tool_id", MagicMock(),
+            "tool_id",
+            MagicMock(),
         )
         assert result == {}
 
@@ -748,8 +783,12 @@ class TestBuildRuntimeExecGuard:
     async def test_blocks_chained_python(self):
         hook = build_runtime_exec_guard()
         result = await hook(
-            {"tool_name": "Bash", "tool_input": {"command": "cd /work && python main.py"}},
-            "tool_id", MagicMock(),
+            {
+                "tool_name": "Bash",
+                "tool_input": {"command": "cd /work && python main.py"},
+            },
+            "tool_id",
+            MagicMock(),
         )
         assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
 
@@ -758,7 +797,8 @@ class TestBuildRuntimeExecGuard:
         hook = build_runtime_exec_guard()
         result = await hook(
             {"tool_name": "Write", "tool_input": {"file_path": "/tmp/test.py"}},
-            "tool_id", MagicMock(),
+            "tool_id",
+            MagicMock(),
         )
         assert result == {}
 
@@ -767,7 +807,8 @@ class TestBuildRuntimeExecGuard:
         hook = build_runtime_exec_guard()
         result = await hook(
             {"tool_name": "Bash", "tool_input": {"command": "buf lint"}},
-            "tool_id", MagicMock(),
+            "tool_id",
+            MagicMock(),
         )
         assert result == {}
 
@@ -776,7 +817,8 @@ class TestBuildRuntimeExecGuard:
         hook = build_runtime_exec_guard()
         result = await hook(
             {"tool_name": "Bash", "tool_input": {"command": "git status"}},
-            "tool_id", MagicMock(),
+            "tool_id",
+            MagicMock(),
         )
         assert result == {}
 
@@ -838,7 +880,9 @@ class TestHooksIntegration:
 
         assert "PreToolUse" in hooks
         assert len(hooks["PreToolUse"]) == 1
-        assert len(hooks["PreToolUse"][0].hooks) == 5  # touch + status + plan_guard + aws_safety + runtime_exec
+        assert (
+            len(hooks["PreToolUse"][0].hooks) == 5
+        )  # touch + status + plan_guard + aws_safety + runtime_exec
 
     @pytest.mark.asyncio
     async def test_multiple_tool_calls_in_plan_mode(self):
@@ -1039,3 +1083,383 @@ class TestLspConstants:
         assert "goToDefinition" in _LSP_QUALIFYING_OPS
         assert "findReferences" in _LSP_QUALIFYING_OPS
         assert "hover" in _LSP_QUALIFYING_OPS
+
+
+class TestBlockedForNonEngineers:
+    """Tests for the blocked tools for non-engineers constant."""
+
+    def test_blocked_tools_is_set(self):
+        assert isinstance(_BLOCKED_FOR_NON_ENGINEERS, set)
+
+    def test_write_blocked(self):
+        assert "Write" in _BLOCKED_FOR_NON_ENGINEERS
+
+    def test_edit_blocked(self):
+        assert "Edit" in _BLOCKED_FOR_NON_ENGINEERS
+
+    def test_bash_blocked(self):
+        assert "Bash" in _BLOCKED_FOR_NON_ENGINEERS
+
+    def test_mcp_worktree_blocked(self):
+        assert "mcp__strike__create_worktree" in _BLOCKED_FOR_NON_ENGINEERS
+
+    def test_mcp_commit_and_pr_blocked(self):
+        assert "mcp__strike__commit_and_pr" in _BLOCKED_FOR_NON_ENGINEERS
+
+
+class TestBuildTeamAuthGuard:
+    """Tests for build_team_auth_guard hook."""
+
+    @pytest.mark.asyncio
+    async def test_allows_when_can_code_is_true(self):
+        session = MagicMock()
+        session.can_code = True
+        session_holder = [session]
+
+        guard = build_team_auth_guard(session_holder)
+
+        result = await guard(
+            {"tool_name": "Write"},
+            "tool_id_123",
+            MagicMock(),
+        )
+
+        assert result == {}
+
+    @pytest.mark.asyncio
+    async def test_allows_when_session_is_none(self):
+        session_holder = [None]
+
+        guard = build_team_auth_guard(session_holder)
+
+        result = await guard(
+            {"tool_name": "Write"},
+            "tool_id_123",
+            MagicMock(),
+        )
+
+        assert result == {}
+
+    @pytest.mark.asyncio
+    async def test_blocks_write_when_can_code_false(self):
+        session = MagicMock()
+        session.can_code = False
+        session_holder = [session]
+
+        guard = build_team_auth_guard(session_holder)
+
+        result = await guard(
+            {"tool_name": "Write"},
+            "tool_id_123",
+            MagicMock(),
+        )
+
+        assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
+        assert (
+            "engineering team"
+            in result["hookSpecificOutput"]["permissionDecisionReason"]
+        )
+        assert "Galen" in result["hookSpecificOutput"]["permissionDecisionReason"]
+
+    @pytest.mark.asyncio
+    async def test_blocks_edit_when_can_code_false(self):
+        session = MagicMock()
+        session.can_code = False
+        session_holder = [session]
+
+        guard = build_team_auth_guard(session_holder)
+
+        result = await guard(
+            {"tool_name": "Edit"},
+            "tool_id_123",
+            MagicMock(),
+        )
+
+        assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+    @pytest.mark.asyncio
+    async def test_blocks_bash_when_can_code_false(self):
+        session = MagicMock()
+        session.can_code = False
+        session_holder = [session]
+
+        guard = build_team_auth_guard(session_holder)
+
+        result = await guard(
+            {"tool_name": "Bash"},
+            "tool_id_123",
+            MagicMock(),
+        )
+
+        assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+    @pytest.mark.asyncio
+    async def test_blocks_create_worktree_when_can_code_false(self):
+        session = MagicMock()
+        session.can_code = False
+        session_holder = [session]
+
+        guard = build_team_auth_guard(session_holder)
+
+        result = await guard(
+            {"tool_name": "mcp__strike__create_worktree"},
+            "tool_id_123",
+            MagicMock(),
+        )
+
+        assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+    @pytest.mark.asyncio
+    async def test_blocks_commit_and_pr_when_can_code_false(self):
+        session = MagicMock()
+        session.can_code = False
+        session_holder = [session]
+
+        guard = build_team_auth_guard(session_holder)
+
+        result = await guard(
+            {"tool_name": "mcp__strike__commit_and_pr"},
+            "tool_id_123",
+            MagicMock(),
+        )
+
+        assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+    @pytest.mark.asyncio
+    async def test_allows_read_when_can_code_false(self):
+        session = MagicMock()
+        session.can_code = False
+        session_holder = [session]
+
+        guard = build_team_auth_guard(session_holder)
+
+        result = await guard(
+            {"tool_name": "Read"},
+            "tool_id_123",
+            MagicMock(),
+        )
+
+        assert result == {}
+
+    @pytest.mark.asyncio
+    async def test_allows_glob_when_can_code_false(self):
+        session = MagicMock()
+        session.can_code = False
+        session_holder = [session]
+
+        guard = build_team_auth_guard(session_holder)
+
+        result = await guard(
+            {"tool_name": "Glob"},
+            "tool_id_123",
+            MagicMock(),
+        )
+
+        assert result == {}
+
+    @pytest.mark.asyncio
+    async def test_allows_grep_when_can_code_false(self):
+        session = MagicMock()
+        session.can_code = False
+        session_holder = [session]
+
+        guard = build_team_auth_guard(session_holder)
+
+        result = await guard(
+            {"tool_name": "Grep"},
+            "tool_id_123",
+            MagicMock(),
+        )
+
+        assert result == {}
+
+    @pytest.mark.asyncio
+    async def test_allows_search_code_when_can_code_false(self):
+        session = MagicMock()
+        session.can_code = False
+        session_holder = [session]
+
+        guard = build_team_auth_guard(session_holder)
+
+        result = await guard(
+            {"tool_name": "mcp__strike__search_code"},
+            "tool_id_123",
+            MagicMock(),
+        )
+
+        assert result == {}
+
+    @pytest.mark.asyncio
+    async def test_allows_task_when_can_code_false(self):
+        session = MagicMock()
+        session.can_code = False
+        session_holder = [session]
+
+        guard = build_team_auth_guard(session_holder)
+
+        result = await guard(
+            {"tool_name": "Task"},
+            "tool_id_123",
+            MagicMock(),
+        )
+
+        assert result == {}
+
+    @pytest.mark.asyncio
+    async def test_respects_can_code_toggle(self):
+        session = MagicMock()
+        session.can_code = False
+        session_holder = [session]
+
+        guard = build_team_auth_guard(session_holder)
+
+        result1 = await guard(
+            {"tool_name": "Write"},
+            "tool_id_123",
+            MagicMock(),
+        )
+        assert result1["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+        session.can_code = True
+        result2 = await guard(
+            {"tool_name": "Write"},
+            "tool_id_123",
+            MagicMock(),
+        )
+        assert result2 == {}
+
+
+class TestBuildHooksWithCanCode:
+    """Tests for build_hooks with can_code parameter."""
+
+    def test_can_code_true_does_not_add_team_guard(self):
+        session_holder = [None]
+        result = build_hooks(session_holder=session_holder, can_code=True)
+
+        assert "PreToolUse" in result
+        # touch + plan_guard + aws_safety + runtime_exec = 4 (no team auth guard)
+        hooks_count = len(result["PreToolUse"][0].hooks)
+        assert hooks_count == 4
+
+    def test_can_code_false_adds_team_guard(self):
+        session_holder = [None]
+        result = build_hooks(session_holder=session_holder, can_code=False)
+
+        assert "PreToolUse" in result
+        # touch + plan_guard + team_auth + aws_safety + runtime_exec = 5
+        hooks_count = len(result["PreToolUse"][0].hooks)
+        assert hooks_count == 5
+
+    def test_can_code_defaults_to_true(self):
+        session_holder = [None]
+        result = build_hooks(session_holder=session_holder)
+
+        assert "PreToolUse" in result
+        # Default can_code=True, so no team auth guard
+        hooks_count = len(result["PreToolUse"][0].hooks)
+        assert hooks_count == 4
+
+    def test_stream_task_complete_hook_always_registered(self):
+        """The stream task complete hook is always in PostToolUse hooks."""
+        result = build_hooks()
+        assert "PostToolUse" in result
+        # logging + stream_task_complete = 2
+        assert len(result["PostToolUse"][0].hooks) == 2
+
+
+class TestStreamTaskCompleteHook:
+    """Tests for build_stream_task_complete_hook."""
+
+    @pytest.mark.asyncio
+    async def test_noop_when_no_tool_use_id(self):
+        hook = build_stream_task_complete_hook()
+        result = await hook(
+            {"tool_name": "Read", "tool_input": {}},
+            None,
+            {},
+        )
+        assert result == {}
+
+    @pytest.mark.asyncio
+    async def test_noop_when_no_active_stream(self):
+        hook = build_stream_task_complete_hook()
+        result = await hook(
+            {"tool_name": "Read", "tool_input": {}},
+            "tool_123",
+            {},
+        )
+        assert result == {}
+
+    @pytest.mark.asyncio
+    async def test_appends_complete_task(self):
+        from strike.handlers.stream_manager import StreamSession, current_stream
+
+        stream = MagicMock(spec=StreamSession)
+        stream.is_active = True
+        stream.append_task = AsyncMock()
+        token = current_stream.set(stream)
+
+        try:
+            hook = build_stream_task_complete_hook()
+            result = await hook(
+                {
+                    "tool_name": "mcp__strike__search_code",
+                    "tool_input": {"pattern": "auth", "repo": "zeus"},
+                    "tool_response": "Found 5 results",
+                },
+                "tool_456",
+                {},
+            )
+            assert result == {}
+            stream.append_task.assert_awaited_once_with(
+                task_id="tool_456",
+                title="Searching for 'auth' in zeus...",
+                status="complete",
+            )
+        finally:
+            current_stream.reset(token)
+
+    @pytest.mark.asyncio
+    async def test_appends_error_task_on_error_response(self):
+        from strike.handlers.stream_manager import StreamSession, current_stream
+
+        stream = MagicMock(spec=StreamSession)
+        stream.is_active = True
+        stream.append_task = AsyncMock()
+        token = current_stream.set(stream)
+
+        try:
+            hook = build_stream_task_complete_hook()
+            await hook(
+                {
+                    "tool_name": "Read",
+                    "tool_input": {},
+                    "tool_response": "Error: file not found",
+                },
+                "tool_789",
+                {},
+            )
+            stream.append_task.assert_awaited_once()
+            call_kwargs = stream.append_task.call_args.kwargs
+            assert call_kwargs["status"] == "error"
+        finally:
+            current_stream.reset(token)
+
+    @pytest.mark.asyncio
+    async def test_noop_when_stream_inactive(self):
+        from strike.handlers.stream_manager import StreamSession, current_stream
+
+        stream = MagicMock(spec=StreamSession)
+        stream.is_active = False
+        token = current_stream.set(stream)
+
+        try:
+            hook = build_stream_task_complete_hook()
+            await hook(
+                {"tool_name": "Read", "tool_input": {}},
+                "tool_123",
+                {},
+            )
+            stream.append_task.assert_not_called()
+        finally:
+            current_stream.reset(token)

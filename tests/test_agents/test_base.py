@@ -15,7 +15,7 @@ class TestCreateTrackedClient:
     def test_creates_tracked_anthropic(self):
         config = MagicMock()
         config.anthropic_api_key = "test-key"
-        config.model_pricing = {"claude-sonnet-4-5-20250929": {"input": 3.0, "output": 15.0}}
+        config.model_pricing = {"claude-sonnet-4-6": {"input": 3.0, "output": 15.0}}
         tracker = CostTracker("test")
 
         with patch("strike.agents.base.TrackedAnthropic") as MockTracked:
@@ -102,8 +102,8 @@ class TestEmitMetrics:
     def test_emits_all_metrics(self):
         tracker = CostTracker("test")
         tracker.set_phase("main")
-        pricing = {"claude-sonnet-4-5-20250929": {"input": 3.0, "output": 15.0}}
-        tracker.record("claude-sonnet-4-5-20250929", 1000, 500, pricing)
+        pricing = {"claude-sonnet-4-6": {"input": 3.0, "output": 15.0}}
+        tracker.record("claude-sonnet-4-6", 1000, 500, pricing)
 
         with patch("strike.agents.base.get_instruments") as mock_get:
             mock_duration = MagicMock()

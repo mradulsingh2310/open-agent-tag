@@ -53,6 +53,8 @@ class ToolDispatcher:
         memory,
         github_client=None,
         slack_context_client=None,
+        jam_client=None,
+        grafana_client=None,
     ):
         self._repo_manager = repo_manager
         self._confluence = confluence_client
@@ -60,6 +62,8 @@ class ToolDispatcher:
         self._memory = memory
         self._github = github_client
         self._slack = slack_context_client
+        self._jam = jam_client
+        self._grafana = grafana_client
 
     @retry(max_retries=3, soft_fail=True)
     async def dispatch(
@@ -276,3 +280,67 @@ class ToolDispatcher:
             lines.append(entry)
 
         return "\n\n".join(lines)
+
+    # ── Jam.dev tools ─────────────────────────────────────────────────
+
+    _JAM_UNAVAILABLE = "Jam.dev tools not available — JAM_API_KEY not configured."
+
+    async def _handle_get_jam_details(self, inp: dict) -> str:
+        if not self._jam:
+            return self._JAM_UNAVAILABLE
+        return await self._jam.get_details(jam_id=inp["jam_id"])
+
+    async def _handle_get_jam_console_logs(self, inp: dict) -> str:
+        if not self._jam:
+            return self._JAM_UNAVAILABLE
+        return await self._jam.get_console_logs(
+            jam_id=inp["jam_id"], level=inp.get("level"),
+        )
+
+    async def _handle_get_jam_network_requests(self, inp: dict) -> str:
+        if not self._jam:
+            return self._JAM_UNAVAILABLE
+        return await self._jam.get_network_requests(
+            jam_id=inp["jam_id"], status=inp.get("status"),
+        )
+
+    async def _handle_get_jam_screenshot(self, inp: dict) -> list[dict]:
+        if not self._jam:
+            return [{"type": "text", "text": self._JAM_UNAVAILABLE}]
+        return await self._jam.get_screenshot(jam_id=inp["jam_id"])
+
+    async def _handle_get_jam_user_events(self, inp: dict) -> str:
+        if not self._jam:
+            return self._JAM_UNAVAILABLE
+        return await self._jam.get_user_events(jam_id=inp["jam_id"])
+
+    async def _handle_get_jam_video_transcript(self, inp: dict) -> str:
+        if not self._jam:
+            return self._JAM_UNAVAILABLE
+        return await self._jam.get_video_transcript(jam_id=inp["jam_id"])
+
+    async def _handle_analyze_jam_video(self, inp: dict) -> str:
+        if not self._jam:
+            return self._JAM_UNAVAILABLE
+        return await self._jam.analyze_video(jam_id=inp["jam_id"])
+
+    # ── Grafana tools ─────────────────────────────────────────────────
+
+    _GRAFANA_UNAVAILABLE = (
+        "Grafana tools not available — GRAFANA_URL/GRAFANA_TOKEN not configured."
+    )
+
+    async def _handle_query_grafana_logs(self, inp: dict) -> str:
+        if not self._grafana:
+            return self._GRAFANA_UNAVAILABLE
+        return await self._grafana.query_loki(
+            query=inp["query"],
+            start=inp.get("start"),
+            end=inp.get("end"),
+            limit=inp.get("limit", 100),
+        )
+
+    async def _handle_search_grafana_dashboards(self, inp: dict) -> str:
+        if not self._grafana:
+            return self._GRAFANA_UNAVAILABLE
+        return await self._grafana.search_dashboards(query=inp["query"])

@@ -8,7 +8,7 @@ import os
 import time
 from typing import Any
 
-from claude_agent_sdk import ClaudeAgentOptions
+from claude_agent_sdk import ClaudeAgentOptions, CLIConnectionError
 from claude_agent_sdk.types import (
     AssistantMessage,
     ResultMessage,
@@ -19,16 +19,18 @@ from claude_agent_sdk.types import (
 )
 
 from strike.agents.definitions import ALL_SUB_AGENTS
-from strike.agents.sdk_hooks import build_hooks
+from strike.agents.sdk_hooks import build_hooks, format_tool_status
 from strike.agents.sdk_session import SDKSession, SDKSessionManager
 from strike.common.config import Settings
-from strike.common.context import current_thread_ts
+from strike.common.context import current_thread_ts, current_slack_context, SlackContext
 from strike.common.cost import CostTracker
 from strike.common.flags import MessageFlags
 from strike.common.llm_settings import MODEL_ALIASES, build_model_env
 from strike.handlers.delivery import deliver_response
 from strike.handlers.plan_buttons import build_plan_buttons
+from strike.handlers.stream_manager import StreamSession, current_stream
 from strike.prompts.builder import build_system_prompt, get_plan_mode_prefix
+from strike.services.session_store import SessionStore
 from strike.services.worktree import WorktreeManager
 
 log = logging.getLogger("strike.agent_runner")
@@ -50,7 +52,6 @@ def resolve_model(flags: MessageFlags, config: Settings) -> str:
     return config.claude_model
 
 
-
 def build_options(
     flags: MessageFlags,
     config: Settings,
@@ -62,6 +63,7 @@ def build_options(
     start_time: float,
     worktree_root: str | None = None,
     repo_manager: Any = None,
+    can_code: bool = True,
 ) -> ClaudeAgentOptions:
     """Build ClaudeAgentOptions for a new SDK session."""
     model = resolve_model(flags, config)
@@ -76,16 +78,22 @@ def build_options(
         start_time=start_time,
         lsp_enabled=config.lsp_enabled and bool(config.lsp_plugin_dirs),
         repo_manager=repo_manager,
+        can_code=can_code,
     )
 
     cwd: str | None = None
     add_dirs: list[str] = []
     if worktree_root and not flags.plan_mode:
-        # Normal mode: create worktree immediately
-        task_dir = os.path.join(worktree_root, thread_ts)
-        os.makedirs(task_dir, exist_ok=True)
-        cwd = task_dir
-        add_dirs.append(os.path.join(worktree_root, os.pardir, "repos"))
+        if can_code:
+            # Normal mode: create worktree for authorized users
+            task_dir = os.path.join(worktree_root, thread_ts)
+            os.makedirs(task_dir, exist_ok=True)
+            cwd = task_dir
+            add_dirs.append(os.path.join(worktree_root, os.pardir, "repos"))
+        else:
+            # Non-engineer: use repos dir (read-only)
+            repos_dir = os.path.join(worktree_root, os.pardir, "repos")
+            cwd = repos_dir
     elif worktree_root and flags.plan_mode:
         # Plan mode: no worktree, CWD = repos/ for read-only exploration
         repos_dir = os.path.join(worktree_root, os.pardir, "repos")
@@ -101,7 +109,7 @@ def build_options(
             enableWeakerNestedSandbox=True,
         )
 
-    # Build allowed tools list — always include core tools
+    # Build allowed tools list — filter based on coding permission
     allowed = [
         "mcp__strike__*",
         "Read",
@@ -113,7 +121,19 @@ def build_options(
         "Task",
         "WebSearch",
         "WebFetch",
+        "Skill",
     ]
+
+    # Filter out coding tools for non-engineers
+    if not can_code:
+        coding_tools = {
+            "Write",
+            "Edit",
+            "Bash",
+            "mcp__strike__create_worktree",
+            "mcp__strike__commit_and_pr",
+        }
+        allowed = [t for t in allowed if t not in coding_tools]
 
     # LSP plugins and env
     plugins = []
@@ -123,6 +143,9 @@ def build_options(
         plugins = [{"type": "local", "path": p} for p in config.lsp_plugin_dirs]
         env["ENABLE_LSP_TOOL"] = "1"
 
+    # Allow binary to truncate oversized MCP results in-memory
+    env["ENABLE_MCP_LARGE_OUTPUT_FILES"] = "1"
+
     # Model routing env vars
     model = resolve_model(flags, config)
     model_env = build_model_env(model, config.proxy_port)
@@ -131,6 +154,7 @@ def build_options(
     return ClaudeAgentOptions(
         mcp_servers={"strike": mcp_server},
         allowed_tools=allowed,
+        disallowed_tools=["AskUserQuestion"],
         permission_mode="bypassPermissions",
         model=model,
         system_prompt=system_prompt,
@@ -141,6 +165,7 @@ def build_options(
         add_dirs=add_dirs,
         plugins=plugins,
         env=env,
+        setting_sources=["project"],
     )
 
 
@@ -170,11 +195,14 @@ async def run_agent_session(
     mcp_server: Any,
     worktree_root: str | None = None,
     worktree_manager: WorktreeManager | None = None,
-    prev_session_id: str | None = None,
+    is_proceed: bool = False,
     repo_manager: Any = None,
+    can_code: bool = True,
+    session_store: SessionStore | None = None,
 ) -> None:
     """Run a query through the Claude Agent SDK session."""
     current_thread_ts.set(thread_ts)
+    current_slack_context.set(SlackContext(client=client, channel=channel))
 
     start_time = time.monotonic()
     tracker = CostTracker(f"sdk_session_{thread_ts}")
@@ -186,37 +214,41 @@ async def run_agent_session(
         try:
             await _set_status(client, channel, thread_ts, "is thinking...")
 
-            if prev_session_id and worktree_root and worktree_manager:
+            if is_proceed and worktree_root and worktree_manager:
                 # Proceed flow: create worktree BEFORE session so CWD is set
-                prev_worktree = sdk_manager.get_worktree_for_thread(thread_ts)
-                if prev_worktree:
-                    wt_path = await worktree_manager.create_from_worktree(
-                        task_id=thread_ts,
-                        repo=os.path.basename(prev_worktree),
-                        source_worktree=prev_worktree,
-                    )
+                # Only if user is authorized to code
+                if can_code:
+                    prev_worktree = sdk_manager.get_worktree_for_thread(thread_ts)
+                    if prev_worktree:
+                        wt_path = await worktree_manager.create_from_worktree(
+                            task_id=thread_ts,
+                            repo=os.path.basename(prev_worktree),
+                            source_worktree=prev_worktree,
+                        )
+                    else:
+                        # No previous worktree (plan started fresh) — branch from main
+                        # Find the first repo in base repos dir
+                        repos_dir = os.path.join(worktree_root, os.pardir, "repos")
+                        repos = (
+                            [
+                                d
+                                for d in os.listdir(repos_dir)
+                                if os.path.isdir(os.path.join(repos_dir, d))
+                                and not d.startswith(".")
+                            ]
+                            if os.path.isdir(repos_dir)
+                            else []
+                        )
+                        repo_name = repos[0] if repos else "default"
+                        wt_path = await worktree_manager.create_worktree(
+                            task_id=thread_ts,
+                            repo=repo_name,
+                        )
+                    # Build options with the new worktree as CWD
+                    proceed_worktree_root = worktree_root
                 else:
-                    # No previous worktree (plan started fresh) — branch from main
-                    # Find the first repo in base repos dir
-                    repos_dir = os.path.join(worktree_root, os.pardir, "repos")
-                    repos = (
-                        [
-                            d
-                            for d in os.listdir(repos_dir)
-                            if os.path.isdir(os.path.join(repos_dir, d))
-                            and not d.startswith(".")
-                        ]
-                        if os.path.isdir(repos_dir)
-                        else []
-                    )
-                    repo_name = repos[0] if repos else "default"
-                    wt_path = await worktree_manager.create_worktree(
-                        task_id=thread_ts,
-                        repo=repo_name,
-                    )
-
-                # Build options with the new worktree as CWD
-                proceed_worktree_root = worktree_root
+                    # Non-engineer: use repos dir (read-only)
+                    proceed_worktree_root = None
 
                 def options_factory():
                     return build_options(
@@ -230,18 +262,21 @@ async def run_agent_session(
                         start_time,
                         proceed_worktree_root,
                         repo_manager,
+                        can_code,
                     )
 
                 session = await sdk_manager.create_fresh_session(
                     thread_ts,
                     flags,
                     options_factory,
-                    prev_session_id=prev_session_id,
+                    is_proceed=True,
                     cost_tracker=tracker,
                     model_pricing=config.model_pricing,
+                    can_code=can_code,
                 )
-                session.worktree_path = wt_path
-                sdk_manager.record_worktree(session.session_id, wt_path)
+                if can_code:
+                    session.worktree_path = wt_path
+                    sdk_manager.record_worktree(thread_ts, wt_path)
             else:
                 # Normal flow or plan mode
                 def options_factory():
@@ -256,6 +291,7 @@ async def run_agent_session(
                         start_time,
                         worktree_root,
                         repo_manager,
+                        can_code,
                     )
 
                 session = await sdk_manager.get_or_create(
@@ -264,77 +300,164 @@ async def run_agent_session(
                     options_factory,
                     cost_tracker=tracker,
                     model_pricing=config.model_pricing,
+                    can_code=can_code,
                 )
 
-                # Track worktree for normal mode sessions
-                if worktree_root and not flags.plan_mode:
+                # Track worktree for normal mode sessions (only for authorized users)
+                if can_code and worktree_root and not flags.plan_mode:
                     task_dir = os.path.join(worktree_root, thread_ts)
                     session.worktree_path = task_dir
-                    sdk_manager.record_worktree(session.session_id, task_dir)
+                    sdk_manager.record_worktree(thread_ts, task_dir)
             session_holder[0] = session
 
+            slack_header = f"[Slack context — channel: {channel}, thread_ts: {thread_ts}]\n\n"
             query_to_send = user_query
             if flags.plan_mode and session.plan_mode:
                 query_to_send = get_plan_mode_prefix() + "\n\n" + user_query
+            query_to_send = slack_header + query_to_send
 
             await session.client.query(query_to_send)
             last_model = "unknown"
             last_text: str | None = None
             deliver_interim = session.plan_mode or flags.interim
-            async for msg in session.client.receive_response():
-                if isinstance(msg, AssistantMessage):
-                    last_model = getattr(msg, "model", "unknown")
 
-                    message_parts: list[str] = []
-                    for block in msg.content:
-                        if isinstance(block, TextBlock):
-                            message_parts.append(block.text)
-                        elif isinstance(block, ThinkingBlock) and flags.thinking:
-                            message_parts.append(f"**💭 Thinking:** _{block.thinking}_")
-                        elif isinstance(block, ToolUseBlock):
-                            log.info("Tool call: %s(%s)", block.name, block.input)
+            # Start streaming if interim mode is active
+            stream: StreamSession | None = None
+            if deliver_interim:
+                stream = StreamSession(client, channel, thread_ts)
+                started = await stream.start("timeline")
+                if not started:
+                    stream = None
+            if stream:
+                current_stream.set(stream)
 
-                    if message_parts:
-                        if deliver_interim:
-                            text = "\n".join(message_parts)
-                            await deliver_response(
-                                client, channel, thread_ts, text,
-                                config=config, cost_tracker=tracker,
+            try:
+                async for msg in session.client.receive_response():
+                    if isinstance(msg, AssistantMessage):
+                        last_model = getattr(msg, "model", "unknown")
+
+                        message_parts: list[str] = []
+                        for block in msg.content:
+                            if isinstance(block, TextBlock):
+                                message_parts.append(block.text)
+                            elif isinstance(block, ThinkingBlock) and flags.thinking:
+                                message_parts.append(f"**💭 Thinking:** _{block.thinking}_")
+                            elif isinstance(block, ToolUseBlock):
+                                log.info("Tool call: %s(%s)", block.name, block.input)
+                                if stream:
+                                    await stream.append_task(
+                                        task_id=block.id,
+                                        title=format_tool_status(block.name, block.input),
+                                        status="in_progress",
+                                    )
+
+                        if message_parts:
+                            if stream:
+                                await stream.append_text("\n".join(message_parts))
+                            elif deliver_interim:
+                                text = "\n".join(message_parts)
+                                await deliver_response(
+                                    client,
+                                    channel,
+                                    thread_ts,
+                                    text,
+                                    config=config,
+                                    cost_tracker=tracker,
+                                )
+                            else:
+                                last_text = "\n".join(message_parts)
+
+                    elif isinstance(msg, ResultMessage):
+                        # Stop stream before posting buttons or final text
+                        if stream:
+                            await stream.stop()
+                            current_stream.set(None)
+
+                        # Capture the CLI's real session ID for resume
+                        sdk_sid = getattr(msg, "session_id", None)
+                        if sdk_sid:
+                            session.sdk_session_id = sdk_sid
+
+                        usage = getattr(msg, "usage", None)
+                        if usage:
+                            session.record_usage(
+                                input_tokens=usage.get("input_tokens", 0),
+                                output_tokens=usage.get("output_tokens", 0),
+                                model=last_model,
                             )
-                        else:
-                            last_text = "\n".join(message_parts)
+                            log.info(
+                                "ResultMessage: %d in + %d out tokens, cost=$%.4f",
+                                usage.get("input_tokens", 0),
+                                usage.get("output_tokens", 0),
+                                msg.total_cost_usd or 0.0,
+                            )
 
-                elif isinstance(msg, ResultMessage):
-                    usage = getattr(msg, "usage", None)
-                    if usage:
-                        session.record_usage(
-                            input_tokens=usage.get("input_tokens", 0),
-                            output_tokens=usage.get("output_tokens", 0),
-                            model=last_model,
-                        )
-                        log.info(
-                            "ResultMessage: %d in + %d out tokens, cost=$%.4f",
-                            usage.get("input_tokens", 0),
-                            usage.get("output_tokens", 0),
-                            msg.total_cost_usd or 0.0,
-                        )
-
-                    if session.plan_mode:
-                        await client.chat_postMessage(
-                            channel=channel,
-                            thread_ts=thread_ts,
-                            text="Do you want to implement this plan?",
-                            blocks=build_plan_buttons(),
-                        )
+                        if session.plan_mode:
+                            await client.chat_postMessage(
+                                channel=channel,
+                                thread_ts=thread_ts,
+                                text="Do you want to implement this plan?",
+                                blocks=build_plan_buttons(),
+                            )
+            finally:
+                # Ensure stream is stopped on any exception
+                if stream and stream.is_active:
+                    await stream.stop()
+                current_stream.set(None)
 
             if last_text:
                 await deliver_response(
-                    client, channel, thread_ts, last_text,
-                    config=config, cost_tracker=tracker,
+                    client,
+                    channel,
+                    thread_ts,
+                    last_text,
+                    config=config,
+                    cost_tracker=tracker,
                 )
+
+            # Persist session mapping for cross-restart resume
+            if session_store and session.sdk_session_id:
+                try:
+                    await session_store.upsert(
+                        thread_ts=thread_ts,
+                        channel=channel,
+                        sdk_session_id=session.sdk_session_id,
+                        worktree_path=session.worktree_path,
+                        model=session.model_override,
+                        plan_mode=session.plan_mode,
+                        can_code=session.can_code,
+                    )
+                except Exception:
+                    log.warning(
+                        "Failed to persist session for thread %s",
+                        thread_ts,
+                        exc_info=True,
+                    )
 
             return
 
+        except asyncio.CancelledError:
+            log.info("Agent session cancelled for thread %s", thread_ts)
+            raise  # Re-raise to properly stop the task
+        except CLIConnectionError:
+            log.warning(
+                "Dead subprocess for thread %s (attempt %d), evicting session",
+                thread_ts,
+                attempt,
+            )
+            await sdk_manager.evict_dead(thread_ts)
+
+            if attempt == _AGENT_MAX_RETRIES:
+                await _set_status(client, channel, thread_ts, "")
+                await client.chat_postMessage(
+                    channel=channel,
+                    thread_ts=thread_ts,
+                    text=":warning: Sorry, I hit an error while processing your request. Please try again.",
+                )
+                return
+
+            delay = _AGENT_BACKOFF_BASE**attempt
+            await asyncio.sleep(delay)
         except Exception:
             log.exception(
                 "Agent failed for query: %s (attempt %d)", user_query, attempt

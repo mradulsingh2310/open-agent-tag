@@ -276,8 +276,12 @@ class TestAgentSessionManagerUnregister:
         await manager.unregister_session("thread_cleanup")
 
         assert "thread_cleanup" not in manager._active_tasks
-        assert await manager.dequeue_all("thread_cleanup") == []
+        # unregister_session intentionally does NOT clear queues;
+        # use clear_queue() explicitly after the session loop.
         assert await manager.load_checkpoint("thread_cleanup") is None
+        # Verify explicit queue cleanup works
+        await manager.clear_queue("thread_cleanup")
+        assert await manager.dequeue_all("thread_cleanup") == []
 
     @pytest.mark.asyncio
     async def test_unregister_nonexistent_no_error(self):

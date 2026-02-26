@@ -12,7 +12,8 @@ from strike.common.retry import RateLimitError, retry
 
 log = logging.getLogger("strike.slack_context.search")
 
-_USER_MENTION_RE = re.compile(r"<@(U[A-Z0-9]+)>")
+# Matches: <@U123> or legacy <@U123|username>
+_USER_MENTION_RE = re.compile(r"<@(U[A-Z0-9]+)(?:\|[^>]+)?>")
 _MAX_MESSAGE_CHARS = 2000
 
 
@@ -94,11 +95,14 @@ class SlackSearchMixin:
         return "\n".join(parts)
 
     async def _resolve_mentions(self, text: str) -> str:
-        """Replace <@U123> mentions with display names."""
+        """Replace <@U123> or <@U123|name> mentions with display names."""
+        # Find all unique user IDs in the text (regex captures UID from both formats)
         user_ids = _USER_MENTION_RE.findall(text)
         for uid in set(user_ids):
             name = await self._resolve_user(uid)
-            text = text.replace(f"<@{uid}>", f"@{name}")
+            # Replace both formats: <@UID> or <@UID|username>
+            # Pattern matches the full mention with optional |name suffix
+            text = re.sub(rf"<@{re.escape(uid)}(?:\|[^>]+)?>", f"@{name}", text)
         return text
 
 

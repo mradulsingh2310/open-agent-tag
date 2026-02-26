@@ -6,7 +6,7 @@ import logging
 from claude_agent_sdk import ClaudeSDKClient, ClaudeAgentOptions
 from claude_agent_sdk.types import AssistantMessage, ResultMessage, TextBlock, ToolUseBlock
 
-from strike.agents.definitions import EXPLORE_AGENT
+from strike.agents.definitions import CODE_EXPLORER
 from strike.agents.sdk_hooks import build_hooks
 from strike.common.cost import CostTracker
 from strike.common.config import Settings
@@ -47,7 +47,7 @@ async def run_release_notes_agent(
         model=config.changelog_model,
         system_prompt=system_prompt,
         hooks=hooks,
-        agents={"explore": EXPLORE_AGENT},
+        agents={"code-explorer": CODE_EXPLORER},
         max_turns=config.changelog_max_tool_rounds * 2,
         env=env,
     )

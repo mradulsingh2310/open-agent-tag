@@ -4,8 +4,8 @@ from __future__ import annotations
 
 # ── Default models ────────────────────────────────────────────────────
 DEFAULT_MODEL = "claude-haiku-4-5-20251001"
-DEFAULT_VISION_MODEL = "claude-sonnet-4-5-20250929"
-DEFAULT_CHANGELOG_MODEL = "claude-sonnet-4-5-20250929"
+DEFAULT_VISION_MODEL = "claude-sonnet-4-6"
+DEFAULT_CHANGELOG_MODEL = "claude-sonnet-4-6"
 DEFAULT_CHANGELOG_TRIAGE_MODEL = "claude-haiku-4-5-20251001"
 DEFAULT_THREAD_SUMMARY_MODEL = "claude-haiku-4-5-20251001"
 
@@ -20,7 +20,7 @@ DEFAULT_PROXY_MODEL = DEFAULT_PROXY_SONNET_MODEL
 # ── User-facing aliases (used by --model flag) ────────────────────────
 MODEL_ALIASES: dict[str, str] = {
     "opus": "claude-opus-4-6",
-    "sonnet": "claude-sonnet-4-5-20250929",
+    "sonnet": "claude-sonnet-4-6",
     "haiku": "claude-haiku-4-5-20251001",
     "kimi-k2.5": "moonshotai/kimi-k2.5",
 }

@@ -81,7 +81,7 @@ class TestLoadSlackConfig:
         assert channels[1].keywords == []
         assert settings.max_search_results == 15
         assert settings.max_thread_messages == 30
-        assert settings.thread_summary_model == "z-ai/glm5"
+        assert settings.thread_summary_model == "claude-haiku-4-5-20251001"
 
     def test_load_missing_file_returns_defaults(self, tmp_path: Path):
         channels, settings = load_slack_config(tmp_path / "nonexistent.yaml")
@@ -200,6 +200,49 @@ class TestSearchFormatting:
         assert "deploy completed successfully" in result
         assert "#engineering" in result
         assert "Alice" in result
+
+    @pytest.mark.asyncio
+    async def test_search_messages_resolves_legacy_mention_format(self):
+        """User mentions in legacy <@UID|name> format are resolved to display names."""
+        from strike.services.slack import SlackContextClient
+
+        mock_user_client = AsyncMock()
+        mock_user_client.search_messages = AsyncMock(
+            return_value={
+                "messages": {
+                    "matches": [
+                        {
+                            # Legacy format with |username
+                            "text": "Hey <@U0852P1G4AC|praneet> check this out",
+                            "channel": {"name": "general"},
+                            "user": "U0852P1G4AC",
+                            "permalink": "https://acme.slack.com/archives/C123/p1234567890123456",
+                            "ts": "1706123456.789",
+                            "files": [],
+                        }
+                    ],
+                    "total": 1,
+                }
+            }
+        )
+
+        mock_bot_client = AsyncMock()
+        mock_bot_client.users_info = AsyncMock(
+            return_value={"user": {"profile": {"display_name": "Praneet Tiwari"}}}
+        )
+
+        client = object.__new__(SlackContextClient)
+        client._user_client = mock_user_client
+        client._bot_client = mock_bot_client
+        client._settings = SlackContextSettings()
+        client._user_cache = {}
+
+        result = await client.search_messages("check this out")
+        # The legacy <@U0852P1G4AC|praneet> should be resolved to @Praneet Tiwari
+        assert "@Praneet Tiwari" in result
+        # The raw legacy format should NOT appear in the output
+        assert "<@U0852P1G4AC|praneet>" not in result
+        assert "<@U0852P1G4AC>" not in result
 
 
 # ── Thread reading ───────────────────────────────────────────────────

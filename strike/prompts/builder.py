@@ -1,7 +1,8 @@
 """Build the system prompt from text files.
 
-Supports both Q&A mode (original) and coding-agent mode.  The prompt is
-assembled by concatenating text sections from the ``sections/`` directory.
+The orchestrator prompt is assembled by concatenating a slim routing prompt
+with formatting/flow sections.  Domain knowledge lives in sub-agent prompts
+(see ``strike.agents.definitions``) and ``.claude/skills/`` SKILL.md files.
 
 Plan-mode text is prepended to the *user message* (not the system prompt)
 so that it can be toggled mid-session without rebuilding options.
@@ -22,7 +23,7 @@ def _read(name: str) -> str:
 
 
 def build_system_prompt(config: Settings) -> str:
-    """Assemble the full system prompt.
+    """Assemble the orchestrator system prompt.
 
     Args:
         config: Application settings (repos, company name, etc.).
@@ -31,20 +32,14 @@ def build_system_prompt(config: Settings) -> str:
         f"  - **{r.name}**: {r.description}" for r in config.repos
     )
 
-    main_prompt = (_PROMPTS_DIR / "system_prompt.txt").read_text()
+    orchestrator_prompt = (_PROMPTS_DIR / "orchestrator_prompt.txt").read_text()
 
     sections = [
-        main_prompt.format(company_name=config.company_name, repo_lines=repo_lines),
-        _read("tool_usage.txt"),
-        _read("pr_awareness.txt"),
-        _read("batching.txt"),
-        _read("confluence_images.txt"),
-        _read("slack_context.txt"),
+        orchestrator_prompt.format(company_name=config.company_name, repo_lines=repo_lines),
         _read("slack_formatting.txt"),
         _read("queued_messages.txt"),
-        # Coding agent — always included (agent decides when to use it)
-        _read("coding_agent.txt"),
-        _read("git_workflow.txt"),
+        _read("batching.txt"),
+        _read("ask_user_question.txt"),
     ]
 
     return "\n\n".join(sections)

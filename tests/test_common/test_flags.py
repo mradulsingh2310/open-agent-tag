@@ -70,8 +70,8 @@ class TestValidModelsConstant:
     def test_valid_models_count(self):
         assert len(VALID_MODELS) == 4
 
-    def test_glm5_in_valid_models(self):
-        assert "glm5" in VALID_MODELS
+    def test_kimi_in_valid_models(self):
+        assert "kimi-k2.5" in VALID_MODELS
 
 
 class TestParseMessageFlagsBasic:
@@ -431,14 +431,14 @@ class TestIntegrationScenarios:
 class TestMultiModelFlags:
     """Tests for multi-model support (glm5, pass-through model IDs)."""
 
-    def test_glm5_alias(self):
-        flags = parse_message_flags("--model glm5 list files")
-        assert flags.model == "glm5"
+    def test_kimi_alias(self):
+        flags = parse_message_flags("--model kimi-k2.5 list files")
+        assert flags.model == "kimi-k2.5"
         assert flags.raw_query == "list files"
 
-    def test_glm5_case_insensitive(self):
-        flags = parse_message_flags("--model GLM5 test")
-        assert flags.model == "glm5"
+    def test_kimi_case_insensitive(self):
+        flags = parse_message_flags("--model KIMI-K2.5 test")
+        assert flags.model == "kimi-k2.5"
 
     def test_pass_through_model_with_slash(self):
         flags = parse_message_flags("--model z-ai/glm5 list files")
@@ -455,8 +455,8 @@ class TestMultiModelFlags:
         assert "gpt-4" in flags.raw_query
 
     def test_model_switch_mid_thread_scenario(self):
-        """Simulate switching from sonnet to glm5 mid-thread."""
+        """Simulate switching from sonnet to kimi mid-thread."""
         flags1 = parse_message_flags("--model sonnet explain this code")
-        flags2 = parse_message_flags("--model glm5 now summarize it")
+        flags2 = parse_message_flags("--model kimi-k2.5 now summarize it")
         assert flags1.model == "sonnet"
-        assert flags2.model == "glm5"
+        assert flags2.model == "kimi-k2.5"

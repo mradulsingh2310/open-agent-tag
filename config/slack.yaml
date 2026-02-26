@@ -9,6 +9,11 @@ channels:
     name: "#pod-maintenance-mgt"
     description: "This is a maintenance service/ resident service is Zeus related channel. All discussions related to the maintenance service of resident service of Zeus should be in this channel."
     keywords: [maintenance, service, maintenance service, maintenance service related, work order, inspection, Unit turns]
+  
+  - id: C0ABDN48H38
+    name: "#proj-bug-reports"
+    description: "This is a bug report channel. We basically use jam.dev to capture bugs and then we use this channel to report the bugs to the team."
+    keywords: [bug, report, bug report, bug report related]
 
 settings:
   max_search_results: 20
