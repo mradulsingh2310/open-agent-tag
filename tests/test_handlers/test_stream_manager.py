@@ -76,7 +76,7 @@ class TestStreamSession:
         client.chat_appendStream.assert_awaited_once_with(
             ts="1503435956.000247",
             channel="C123",
-            chunks=[{"type": "markdown_text", "body": "Hello world"}],
+            chunks=[{"type": "markdown_text", "text": "Hello world"}],
         )
 
     @pytest.mark.asyncio
@@ -101,7 +101,7 @@ class TestStreamSession:
         call_kwargs = client.chat_appendStream.call_args.kwargs
         chunk = call_kwargs["chunks"][0]
         assert chunk["type"] == "task_update"
-        assert chunk["task_id"] == "tool_1"
+        assert chunk["id"] == "tool_1"
         assert chunk["title"] == "Searching code..."
         assert chunk["status"] == "in_progress"
 
@@ -114,7 +114,7 @@ class TestStreamSession:
         await session.append_task("t1", "Reading file", "complete", details="50 lines")
 
         chunk = client.chat_appendStream.call_args.kwargs["chunks"][0]
-        assert chunk["body"] == "50 lines"
+        assert chunk["details"] == "50 lines"
         assert chunk["status"] == "complete"
 
     @pytest.mark.asyncio

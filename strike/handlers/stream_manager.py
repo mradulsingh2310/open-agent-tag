@@ -62,7 +62,7 @@ class StreamSession:
             await self._client.chat_appendStream(
                 ts=self._ts,
                 channel=self._channel,
-                chunks=[{"type": "markdown_text", "body": text}],
+                chunks=[{"type": "markdown_text", "text": text}],
             )
         except Exception:
             log.debug("append_text failed", exc_info=True)
@@ -87,12 +87,12 @@ class StreamSession:
         try:
             chunk: dict[str, Any] = {
                 "type": "task_update",
-                "task_id": task_id,
+                "id": task_id,
                 "title": title,
                 "status": status,
             }
             if details:
-                chunk["body"] = details
+                chunk["details"] = details
             await self._client.chat_appendStream(
                 ts=self._ts,
                 channel=self._channel,
