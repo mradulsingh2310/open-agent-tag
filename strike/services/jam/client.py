@@ -92,6 +92,30 @@ class JamClient:
             )
         return self._session
 
+    def _parse_sse_response(self, text: str) -> dict[str, Any]:
+        """Parse Server-Sent Events (SSE) format response.
+
+        Jam MCP returns responses in SSE format:
+            event: message
+            data: {"jsonrpc": "2.0", ...}
+        """
+        events = text.strip().split("\n\n")
+        for event in events:
+            data_line = None
+            for line in event.split("\n"):
+                if line.startswith("data: "):
+                    data_line = line[6:]  # Remove "data: " prefix
+                    break
+
+            if data_line:
+                try:
+                    return json.loads(data_line)
+                except json.JSONDecodeError as e:
+                    log.error("Failed to parse SSE data line: %s", e)
+                    return {"error": {"message": f"Invalid JSON in SSE response: {e}"}}
+
+        return {"error": {"message": "No data line found in SSE response"}}
+
     async def _call_tool(self, tool_name: str, arguments: dict[str, Any]) -> Any:
         """Send a JSON-RPC ``tools/call`` request to the Jam MCP server."""
         self._request_id += 1
@@ -111,7 +135,10 @@ class JamClient:
                 body = await resp.text()
                 log.error("Jam MCP %s returned %d: %s", tool_name, resp.status, body[:500])
                 return f"Jam API error ({resp.status}): {body[:500]}"
-            data = await resp.json()
+
+            # Parse SSE format response (text/event-stream)
+            text = await resp.text()
+            data = self._parse_sse_response(text)
 
         if "error" in data:
             err = data["error"]
@@ -133,7 +160,7 @@ class JamClient:
 
     async def get_details(self, jam_id: str) -> str:
         """Get an overview of a Jam recording (reporter, description, etc.)."""
-        content = await self._call_tool("getJamDetails", {"jamId": jam_id})
+        content = await self._call_tool("getDetails", {"jamId": jam_id})
         return self._extract_text(content)
 
     async def get_console_logs(self, jam_id: str, level: str | None = None) -> str:
@@ -154,7 +181,7 @@ class JamClient:
 
     async def get_screenshot(self, jam_id: str) -> list[dict]:
         """Get screenshot from a Jam recording. Returns image content blocks."""
-        content = await self._call_tool("getScreenshot", {"jamId": jam_id})
+        content = await self._call_tool("getScreenshots", {"jamId": jam_id})
         if isinstance(content, str):
             return [{"type": "text", "text": content}]
         return content

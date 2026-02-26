@@ -299,7 +299,9 @@ async def _handle_edit(
             task.cancel()
         await session_manager.enqueue_priority(
             thread_ts,
-            QueuedMessage(text=edit_msg, user_id=user_id, ts=original_ts, channel=channel),
+            QueuedMessage(
+                text=edit_msg, user_id=user_id, ts=original_ts, channel=channel
+            ),
         )
         asyncio.create_task(
             _respawn_after_cancel(thread_ts, session_manager, **session_kwargs)
@@ -309,7 +311,9 @@ async def _handle_edit(
     # ── State 3: Already replied, SDK session still alive (≤ 1hr TTL) ─
     if _sdk_manager and _mcp_server and _sdk_manager.get_session(thread_ts):
         task = asyncio.create_task(
-            run_agent_session(user_query=edit_msg, session_manager=session_manager, **session_kwargs)
+            run_agent_session(
+                user_query=edit_msg, session_manager=session_manager, **session_kwargs
+            )
         )
         session_manager.register_session(thread_ts, task)
         return
@@ -412,7 +416,7 @@ async def _handle_query(
                 clean_query = (
                     "Plan approved. Proceed with implementation.\n\n" + clean_query
                 )
-            flags = MessageFlags()  # Reset flags — no plan_mode
+            flags.plan_mode = False  # Clear plan_mode only
 
     loop_task = asyncio.create_task(
         _run_session_loop(
@@ -426,7 +430,9 @@ async def _handle_query(
             client=client,
             sdk_manager=_sdk_manager,
             mcp_server=_mcp_server,
-            worktree_root=_worktree_manager.WORKTREE_ROOT if _worktree_manager else None,
+            worktree_root=_worktree_manager.WORKTREE_ROOT
+            if _worktree_manager
+            else None,
             worktree_manager=_worktree_manager,
             is_proceed=is_proceed,
             repo_manager=repo_manager or _repo_manager,
@@ -562,12 +568,16 @@ async def start_slack(
     jam_client = None
     if config.jam_api_key:
         from strike.services.jam.client import JamClient
+
         jam_client = JamClient(api_key=config.jam_api_key)
 
     grafana_client = None
     if config.grafana_url and config.grafana_token:
         from strike.services.grafana.client import GrafanaClient
-        grafana_client = GrafanaClient(url=config.grafana_url, token=config.grafana_token)
+
+        grafana_client = GrafanaClient(
+            url=config.grafana_url, token=config.grafana_token
+        )
 
     # Build the tool dispatcher (still used by MCP server internally)
     dispatcher = ToolDispatcher(
@@ -591,9 +601,7 @@ async def start_slack(
     # Initialize persistent session store
     from pathlib import Path
 
-    db_path = config.session_db_path or str(
-        Path.home() / ".strike" / "sessions.db"
-    )
+    db_path = config.session_db_path or str(Path.home() / ".strike" / "sessions.db")
     _session_store = SessionStore(db_path)
     await _session_store.init()
 
@@ -1016,7 +1024,9 @@ async def start_slack(
                     blocks=build_feedback_submitted_blocks(feedback_text),
                 )
             except Exception:
-                log.debug("Failed to update button message with feedback", exc_info=True)
+                log.debug(
+                    "Failed to update button message with feedback", exc_info=True
+                )
 
         # Route feedback to agent session
         user_id = body.get("user", {}).get("id", "")

@@ -124,15 +124,12 @@ class TestCallTool:
         # Mock the session ID to bypass initialization
         client._mcp_session_id = "test-session-123"
 
+        # SSE format response (text/event-stream)
+        sse_response = 'event: message\ndata: {"jsonrpc": "2.0", "id": 1, "result": {"content": [{"type": "text", "text": "Bug details here"}]}}'
+
         mock_resp = AsyncMock()
         mock_resp.status = 200
-        mock_resp.json = AsyncMock(return_value={
-            "jsonrpc": "2.0",
-            "id": 1,
-            "result": {
-                "content": [{"type": "text", "text": "Bug details here"}],
-            },
-        })
+        mock_resp.text = AsyncMock(return_value=sse_response)
 
         mock_session = AsyncMock()
         mock_session.closed = False
@@ -142,7 +139,7 @@ class TestCallTool:
         ))
         client._session = mock_session
 
-        content = await client._call_tool("getJamDetails", {"jamId": "abc"})
+        content = await client._call_tool("getDetails", {"jamId": "abc"})
         assert content == [{"type": "text", "text": "Bug details here"}]
 
     @pytest.mark.asyncio
@@ -170,13 +167,12 @@ class TestCallTool:
         # Mock the session ID to bypass initialization
         client._mcp_session_id = "test-session-123"
 
+        # SSE format response with error
+        sse_response = 'event: message\ndata: {"jsonrpc": "2.0", "id": 1, "error": {"code": -32600, "message": "Invalid request"}}'
+
         mock_resp = AsyncMock()
         mock_resp.status = 200
-        mock_resp.json = AsyncMock(return_value={
-            "jsonrpc": "2.0",
-            "id": 1,
-            "error": {"code": -32600, "message": "Invalid request"},
-        })
+        mock_resp.text = AsyncMock(return_value=sse_response)
 
         mock_session = AsyncMock()
         mock_session.closed = False
@@ -186,7 +182,7 @@ class TestCallTool:
         ))
         client._session = mock_session
 
-        result = await client._call_tool("getJamDetails", {"jamId": "abc"})
+        result = await client._call_tool("getDetails", {"jamId": "abc"})
         assert "Jam MCP error" in result
 
 
@@ -197,7 +193,7 @@ class TestPublicMethods:
     async def test_get_details(self, client):
         client._call_tool = AsyncMock(return_value=[{"type": "text", "text": "details"}])
         result = await client.get_details("jam-123")
-        client._call_tool.assert_called_once_with("getJamDetails", {"jamId": "jam-123"})
+        client._call_tool.assert_called_once_with("getDetails", {"jamId": "jam-123"})
         assert result == "details"
 
     @pytest.mark.asyncio
@@ -234,6 +230,7 @@ class TestPublicMethods:
         blocks = [{"type": "image", "data": "base64..."}]
         client._call_tool = AsyncMock(return_value=blocks)
         result = await client.get_screenshot("jam-123")
+        client._call_tool.assert_called_once_with("getScreenshots", {"jamId": "jam-123"})
         assert result == blocks
 
     @pytest.mark.asyncio

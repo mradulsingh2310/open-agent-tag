@@ -18,9 +18,7 @@ current_stream: ContextVar["StreamSession | None"] = ContextVar(
     "current_stream", default=None
 )
 
-current_subagent: ContextVar[str | None] = ContextVar(
-    "current_subagent", default=None
-)
+current_subagent: ContextVar[str | None] = ContextVar("current_subagent", default=None)
 
 
 class StreamSession:
@@ -30,12 +28,12 @@ class StreamSession:
         self._client = client
         self._channel = channel
         self._thread_ts = thread_ts
-        self._ts: str | None = None
+        self._stream_id: str | None = None
         self._stopped = False
 
     @property
     def is_active(self) -> bool:
-        return self._ts is not None and not self._stopped
+        return self._stream_id is not None and not self._stopped
 
     async def start(self, display_mode: str = "timeline") -> bool:
         """Start a streaming message. Returns True on success."""
@@ -43,11 +41,11 @@ class StreamSession:
             resp = await self._client.chat_startStream(
                 channel=self._channel,
                 thread_ts=self._thread_ts,
-                task_display_mode=display_mode,
+                display_mode=display_mode,
             )
-            self._ts = resp.get("ts")
-            if not self._ts:
-                log.warning("chat.startStream returned no ts")
+            self._stream_id = resp.get("stream_id")
+            if not self._stream_id:
+                log.warning("chat.startStream returned no stream_id")
                 return False
             return True
         except (AttributeError, Exception) as exc:
@@ -60,7 +58,7 @@ class StreamSession:
             return
         try:
             await self._client.chat_appendStream(
-                ts=self._ts,
+                stream_id=self._stream_id,
                 channel=self._channel,
                 chunks=[{"type": "markdown_text", "text": text}],
             )
@@ -94,7 +92,7 @@ class StreamSession:
             if details:
                 chunk["details"] = details
             await self._client.chat_appendStream(
-                ts=self._ts,
+                stream_id=self._stream_id,
                 channel=self._channel,
                 chunks=[chunk],
             )
@@ -108,7 +106,7 @@ class StreamSession:
         self._stopped = True
         try:
             await self._client.chat_stopStream(
-                ts=self._ts,
+                stream_id=self._stream_id,
                 channel=self._channel,
             )
         except Exception:
