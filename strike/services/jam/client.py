@@ -29,6 +29,7 @@ class JamClient:
         if self._session is None or self._session.closed:
             self._session = aiohttp.ClientSession(
                 headers={
+                    "Accept": "application/json, text/event-stream",
                     "Content-Type": "application/json",
                     "Authorization": f"Bearer {self._api_key}",
                 }
