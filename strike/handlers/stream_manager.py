@@ -24,10 +24,19 @@ current_subagent: ContextVar[str | None] = ContextVar("current_subagent", defaul
 class StreamSession:
     """Lifecycle wrapper for a single Slack streaming message."""
 
-    def __init__(self, client: Any, channel: str, thread_ts: str) -> None:
+    def __init__(
+        self,
+        client: Any,
+        channel: str,
+        thread_ts: str,
+        recipient_team_id: str | None = None,
+        recipient_user_id: str | None = None,
+    ) -> None:
         self._client = client
         self._channel = channel
         self._thread_ts = thread_ts
+        self._recipient_team_id = recipient_team_id
+        self._recipient_user_id = recipient_user_id
         self._stream_id: str | None = None
         self._stopped = False
 
@@ -35,17 +44,25 @@ class StreamSession:
     def is_active(self) -> bool:
         return self._stream_id is not None and not self._stopped
 
-    async def start(self, display_mode: str = "timeline") -> bool:
+    async def start(self, task_display_mode: str = "timeline") -> bool:
         """Start a streaming message. Returns True on success."""
         try:
-            resp = await self._client.chat_startStream(
-                channel=self._channel,
-                thread_ts=self._thread_ts,
-                display_mode=display_mode,
-            )
-            self._stream_id = resp.get("stream_id")
+            kwargs: dict[str, Any] = {
+                "channel": self._channel,
+                "thread_ts": self._thread_ts,
+                "task_display_mode": task_display_mode,
+            }
+            # Add required recipient IDs if available
+            if self._recipient_team_id:
+                kwargs["recipient_team_id"] = self._recipient_team_id
+            if self._recipient_user_id:
+                kwargs["recipient_user_id"] = self._recipient_user_id
+
+            resp = await self._client.chat_startStream(**kwargs)
+            # Slack API returns 'ts' not 'stream_id'
+            self._stream_id = resp.get("ts")
             if not self._stream_id:
-                log.warning("chat.startStream returned no stream_id")
+                log.warning("chat.startStream returned no ts")
                 return False
             return True
         except (AttributeError, Exception) as exc:
@@ -57,8 +74,9 @@ class StreamSession:
         if not self.is_active:
             return
         try:
+            # Slack API uses 'ts' not 'stream_id'
             await self._client.chat_appendStream(
-                stream_id=self._stream_id,
+                ts=self._stream_id,
                 channel=self._channel,
                 chunks=[{"type": "markdown_text", "text": text}],
             )
@@ -91,8 +109,9 @@ class StreamSession:
             }
             if details:
                 chunk["details"] = details
+            # Slack API uses 'ts' not 'stream_id'
             await self._client.chat_appendStream(
-                stream_id=self._stream_id,
+                ts=self._stream_id,
                 channel=self._channel,
                 chunks=[chunk],
             )
@@ -105,8 +124,9 @@ class StreamSession:
             return
         self._stopped = True
         try:
+            # Slack API uses 'ts' not 'stream_id'
             await self._client.chat_stopStream(
-                stream_id=self._stream_id,
+                ts=self._stream_id,
                 channel=self._channel,
             )
         except Exception:

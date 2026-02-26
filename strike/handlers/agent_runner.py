@@ -199,6 +199,8 @@ async def run_agent_session(
     repo_manager: Any = None,
     can_code: bool = True,
     session_store: SessionStore | None = None,
+    recipient_team_id: str | None = None,
+    recipient_user_id: str | None = None,
 ) -> None:
     """Run a query through the Claude Agent SDK session."""
     current_thread_ts.set(thread_ts)
@@ -325,7 +327,13 @@ async def run_agent_session(
             # Start streaming if interim mode is active
             stream: StreamSession | None = None
             if deliver_interim:
-                stream = StreamSession(client, channel, thread_ts)
+                stream = StreamSession(
+                    client,
+                    channel,
+                    thread_ts,
+                    recipient_team_id=recipient_team_id,
+                    recipient_user_id=recipient_user_id,
+                )
                 started = await stream.start("timeline")
                 if not started:
                     stream = None

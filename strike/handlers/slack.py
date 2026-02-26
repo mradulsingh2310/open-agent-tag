@@ -166,6 +166,72 @@ async def _fetch_plan_by_walking_back(
     return None
 
 
+async def _fetch_thread_context_for_reply(
+    client, channel: str, thread_ts: str, current_ts: str, limit: int = 10
+) -> str | None:
+    """Fetch thread messages before the current message to provide context.
+
+    Args:
+        client: Slack API client
+        channel: Channel ID
+        thread_ts: Thread parent timestamp
+        current_ts: Current message timestamp (to stop before this message)
+        limit: Maximum number of messages to fetch
+
+    Returns:
+        Formatted thread context string or None if no context available
+    """
+    try:
+        result = await client.conversations_replies(
+            channel=channel,
+            ts=thread_ts,
+            limit=100,  # Fetch enough to find messages before current
+        )
+        messages = result.get("messages", [])
+
+        # Find current message index
+        current_idx = None
+        for i, msg in enumerate(messages):
+            if msg.get("ts") == current_ts:
+                current_idx = i
+                break
+
+        if current_idx is None or current_idx == 0:
+            return None  # No messages before current
+
+        # Get messages before current (up to limit)
+        context_messages = messages[:current_idx]
+        if len(context_messages) > limit:
+            context_messages = context_messages[-limit:]
+
+        # Format messages
+        formatted = []
+        for msg in context_messages:
+            text = msg.get("text", "").strip()
+            if not text:
+                continue
+            # Skip button-only bot messages
+            if text == "Do you want to implement this plan?":
+                continue
+            # Skip bot metadata messages
+            if text.startswith(":mag: Bug detected via Jam.dev"):
+                continue
+
+            user_id = msg.get("user", "unknown")
+            # Resolve user mention for display
+            user_display = f"<@{user_id}>" if user_id != "unknown" else "unknown"
+            formatted.append(f"{user_display}: {text}")
+
+        if not formatted:
+            return None
+
+        return "\n\n".join(formatted)
+
+    except Exception:
+        log.debug("Failed to fetch thread context for reply", exc_info=True)
+        return None
+
+
 # ── Session loop + edit helpers ──────────────────────────────────────
 
 
@@ -263,6 +329,17 @@ async def _handle_edit(
     clean_old = _MENTION_RE.sub("", old_text).strip()
     edit_msg = f"[EDIT] Original: '{clean_old}' → Updated: '{clean_new}'"
 
+    # If this is a reply in a thread, fetch context for edited messages too
+    if original_ts != thread_ts:
+        thread_context = await _fetch_thread_context_for_reply(
+            client, channel, thread_ts, original_ts, limit=10
+        )
+        if thread_context:
+            edit_msg = (
+                f"**Thread Context:**\n\n{thread_context}\n\n---\n\n"
+                f"**{edit_msg}**"
+            )
+
     session_manager = get_session_manager()
 
     # Determine coding permission
@@ -337,6 +414,7 @@ async def _handle_query(
     dispatcher: ToolDispatcher,
     repo_manager: Any = None,
     user_id: str | None = None,
+    team_id: str | None = None,
 ) -> None:
     """Shared entry point for handling a user query from any Slack surface."""
     if not user_query:
@@ -379,6 +457,17 @@ async def _handle_query(
     if jam_match and not clean_query.startswith("[BUG-FIX AUTOMATION]"):
         clean_query = _build_jam_bug_query(jam_match.group(0), clean_query)
         flags.model = "opus"
+
+    # If this is a reply (not parent message), fetch thread context
+    if ts != thread_ts:
+        thread_context = await _fetch_thread_context_for_reply(
+            client, channel, thread_ts, ts, limit=10
+        )
+        if thread_context:
+            clean_query = (
+                f"**Thread Context:**\n\n{thread_context}\n\n---\n\n"
+                f"**Your task:** {clean_query}"
+            )
 
     # Handle --plan mode restriction for non-engineers
     if flags.plan_mode and not can_code:
@@ -438,6 +527,8 @@ async def _handle_query(
             repo_manager=repo_manager or _repo_manager,
             can_code=can_code,
             session_store=_session_store,
+            recipient_team_id=team_id,
+            recipient_user_id=user_id,
         )
     )
     session_manager.register_session(thread_ts, loop_task)
@@ -684,6 +775,7 @@ async def start_slack(
             dispatcher=dispatcher,
             repo_manager=repo_manager,
             user_id=event.get("user"),
+            team_id=event.get("team"),
         )
 
     @app.event("message")
@@ -706,6 +798,7 @@ async def start_slack(
                 dispatcher=dispatcher,
                 repo_manager=repo_manager,
                 user_id=event.get("user"),
+                team_id=event.get("team"),
             )
             return
 
@@ -738,6 +831,7 @@ async def start_slack(
                 dispatcher=dispatcher,
                 repo_manager=repo_manager,
                 user_id=event.get("user"),
+                team_id=event.get("team"),
             )
 
     @app.event("reaction_added")
