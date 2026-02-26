@@ -12,9 +12,9 @@ from strike.handlers.stream_manager import StreamSession, current_stream
 class TestStreamSession:
     """Tests for StreamSession lifecycle."""
 
-    def _make_client(self, stream_id: str = "stream_123") -> AsyncMock:
+    def _make_client(self, ts: str = "1503435956.000247") -> AsyncMock:
         client = AsyncMock()
-        client.chat_startStream.return_value = {"stream_id": stream_id}
+        client.chat_startStream.return_value = {"ok": True, "channel": "C123", "ts": ts}
         return client
 
     @pytest.mark.asyncio
@@ -29,7 +29,7 @@ class TestStreamSession:
         client.chat_startStream.assert_awaited_once_with(
             channel="C123",
             thread_ts="ts123",
-            display_mode="timeline",
+            task_display_mode="timeline",
         )
 
     @pytest.mark.asyncio
@@ -74,7 +74,7 @@ class TestStreamSession:
         await session.append_text("Hello world")
 
         client.chat_appendStream.assert_awaited_once_with(
-            stream_id="stream_123",
+            ts="1503435956.000247",
             channel="C123",
             chunks=[{"type": "markdown_text", "body": "Hello world"}],
         )
@@ -137,7 +137,7 @@ class TestStreamSession:
 
         assert session.is_active is False
         client.chat_stopStream.assert_awaited_once_with(
-            stream_id="stream_123",
+            ts="1503435956.000247",
             channel="C123",
         )
 
