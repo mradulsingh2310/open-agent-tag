@@ -320,6 +320,7 @@ async def run_agent_session(
             last_model = "unknown"
             last_text: str | None = None
             deliver_interim = session.plan_mode or flags.interim
+            subagent_map: dict[str, str] = {}
 
             # Start streaming if interim mode is active
             stream: StreamSession | None = None
@@ -336,6 +337,14 @@ async def run_agent_session(
                     if isinstance(msg, AssistantMessage):
                         last_model = getattr(msg, "model", "unknown")
 
+                        # Detect subagent context via parent_tool_use_id
+                        parent_id = getattr(msg, "parent_tool_use_id", None)
+                        subagent_name = subagent_map.get(parent_id, "") if parent_id else ""
+
+                        # Set ContextVar so PostToolUse hooks can read it
+                        from strike.handlers.stream_manager import current_subagent
+                        subagent_token = current_subagent.set(subagent_name or None)
+
                         message_parts: list[str] = []
                         for block in msg.content:
                             if isinstance(block, TextBlock):
@@ -344,12 +353,24 @@ async def run_agent_session(
                                 message_parts.append(f"**💭 Thinking:** _{block.thinking}_")
                             elif isinstance(block, ToolUseBlock):
                                 log.info("Tool call: %s(%s)", block.name, block.input)
+
+                                # Track Task tool invocations for subagent mapping
+                                if block.name == "Task":
+                                    agent_type = block.input.get("subagent_type", "subagent")
+                                    subagent_map[block.id] = agent_type
+
                                 if stream:
+                                    title = format_tool_status(
+                                        block.name, block.input, prefix=subagent_name,
+                                    )
                                     await stream.append_task(
                                         task_id=block.id,
-                                        title=format_tool_status(block.name, block.input),
+                                        title=title,
                                         status="in_progress",
                                     )
+
+                        # Reset ContextVar after processing message
+                        current_subagent.reset(subagent_token)
 
                         if message_parts:
                             if stream:
