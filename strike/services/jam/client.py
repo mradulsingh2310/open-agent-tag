@@ -24,14 +24,70 @@ class JamClient:
         self._api_key = api_key
         self._session: aiohttp.ClientSession | None = None
         self._request_id = 0
+        self._mcp_session_id: str | None = None
+
+    async def _initialize(self) -> None:
+        """Initialize MCP session by calling the initialize endpoint.
+
+        The Jam.dev MCP API requires a session ID from the initialize
+        handshake. This session ID is returned in the Mcp-Session-Id
+        response header and must be included in all subsequent requests.
+        """
+        if self._mcp_session_id is not None:
+            return  # Already initialized
+
+        # Create a temporary session for the initialize call
+        temp_session = aiohttp.ClientSession(
+            headers={
+                "Accept": "application/json, text/event-stream",
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {self._api_key}",
+            }
+        )
+
+        try:
+            payload = {
+                "jsonrpc": "2.0",
+                "id": 0,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2024-11-05",
+                    "capabilities": {},
+                    "clientInfo": {
+                        "name": "strike",
+                        "version": "1.0.0",
+                    },
+                },
+            }
+
+            async with temp_session.post(_BASE_URL, json=payload) as resp:
+                if resp.status != 200:
+                    body = await resp.text()
+                    log.error("Jam MCP initialize failed %d: %s", resp.status, body[:500])
+                    raise RuntimeError(f"Failed to initialize Jam MCP session: {resp.status}")
+
+                # Extract session ID from response header
+                self._mcp_session_id = resp.headers.get("Mcp-Session-Id")
+                if not self._mcp_session_id:
+                    log.error("No Mcp-Session-Id header in initialize response")
+                    raise RuntimeError("Jam MCP API did not return a session ID")
+
+                log.info("Initialized Jam MCP session: %s", self._mcp_session_id)
+        finally:
+            await temp_session.close()
 
     async def _get_session(self) -> aiohttp.ClientSession:
+        # Ensure we have a session ID before creating the client session
+        if self._mcp_session_id is None:
+            await self._initialize()
+
         if self._session is None or self._session.closed:
             self._session = aiohttp.ClientSession(
                 headers={
                     "Accept": "application/json, text/event-stream",
                     "Content-Type": "application/json",
                     "Authorization": f"Bearer {self._api_key}",
+                    "Mcp-Session-Id": self._mcp_session_id or "",
                 }
             )
         return self._session

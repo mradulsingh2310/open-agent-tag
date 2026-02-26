@@ -23,6 +23,77 @@ class TestJamClientInit:
         c = JamClient(api_key="abc123")
         assert c._session is None
 
+    def test_mcp_session_id_starts_none(self):
+        c = JamClient(api_key="abc123")
+        assert c._mcp_session_id is None
+
+
+class TestInitialize:
+    """Test the MCP session initialization flow."""
+
+    @pytest.mark.asyncio
+    async def test_initialize_success(self, client):
+        mock_resp = AsyncMock()
+        mock_resp.status = 200
+        mock_resp.headers = {"Mcp-Session-Id": "test-session-123"}
+        mock_resp.json = AsyncMock(return_value={"jsonrpc": "2.0", "id": 0, "result": {}})
+
+        mock_session = AsyncMock()
+        mock_session.post = MagicMock(return_value=AsyncMock(
+            __aenter__=AsyncMock(return_value=mock_resp),
+            __aexit__=AsyncMock(return_value=False),
+        ))
+        mock_session.close = AsyncMock()
+
+        with patch("aiohttp.ClientSession", return_value=mock_session):
+            await client._initialize()
+
+        assert client._mcp_session_id == "test-session-123"
+        mock_session.close.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_initialize_already_initialized(self, client):
+        client._mcp_session_id = "existing-session"
+
+        with patch("aiohttp.ClientSession") as mock_client_session:
+            await client._initialize()
+            mock_client_session.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_initialize_http_error(self, client):
+        mock_resp = AsyncMock()
+        mock_resp.status = 401
+        mock_resp.text = AsyncMock(return_value="Unauthorized")
+
+        mock_session = AsyncMock()
+        mock_session.post = MagicMock(return_value=AsyncMock(
+            __aenter__=AsyncMock(return_value=mock_resp),
+            __aexit__=AsyncMock(return_value=False),
+        ))
+        mock_session.close = AsyncMock()
+
+        with patch("aiohttp.ClientSession", return_value=mock_session):
+            with pytest.raises(RuntimeError, match="Failed to initialize Jam MCP session"):
+                await client._initialize()
+
+    @pytest.mark.asyncio
+    async def test_initialize_missing_session_id(self, client):
+        mock_resp = AsyncMock()
+        mock_resp.status = 200
+        mock_resp.headers = {}  # Missing Mcp-Session-Id
+        mock_resp.json = AsyncMock(return_value={"jsonrpc": "2.0", "id": 0, "result": {}})
+
+        mock_session = AsyncMock()
+        mock_session.post = MagicMock(return_value=AsyncMock(
+            __aenter__=AsyncMock(return_value=mock_resp),
+            __aexit__=AsyncMock(return_value=False),
+        ))
+        mock_session.close = AsyncMock()
+
+        with patch("aiohttp.ClientSession", return_value=mock_session):
+            with pytest.raises(RuntimeError, match="did not return a session ID"):
+                await client._initialize()
+
 
 class TestExtractText:
     def test_text_blocks(self, client):
@@ -50,6 +121,9 @@ class TestCallTool:
 
     @pytest.mark.asyncio
     async def test_successful_call(self, client):
+        # Mock the session ID to bypass initialization
+        client._mcp_session_id = "test-session-123"
+
         mock_resp = AsyncMock()
         mock_resp.status = 200
         mock_resp.json = AsyncMock(return_value={
@@ -73,6 +147,9 @@ class TestCallTool:
 
     @pytest.mark.asyncio
     async def test_http_error_returns_error_string(self, client):
+        # Mock the session ID to bypass initialization
+        client._mcp_session_id = "test-session-123"
+
         mock_resp = AsyncMock()
         mock_resp.status = 500
         mock_resp.text = AsyncMock(return_value="Internal Server Error")
@@ -90,6 +167,9 @@ class TestCallTool:
 
     @pytest.mark.asyncio
     async def test_jsonrpc_error_returns_error_string(self, client):
+        # Mock the session ID to bypass initialization
+        client._mcp_session_id = "test-session-123"
+
         mock_resp = AsyncMock()
         mock_resp.status = 200
         mock_resp.json = AsyncMock(return_value={
