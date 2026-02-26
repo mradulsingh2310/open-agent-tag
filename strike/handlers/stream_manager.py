@@ -58,15 +58,37 @@ class StreamSession:
             if self._recipient_user_id:
                 kwargs["recipient_user_id"] = self._recipient_user_id
 
+            log.debug("chat.startStream called with kwargs: %s", kwargs)
             resp = await self._client.chat_startStream(**kwargs)
-            # Slack API returns 'ts' not 'stream_id'
-            self._stream_id = resp.get("ts")
-            if not self._stream_id:
-                log.warning("chat.startStream returned no ts")
+            log.debug("chat.startStream response: %s", resp)
+
+            # Check for Slack API error response
+            if resp and not resp.get("ok", True):
+                error = resp.get("error", "unknown_error")
+                log.warning("chat.startStream API error: %s, response: %s", error, resp)
+                # Specific errors for missing recipient IDs
+                if error in ("missing_recipient_team_id", "missing_recipient_user_id"):
+                    log.error(
+                        "Streaming requires recipient_team_id and recipient_user_id for channels. "
+                        "team_id=%s, user_id=%s",
+                        self._recipient_team_id,
+                        self._recipient_user_id,
+                    )
                 return False
+
+            # Slack API returns 'ts' not 'stream_id'
+            self._stream_id = resp.get("ts") if resp else None
+            if not self._stream_id:
+                log.warning("chat.startStream returned no ts, full response: %s", resp)
+                return False
+            log.info("chat.startStream succeeded, stream ts: %s", self._stream_id)
             return True
-        except (AttributeError, Exception) as exc:
-            log.info("Streaming unavailable: %s", exc)
+        except AttributeError as exc:
+            # API method doesn't exist (streaming not available on this workspace)
+            log.info("Streaming unavailable - chat.startStream not found: %s", exc)
+            return False
+        except Exception as exc:
+            log.warning("chat.startStream failed: %s", exc, exc_info=True)
             return False
 
     async def append_text(self, text: str) -> None:

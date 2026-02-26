@@ -869,6 +869,8 @@ async def start_slack(
         thread_ts = body["message"].get("thread_ts") or body["message"]["ts"]
         button_message_ts = body["message"]["ts"]
         user_id = body["user"]["id"]
+        # Extract team_id from body if available
+        team_id = body.get("team", {}).get("id") or body.get("user", {}).get("team_id")
 
         # Check if user is authorized to proceed with implementation
         can_code = True
@@ -939,6 +941,8 @@ async def start_slack(
                 repo_manager=_repo_manager,
                 can_code=can_code,
                 session_store=_session_store,
+                recipient_team_id=team_id,
+                recipient_user_id=user_id,
             )
         )
         session_manager.register_session(thread_ts, task)
