@@ -286,23 +286,39 @@ _TOOL_STATUS_MAP: dict[str, Callable[[dict[str, Any]], str]] = {
     "create_worktree": lambda inp: f"Setting up workspace for {inp.get('repo', '')}...",
     "commit_and_pr": lambda _: "Creating pull request...",
     "ask_user_question": lambda _: "Waiting for your answer...",
+    "Task": lambda inp: f"Delegating to {inp.get('subagent_type', 'subagent')}...",
 }
 
 
-def format_tool_status(tool_name: str, tool_input: dict[str, Any]) -> str:
-    """Build a human-readable status string for Slack."""
-    # Strip MCP prefix (mcp__strike__search_code → search_code)
+def format_tool_status(
+    tool_name: str,
+    tool_input: dict[str, Any],
+    prefix: str = "",
+) -> str:
+    """Build a human-readable status string for Slack.
+
+    Args:
+        tool_name: The raw tool name (may include mcp__strike__ prefix).
+        tool_input: The tool input dict.
+        prefix: Optional subagent name to prepend (e.g. "bug-detective").
+    """
+    # Strip MCP prefix (mcp__strike__search_code -> search_code)
     short_name = tool_name
     if short_name.startswith("mcp__strike__"):
-        short_name = short_name[len("mcp__strike__") :]
+        short_name = short_name[len("mcp__strike__"):]
 
     formatter = _TOOL_STATUS_MAP.get(short_name)
     if formatter:
         try:
-            return formatter(tool_input)
+            status = formatter(tool_input)
         except (KeyError, TypeError):
-            pass
-    return f"Using {short_name}..."
+            status = f"Using {short_name}..."
+    else:
+        status = f"Using {short_name}..."
+
+    if prefix:
+        return f"{prefix}: {status}"
+    return status
 
 
 def build_slack_status_hook(

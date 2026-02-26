@@ -175,6 +175,37 @@ class TestFormatToolStatus:
         )
         assert "Reading" in result
 
+    def test_task_tool_with_subagent_type(self):
+        result = format_tool_status("Task", {"description": "Search code", "subagent_type": "code-explorer"})
+        assert result == "Delegating to code-explorer..."
+
+    def test_task_tool_without_subagent_type(self):
+        result = format_tool_status("Task", {"description": "Search code"})
+        assert result == "Delegating to subagent..."
+
+
+class TestFormatToolStatusWithPrefix:
+    """Tests for format_tool_status with subagent prefix."""
+
+    def test_prefix_prepended(self):
+        result = format_tool_status(
+            "mcp__strike__search_code",
+            {"pattern": "auth", "repo": "zeus"},
+            prefix="bug-detective",
+        )
+        assert result == "bug-detective: Searching for 'auth' in zeus..."
+
+    def test_no_prefix(self):
+        result = format_tool_status(
+            "mcp__strike__search_code",
+            {"pattern": "auth", "repo": "zeus"},
+        )
+        assert result == "Searching for 'auth' in zeus..."
+
+    def test_prefix_on_unknown_tool(self):
+        result = format_tool_status("SomeNewTool", {}, prefix="code-explorer")
+        assert result == "code-explorer: Using SomeNewTool..."
+
 
 class TestBuildPlanModeGuard:
     """Tests for build_plan_mode_guard hook."""
