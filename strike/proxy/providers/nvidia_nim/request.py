@@ -3,11 +3,11 @@
 from typing import Any
 
 import logging
+from strike.proxy.config.nim import NimSettings
+from strike.proxy.providers.common.message_converter import AnthropicToOpenAIConverter
 
 logger = logging.getLogger(__name__)
 
-from strike.proxy.config.nim import NimSettings
-from strike.proxy.providers.common.message_converter import AnthropicToOpenAIConverter
 
 
 def _set_if_not_none(body: dict[str, Any], key: str, value: Any) -> None:

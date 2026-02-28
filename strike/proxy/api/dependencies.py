@@ -2,12 +2,12 @@
 
 from fastapi import HTTPException
 import logging
-
-logger = logging.getLogger(__name__)
-
 from strike.proxy.config.settings import NVIDIA_NIM_BASE_URL, Settings
 from strike.proxy.config.settings import get_settings as _get_settings
 from strike.proxy.providers.base import BaseProvider, ProviderConfig
+
+logger = logging.getLogger(__name__)
+
 
 # Global provider instance (singleton)
 _provider: BaseProvider | None = None

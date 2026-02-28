@@ -4,12 +4,12 @@ from enum import StrEnum
 from typing import Any, Literal
 
 import logging
-
-logger = logging.getLogger(__name__)
 from pydantic import BaseModel, field_validator, model_validator
-
 from strike.proxy.config.settings import get_settings
 from strike.proxy.providers.model_utils import normalize_model_name
+
+logger = logging.getLogger(__name__)
+
 
 # =============================================================================
 # Content Block Types

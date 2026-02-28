@@ -6,14 +6,14 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 import logging
+from strike.proxy.config.settings import get_settings
+from strike.proxy.providers.exceptions import ProviderError
+from .dependencies import cleanup_provider, get_provider
+from .routes import router
 
 logger = logging.getLogger(__name__)
 
-from strike.proxy.config.settings import get_settings
-from strike.proxy.providers.exceptions import ProviderError
 
-from .dependencies import cleanup_provider, get_provider
-from .routes import router
 
 
 _SHUTDOWN_TIMEOUT_S = 5.0

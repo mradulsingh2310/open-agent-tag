@@ -5,14 +5,14 @@ from __future__ import annotations
 import asyncio
 
 from dotenv import load_dotenv
-
-load_dotenv()
-
 from strike.handlers.slack import start_slack
 from strike.infra.health import start_health_server
 from strike.infra.telemetry import setup_otel
 from strike.infra.tracing import setup_mlflow_tracing
 from strike.common.config import DATA_DIR, REPOS_DIR, load_config
+
+load_dotenv()
+
 
 log = setup_otel()
 setup_mlflow_tracing()

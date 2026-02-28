@@ -6,19 +6,19 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 import logging
-
-logger = logging.getLogger(__name__)
-
 from strike.proxy.config.settings import Settings
 from strike.proxy.providers.base import BaseProvider
 from strike.proxy.providers.exceptions import ProviderError
 from strike.proxy.providers.logging_utils import build_request_summary, log_request_compact
-
 from .dependencies import get_provider, get_settings
 from .models.anthropic import MessagesRequest, TokenCountRequest
 from .models.responses import TokenCountResponse
 from .optimization_handlers import try_optimizations
 from .request_utils import get_token_count
+
+logger = logging.getLogger(__name__)
+
+
 
 router = APIRouter()
 

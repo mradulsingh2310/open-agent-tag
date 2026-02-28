@@ -7,11 +7,7 @@ optimization is enabled, otherwise None.
 import uuid
 
 import logging
-
-logger = logging.getLogger(__name__)
-
 from strike.proxy.config.settings import Settings
-
 from .command_utils import extract_command_prefix, extract_filepaths_from_command
 from .detection import (
     is_filepath_extraction_request,
@@ -22,6 +18,10 @@ from .detection import (
 )
 from .models.anthropic import MessagesRequest
 from .models.responses import MessagesResponse, Usage
+
+logger = logging.getLogger(__name__)
+
+
 
 
 def try_prefix_detection(

@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any, Callable, Awaitable
 
 from claude_agent_sdk import HookMatcher
 from claude_agent_sdk.types import HookInput, HookContext, HookJSONOutput
+import re
 
 if TYPE_CHECKING:
     from strike.agents.sdk_session import SDKSession
@@ -40,7 +41,6 @@ _BLOCKED_BASH_EXACT_COMMANDS: set[str] = {
 # These patterns prevent environment variable leakage (SLACK_BOT_TOKEN, etc.)
 # to child processes spawned by build tools.  Install/compile commands are fine;
 # script-execution subcommands are not.
-import re
 
 _BLOCKED_RUNTIME_EXEC_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     # Maven code-execution plugins

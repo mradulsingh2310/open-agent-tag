@@ -10,12 +10,7 @@ from typing import Any
 
 import httpx
 import logging
-
-logger = logging.getLogger(__name__)
-
-_DUMP_DIR = Path(os.getenv("STRIKE_PROXY_DUMP_DIR", "/tmp/strike_proxy_dumps"))
 from openai import AsyncOpenAI
-
 from strike.proxy.providers.base import BaseProvider, ProviderConfig
 from strike.proxy.providers.common import (
     ContentType,
@@ -26,6 +21,11 @@ from strike.proxy.providers.common import (
     map_stop_reason,
 )
 from strike.proxy.providers.rate_limit import GlobalRateLimiter
+
+logger = logging.getLogger(__name__)
+
+_DUMP_DIR = Path(os.getenv("STRIKE_PROXY_DUMP_DIR", "/tmp/strike_proxy_dumps"))
+
 
 
 class OpenAICompatibleProvider(BaseProvider):
