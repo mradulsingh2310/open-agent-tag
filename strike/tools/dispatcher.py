@@ -236,6 +236,14 @@ class ToolDispatcher:
             return [{"type": "text", "text": self._SLACK_UNAVAILABLE}]
         return await self._slack.fetch_image(file_id=inp["file_id"])
 
+    async def _handle_fetch_slack_file(self, inp: dict) -> str:
+        if not self._slack:
+            return self._SLACK_UNAVAILABLE
+        return await self._slack.fetch_file(
+            file_id=inp["file_id"],
+            save_dir=inp.get("save_dir", "."),
+        )
+
     # ── Changelog tools ──────────────────────────────────────────────
 
     async def _handle_fetch_changelog_pr_diff(self, inp: dict) -> str:

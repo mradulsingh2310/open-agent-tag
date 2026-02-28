@@ -25,8 +25,11 @@ from strike.agents.sdk_hooks import (
     build_lsp_enforcement_hook,
     build_team_auth_guard,
     build_stream_task_complete_hook,
+    build_plan_phase_hook,
     build_hooks,
     format_tool_status,
+    format_tool_output,
+    build_tool_sources,
 )
 
 
@@ -497,7 +500,7 @@ class TestBuildHooks:
         result = build_hooks()
         assert "PreToolUse" in result
         assert len(result["PreToolUse"]) == 1
-        assert len(result["PreToolUse"][0].hooks) == 2  # aws_safety + runtime_exec
+        assert len(result["PreToolUse"][0].hooks) == 3  # aws_safety + runtime_exec + plan_phase
 
     def test_creates_pre_tool_hook_with_status(self):
         set_status = AsyncMock()
@@ -506,8 +509,8 @@ class TestBuildHooks:
         assert "PreToolUse" in result
         assert len(result["PreToolUse"]) == 1
         assert (
-            len(result["PreToolUse"][0].hooks) == 3
-        )  # status + aws_safety + runtime_exec
+            len(result["PreToolUse"][0].hooks) == 4
+        )  # status + aws_safety + runtime_exec + plan_phase
 
     def test_creates_pre_tool_hook_with_session_holder(self):
         session_holder = [None]
@@ -516,8 +519,8 @@ class TestBuildHooks:
         assert "PreToolUse" in result
         assert len(result["PreToolUse"]) == 1
         assert (
-            len(result["PreToolUse"][0].hooks) == 4
-        )  # touch + plan_guard + aws_safety + runtime_exec
+            len(result["PreToolUse"][0].hooks) == 5
+        )  # touch + plan_guard + aws_safety + runtime_exec + plan_phase
 
     def test_creates_all_hooks(self):
         set_status = AsyncMock()
@@ -527,8 +530,8 @@ class TestBuildHooks:
         assert "PreToolUse" in result
         assert len(result["PreToolUse"]) == 1
         assert (
-            len(result["PreToolUse"][0].hooks) == 5
-        )  # touch + status + plan_guard + aws_safety + runtime_exec
+            len(result["PreToolUse"][0].hooks) == 6
+        )  # touch + status + plan_guard + aws_safety + runtime_exec + plan_phase
 
     def test_hooks_are_hook_matchers(self):
         set_status = AsyncMock()
@@ -912,8 +915,8 @@ class TestHooksIntegration:
         assert "PreToolUse" in hooks
         assert len(hooks["PreToolUse"]) == 1
         assert (
-            len(hooks["PreToolUse"][0].hooks) == 5
-        )  # touch + status + plan_guard + aws_safety + runtime_exec
+            len(hooks["PreToolUse"][0].hooks) == 6
+        )  # touch + status + plan_guard + aws_safety + runtime_exec + plan_phase
 
     @pytest.mark.asyncio
     async def test_multiple_tool_calls_in_plan_mode(self):
@@ -1083,13 +1086,13 @@ class TestBuildHooksWithLsp:
     def test_lsp_enabled_adds_enforcement_hook(self):
         result = build_hooks(lsp_enabled=True)
         assert "PreToolUse" in result
-        # aws_safety + runtime_exec + lsp_enforcement = 3
-        assert len(result["PreToolUse"][0].hooks) == 3
+        # aws_safety + runtime_exec + lsp_enforcement + plan_phase = 4
+        assert len(result["PreToolUse"][0].hooks) == 4
 
     def test_lsp_disabled_by_default(self):
         result = build_hooks()
-        # aws_safety + runtime_exec = 2
-        assert len(result["PreToolUse"][0].hooks) == 2
+        # aws_safety + runtime_exec + plan_phase = 3
+        assert len(result["PreToolUse"][0].hooks) == 3
 
     def test_lsp_with_all_hooks(self):
         set_status = AsyncMock()
@@ -1099,8 +1102,8 @@ class TestBuildHooksWithLsp:
             session_holder=session_holder,
             lsp_enabled=True,
         )
-        # touch + status + plan_guard + aws_safety + runtime_exec + lsp_enforcement = 6
-        assert len(result["PreToolUse"][0].hooks) == 6
+        # touch + status + plan_guard + aws_safety + runtime_exec + lsp_enforcement + plan_phase = 7
+        assert len(result["PreToolUse"][0].hooks) == 7
 
 
 class TestLspConstants:
@@ -1368,18 +1371,18 @@ class TestBuildHooksWithCanCode:
         result = build_hooks(session_holder=session_holder, can_code=True)
 
         assert "PreToolUse" in result
-        # touch + plan_guard + aws_safety + runtime_exec = 4 (no team auth guard)
+        # touch + plan_guard + aws_safety + runtime_exec + plan_phase = 5 (no team auth guard)
         hooks_count = len(result["PreToolUse"][0].hooks)
-        assert hooks_count == 4
+        assert hooks_count == 5
 
     def test_can_code_false_adds_team_guard(self):
         session_holder = [None]
         result = build_hooks(session_holder=session_holder, can_code=False)
 
         assert "PreToolUse" in result
-        # touch + plan_guard + team_auth + aws_safety + runtime_exec = 5
+        # touch + plan_guard + team_auth + aws_safety + runtime_exec + plan_phase = 6
         hooks_count = len(result["PreToolUse"][0].hooks)
-        assert hooks_count == 5
+        assert hooks_count == 6
 
     def test_can_code_defaults_to_true(self):
         session_holder = [None]
@@ -1388,7 +1391,7 @@ class TestBuildHooksWithCanCode:
         assert "PreToolUse" in result
         # Default can_code=True, so no team auth guard
         hooks_count = len(result["PreToolUse"][0].hooks)
-        assert hooks_count == 4
+        assert hooks_count == 5
 
     def test_stream_task_complete_hook_always_registered(self):
         """The stream task complete hook is always in PostToolUse hooks."""
@@ -1442,11 +1445,12 @@ class TestStreamTaskCompleteHook:
                 {},
             )
             assert result == {}
-            stream.append_task.assert_awaited_once_with(
-                task_id="tool_456",
-                title="Searching for 'auth' in zeus...",
-                status="complete",
-            )
+            stream.append_task.assert_awaited_once()
+            call_kwargs = stream.append_task.call_args.kwargs
+            assert call_kwargs["task_id"] == "tool_456"
+            assert call_kwargs["title"] == "Searching for 'auth' in zeus..."
+            assert call_kwargs["status"] == "complete"
+            assert call_kwargs["output"]  # should have output summary
         finally:
             current_stream.reset(token)
 
@@ -1544,3 +1548,206 @@ class TestStreamTaskCompleteHookSubagent:
         assert call_kwargs["title"] == "Searching for 'auth' in zeus..."
 
         current_stream.reset(stream_token)
+
+
+class TestFormatToolOutput:
+    """Tests for format_tool_output()."""
+
+    def test_search_code_counts_matches(self):
+        response = "src/auth.py:10: def login()\nsrc/auth.py:20: def logout()"
+        result = format_tool_output("mcp__strike__search_code", {"pattern": "auth", "repo": "zeus"}, response)
+        assert "Found 2 matches" in result
+        assert "'auth'" in result
+        assert "zeus" in result
+
+    def test_read_file_counts_lines(self):
+        response = "line1\nline2\nline3\n"
+        result = format_tool_output("mcp__strike__read_file", {"repo": "zeus", "path": "main.py"}, response)
+        assert "Read" in result
+        assert "lines" in result
+        assert "zeus/main.py" in result
+
+    def test_list_files_counts_files(self):
+        response = "file1.py\nfile2.py\n\nfile3.py"
+        result = format_tool_output("mcp__strike__list_files", {"repo": "zeus", "path": "src"}, response)
+        assert "Listed 3 files" in result
+
+    def test_commit_and_pr_extracts_number(self):
+        response = "Created PR #42 in zeus"
+        result = format_tool_output("mcp__strike__commit_and_pr", {}, response)
+        assert result == "Created PR #42"
+
+    def test_commit_and_pr_no_number(self):
+        response = "Pull request created successfully"
+        result = format_tool_output("mcp__strike__commit_and_pr", {}, response)
+        assert result == "Created pull request"
+
+    def test_search_confluence(self):
+        result = format_tool_output("mcp__strike__search_confluence", {"query": "auth docs"}, "results")
+        assert result == "Found results for 'auth docs'"
+
+    def test_fallback_truncates_at_200(self):
+        response = "x" * 300
+        result = format_tool_output("unknown_tool", {}, response)
+        assert len(result) == 203  # 200 + "..."
+        assert result.endswith("...")
+
+    def test_fallback_short_response(self):
+        result = format_tool_output("unknown_tool", {}, "short")
+        assert result == "short"
+
+
+class TestBuildToolSources:
+    """Tests for build_tool_sources()."""
+
+    def test_returns_empty_when_no_repo_manager(self):
+        result = build_tool_sources("mcp__strike__read_file", {"repo": "zeus", "path": "a.py"}, None)
+        assert result == []
+
+    def test_returns_empty_for_non_file_tools(self):
+        repo_manager = MagicMock()
+        result = build_tool_sources("mcp__strike__search_confluence", {"query": "x"}, repo_manager)
+        assert result == []
+
+    def test_returns_empty_when_no_repo(self):
+        repo_manager = MagicMock()
+        result = build_tool_sources("mcp__strike__read_file", {"path": "a.py"}, repo_manager)
+        assert result == []
+
+    def test_returns_source_with_url(self):
+        repo_manager = MagicMock()
+        repo_manager.github_url.return_value = "https://github.com/org/zeus/blob/main/src/auth.py"
+        result = build_tool_sources(
+            "mcp__strike__read_file",
+            {"repo": "zeus", "path": "src/auth.py"},
+            repo_manager,
+        )
+        assert len(result) == 1
+        assert result[0]["type"] == "url"
+        assert result[0]["url"] == "https://github.com/org/zeus/blob/main/src/auth.py"
+        assert result[0]["text"] == "zeus/src/auth.py"
+
+    def test_returns_empty_when_github_url_empty(self):
+        repo_manager = MagicMock()
+        repo_manager.github_url.return_value = ""
+        result = build_tool_sources("mcp__strike__read_file", {"repo": "unknown", "path": "a.py"}, repo_manager)
+        assert result == []
+
+    def test_passes_line_numbers(self):
+        repo_manager = MagicMock()
+        repo_manager.github_url.return_value = "https://github.com/org/zeus/blob/main/a.py#L10-L20"
+        build_tool_sources(
+            "mcp__strike__read_file",
+            {"repo": "zeus", "path": "a.py", "start_line": 10, "end_line": 20},
+            repo_manager,
+        )
+        repo_manager.github_url.assert_called_once_with("zeus", "a.py", 10, 20)
+
+
+class TestStreamTaskCompleteHookWithOutput:
+    """Tests for build_stream_task_complete_hook with output/sources."""
+
+    @pytest.mark.asyncio
+    async def test_passes_output_and_sources_on_complete(self):
+        from strike.handlers.stream_manager import current_stream
+
+        mock_stream = AsyncMock()
+        mock_stream.is_active = True
+        token = current_stream.set(mock_stream)
+
+        repo_manager = MagicMock()
+        repo_manager.github_url.return_value = "https://github.com/org/zeus/blob/main/auth.py"
+
+        hook = build_stream_task_complete_hook(repo_manager=repo_manager)
+        await hook(
+            {
+                "tool_name": "mcp__strike__read_file",
+                "tool_input": {"repo": "zeus", "path": "auth.py"},
+                "tool_response": "line1\nline2\nline3",
+            },
+            "tool_99",
+            {},
+        )
+
+        call_kwargs = mock_stream.append_task.call_args.kwargs
+        assert call_kwargs["status"] == "complete"
+        assert "Read 3 lines" in call_kwargs["output"]
+        assert call_kwargs["sources"][0]["url"] == "https://github.com/org/zeus/blob/main/auth.py"
+
+        current_stream.reset(token)
+
+    @pytest.mark.asyncio
+    async def test_no_output_on_error(self):
+        from strike.handlers.stream_manager import current_stream
+
+        mock_stream = AsyncMock()
+        mock_stream.is_active = True
+        token = current_stream.set(mock_stream)
+
+        hook = build_stream_task_complete_hook()
+        await hook(
+            {
+                "tool_name": "mcp__strike__read_file",
+                "tool_input": {"repo": "zeus", "path": "missing.py"},
+                "tool_response": "Error: file not found",
+            },
+            "tool_100",
+            {},
+        )
+
+        call_kwargs = mock_stream.append_task.call_args.kwargs
+        assert call_kwargs["status"] == "error"
+        assert call_kwargs["output"] == ""
+        assert call_kwargs["sources"] is None
+
+        current_stream.reset(token)
+
+
+class TestBuildPlanPhaseHook:
+    """Tests for build_plan_phase_hook()."""
+
+    @pytest.mark.asyncio
+    async def test_updates_plan_title_on_search(self):
+        from strike.handlers.stream_manager import current_stream
+
+        mock_stream = AsyncMock()
+        mock_stream.is_active = True
+        token = current_stream.set(mock_stream)
+
+        hook = build_plan_phase_hook()
+        await hook(
+            {"tool_name": "mcp__strike__search_code", "tool_input": {"pattern": "auth"}},
+            "tool_1",
+            {},
+        )
+
+        mock_stream.update_plan_title.assert_awaited_once_with("Searching codebase...")
+        current_stream.reset(token)
+
+    @pytest.mark.asyncio
+    async def test_noop_for_unmapped_tool(self):
+        from strike.handlers.stream_manager import current_stream
+
+        mock_stream = AsyncMock()
+        mock_stream.is_active = True
+        token = current_stream.set(mock_stream)
+
+        hook = build_plan_phase_hook()
+        await hook(
+            {"tool_name": "WebSearch", "tool_input": {}},
+            "tool_1",
+            {},
+        )
+
+        mock_stream.update_plan_title.assert_not_awaited()
+        current_stream.reset(token)
+
+    @pytest.mark.asyncio
+    async def test_noop_when_no_stream(self):
+        hook = build_plan_phase_hook()
+        result = await hook(
+            {"tool_name": "mcp__strike__search_code", "tool_input": {}},
+            "tool_1",
+            {},
+        )
+        assert result == {}

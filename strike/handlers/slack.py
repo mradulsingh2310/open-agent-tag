@@ -59,6 +59,62 @@ _team_auth: TeamAuth | None = None
 _session_store: SessionStore | None = None
 
 
+# ── File attachment helpers ───────────────────────────────────────────
+
+_IMAGE_MIME_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp"}
+
+_MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024  # 5 MB
+
+
+def _extract_file_metadata(event: dict[str, Any]) -> list[dict]:
+    """Pull file metadata from a Slack event's ``files`` array."""
+    raw_files = event.get("files", [])
+    files = []
+    for f in raw_files:
+        files.append({
+            "id": f.get("id", ""),
+            "name": f.get("name", "unknown"),
+            "mimetype": f.get("mimetype", ""),
+            "size": f.get("size", 0),
+            "filetype": f.get("filetype", ""),
+        })
+    return files
+
+
+def _format_file_annotations(files: list[dict]) -> str:
+    """Format file metadata as a text block the agent can read."""
+    if not files:
+        return ""
+
+    lines = ["**Attached Files:**"]
+    has_images = False
+    for f in files:
+        mimetype = f["mimetype"]
+        name = f["name"]
+        size_kb = f["size"] / 1024
+        file_id = f["id"]
+        is_image = mimetype in _IMAGE_MIME_TYPES
+        too_large = f["size"] > _MAX_FILE_SIZE_BYTES
+
+        if is_image:
+            has_images = True
+            tag = "image"
+        else:
+            tag = "file"
+
+        size_str = f"{size_kb:.0f} KB" if size_kb < 1024 else f"{size_kb / 1024:.1f} MB"
+        warn = " **⚠ TOO LARGE**" if too_large else ""
+        lines.append(f"- [{tag}] `{name}` ({mimetype}, {size_str}, file_id: `{file_id}`){warn}")
+
+    lines.append("")
+    if has_images:
+        lines.append("Use `fetch_slack_image` to view images. Use `fetch_slack_file` to download files to the worktree.")
+    else:
+        lines.append("Use `fetch_slack_file` to download files to the worktree.")
+
+    return "\n".join(lines)
+
+
 # ── Event dedup ──────────────────────────────────────────────────────
 
 
@@ -220,7 +276,20 @@ async def _fetch_thread_context_for_reply(
             user_id = msg.get("user", "unknown")
             # Resolve user mention for display
             user_display = f"<@{user_id}>" if user_id != "unknown" else "unknown"
-            formatted.append(f"{user_display}: {text}")
+            entry = f"{user_display}: {text}"
+
+            # Append file attachment summaries from thread messages
+            msg_files = msg.get("files", [])
+            if msg_files:
+                file_parts = []
+                for f in msg_files:
+                    ftype = f.get("mimetype", "")
+                    fname = f.get("name", "unknown")
+                    fid = f.get("id", "")
+                    file_parts.append(f"[{ftype}] {fname} (id: {fid})")
+                entry += " | Attachments: " + ", ".join(file_parts)
+
+            formatted.append(entry)
 
         if not formatted:
             return None
@@ -329,6 +398,13 @@ async def _handle_edit(
     clean_old = _MENTION_RE.sub("", old_text).strip()
     edit_msg = f"[EDIT] Original: '{clean_old}' → Updated: '{clean_new}'"
 
+    # Include file annotations from edited message
+    files = _extract_file_metadata(message)
+    if files:
+        annotation = _format_file_annotations(files)
+        if annotation:
+            edit_msg = f"{annotation}\n\n---\n\n{edit_msg}"
+
     # If this is a reply in a thread, fetch context for edited messages too
     if original_ts != thread_ts:
         thread_context = await _fetch_thread_context_for_reply(
@@ -415,6 +491,7 @@ async def _handle_query(
     repo_manager: Any = None,
     user_id: str | None = None,
     team_id: str | None = None,
+    files: list[dict] | None = None,
 ) -> None:
     """Shared entry point for handling a user query from any Slack surface."""
     if not user_query:
@@ -451,6 +528,28 @@ async def _handle_query(
     # Parse flags from the message
     flags = parse_message_flags(user_query)
     clean_query = flags.raw_query or user_query
+
+    # Prepend file attachment annotations if present
+    has_images = False
+    if files:
+        annotation = _format_file_annotations(files)
+        if annotation:
+            clean_query = f"{annotation}\n\n---\n\n{clean_query}"
+            has_images = any(f["mimetype"] in _IMAGE_MIME_TYPES for f in files)
+            if has_images and not flags.model:
+                flags.model = "sonnet"
+
+    # Reset vision model override when no images in this message
+    if not has_images and not flags.model and _sdk_manager is not None:
+        existing = _sdk_manager.get_session(thread_ts)
+        if existing and existing.model_override:
+            from strike.common.llm_settings import DEFAULT_VISION_MODEL
+            if existing.model_override == DEFAULT_VISION_MODEL:
+                log.info(
+                    "No images in new message — clearing vision model override for %s",
+                    thread_ts,
+                )
+                existing.model_override = None
 
     # Auto-upgrade @mentions containing Jam URLs to bug-fix workflow
     jam_match = _JAM_LINK_RE.search(clean_query)
@@ -763,6 +862,7 @@ async def start_slack(
             return
         raw_text = event.get("text", "")
         user_query = _MENTION_RE.sub("", raw_text).strip()
+        files = _extract_file_metadata(event)
         await _handle_query(
             user_query=user_query,
             channel=event["channel"],
@@ -776,6 +876,7 @@ async def start_slack(
             repo_manager=repo_manager,
             user_id=event.get("user"),
             team_id=event.get("team"),
+            files=files or None,
         )
 
     @app.event("message")
@@ -786,6 +887,7 @@ async def start_slack(
                 return
             raw_text = event.get("text", "")
             user_query = _MENTION_RE.sub("", raw_text).strip()
+            files = _extract_file_metadata(event)
             await _handle_query(
                 user_query=user_query,
                 channel=event["channel"],
@@ -799,6 +901,7 @@ async def start_slack(
                 repo_manager=repo_manager,
                 user_id=event.get("user"),
                 team_id=event.get("team"),
+                files=files or None,
             )
             return
 

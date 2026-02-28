@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from strike.handlers.stream_manager import StreamSession, current_stream
+from strike.handlers.stream_manager import StreamSession, current_stream, detect_phase
 
 
 class TestStreamSession:
@@ -226,3 +226,108 @@ class TestCurrentStreamContextVar:
         token = current_stream.set(None)
         assert current_stream.get(None) is None
         current_stream.reset(token)
+
+
+class TestUpdatePlanTitle:
+    """Tests for StreamSession.update_plan_title()."""
+
+    def _make_session(self):
+        client = AsyncMock()
+        client.chat_startStream.return_value = {"ok": True, "ts": "stream_ts"}
+        return client, StreamSession(client, "C123", "ts123")
+
+    @pytest.mark.asyncio
+    async def test_update_plan_title_sends_plan_update_chunk(self):
+        client, session = self._make_session()
+        await session.start()
+
+        await session.update_plan_title("Searching codebase...")
+
+        call_kwargs = client.chat_appendStream.call_args.kwargs
+        assert call_kwargs["chunks"] == [{"type": "plan_update", "title": "Searching codebase..."}]
+        assert call_kwargs["markdown_text"] == ""
+
+    @pytest.mark.asyncio
+    async def test_update_plan_title_noop_when_not_active(self):
+        client, session = self._make_session()
+        # Don't start
+        await session.update_plan_title("test")
+        client.chat_appendStream.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_update_plan_title_swallows_errors(self):
+        client, session = self._make_session()
+        await session.start()
+        client.chat_appendStream.side_effect = Exception("boom")
+
+        # Should not raise
+        await session.update_plan_title("test")
+
+
+class TestAppendTaskWithOutputAndSources:
+    """Tests for output/sources fields on task cards."""
+
+    def _make_session(self):
+        client = AsyncMock()
+        client.chat_startStream.return_value = {"ok": True, "ts": "stream_ts"}
+        return client, StreamSession(client, "C123", "ts123")
+
+    @pytest.mark.asyncio
+    async def test_append_task_with_output(self):
+        client, session = self._make_session()
+        await session.start()
+
+        await session.append_task("t1", "Read file", "complete", output="Read 50 lines")
+
+        chunk = client.chat_appendStream.call_args.kwargs["chunks"][0]
+        assert chunk["output"] == "Read 50 lines"
+
+    @pytest.mark.asyncio
+    async def test_append_task_with_sources(self):
+        client, session = self._make_session()
+        await session.start()
+
+        sources = [{"type": "url", "url": "https://github.com/org/repo/blob/main/file.py", "text": "repo/file.py"}]
+        await session.append_task("t1", "Read file", "complete", sources=sources)
+
+        chunk = client.chat_appendStream.call_args.kwargs["chunks"][0]
+        assert chunk["sources"] == sources
+
+    @pytest.mark.asyncio
+    async def test_append_task_omits_empty_output_and_sources(self):
+        client, session = self._make_session()
+        await session.start()
+
+        await session.append_task("t1", "Search", "in_progress")
+
+        chunk = client.chat_appendStream.call_args.kwargs["chunks"][0]
+        assert "output" not in chunk
+        assert "sources" not in chunk
+
+
+class TestDetectPhase:
+    """Tests for detect_phase() tool-to-phase mapping."""
+
+    def test_search_tools(self):
+        assert detect_phase("mcp__strike__search_code") == "Searching codebase..."
+        assert detect_phase("mcp__strike__search_confluence") == "Searching codebase..."
+        assert detect_phase("mcp__strike__memory_search") == "Searching codebase..."
+
+    def test_read_tools(self):
+        assert detect_phase("mcp__strike__read_file") == "Reading files..."
+        assert detect_phase("mcp__strike__list_files") == "Reading files..."
+        assert detect_phase("mcp__strike__read_confluence_page") == "Reading files..."
+        assert detect_phase("mcp__strike__get_pull_request") == "Reading files..."
+
+    def test_write_tools(self):
+        assert detect_phase("Write") == "Implementing changes..."
+        assert detect_phase("Edit") == "Implementing changes..."
+        assert detect_phase("Bash") == "Implementing changes..."
+
+    def test_task_tool_includes_agent_type(self):
+        assert detect_phase("Task", {"subagent_type": "bug-detective"}) == "Delegating to bug-detective..."
+        assert detect_phase("Task", {}) == "Delegating to subagent..."
+
+    def test_unmapped_tool_returns_none(self):
+        assert detect_phase("WebSearch") is None
+        assert detect_phase("unknown_tool") is None

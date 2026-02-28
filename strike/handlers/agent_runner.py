@@ -262,6 +262,7 @@ async def _process_responses(
 
         elif isinstance(msg, ResultMessage):
             if stream:
+                await stream.update_plan_title("Complete")
                 await stream.stop()
                 current_stream.set(None)
 
@@ -445,11 +446,12 @@ async def run_agent_session(
                     recipient_team_id=recipient_team_id,
                     recipient_user_id=recipient_user_id,
                 )
-                started = await stream.start("timeline")
+                started = await stream.start("plan")
                 if not started:
                     stream = None
             if stream:
                 current_stream.set(stream)
+                await stream.update_plan_title("Analyzing request...")
 
             try:
                 last_text = await _process_responses(
@@ -459,6 +461,7 @@ async def run_agent_session(
             finally:
                 # Ensure stream is stopped on any exception
                 if stream and stream.is_active:
+                    await stream.update_plan_title("Complete")
                     await stream.stop()
                 current_stream.set(None)
 

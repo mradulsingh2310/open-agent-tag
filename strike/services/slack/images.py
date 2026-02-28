@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from base64 import b64encode
 
 from slack_sdk.errors import SlackApiError
@@ -81,3 +82,51 @@ class SlackImagesMixin:
         except Exception as e:
             log.exception("Failed to download Slack image %s", filename)
             return [{"type": "text", "text": f"Error downloading '{filename}': {e}"}]
+
+    @retry()
+    async def fetch_file(self, file_id: str, save_dir: str = ".") -> str:
+        """Download any Slack file and save it to a local directory.
+
+        Returns the saved file path on success, or an error message.
+        """
+        max_bytes = self._settings.max_image_bytes  # reuse 5MB limit
+
+        try:
+            resp = await self._bot_client.files_info(file=file_id)
+        except SlackApiError as e:
+            if e.response.status_code == 429:
+                retry_after = float(e.response.headers.get("Retry-After", 5))
+                raise RateLimitError("Slack files.info 429", retry_after=retry_after)
+            return f"Failed to get file info: {e.response['error']}"
+
+        file_info = resp.get("file", {})
+        filename = file_info.get("name", file_id)
+        file_size = file_info.get("size", 0)
+
+        if file_size > max_bytes:
+            return f"File '{filename}' is too large ({file_size // (1024*1024)} MB > {max_bytes // (1024*1024)} MB limit)."
+
+        download_url = file_info.get("url_private_download")
+        if not download_url:
+            return f"No download URL available for '{filename}'."
+
+        session = await self._get_aio_session()
+        try:
+            headers = {"Authorization": f"Bearer {self._bot_token}"}
+            async with session.get(download_url, headers=headers) as http_resp:
+                if http_resp.status != 200:
+                    return f"Error downloading '{filename}': HTTP {http_resp.status}"
+
+                data = await http_resp.read()
+                if len(data) > max_bytes:
+                    return f"File '{filename}' is too large (>{max_bytes // (1024*1024)} MB)."
+
+                os.makedirs(save_dir, exist_ok=True)
+                save_path = os.path.join(save_dir, filename)
+                with open(save_path, "wb") as f:
+                    f.write(data)
+
+                return save_path
+        except Exception as e:
+            log.exception("Failed to download Slack file %s", filename)
+            return f"Error downloading '{filename}': {e}"

@@ -1,8 +1,8 @@
 """Slack streaming message manager for real-time tool progress.
 
 Uses Slack's chat.startStream / appendStream / stopStream APIs to show
-tool execution as timeline cards.  All methods are fire-and-forget:
-streaming failures never crash the agent session.
+tool execution as a plan block with grouped task cards.  All methods are
+fire-and-forget: streaming failures never crash the agent session.
 """
 
 from __future__ import annotations
@@ -91,6 +91,21 @@ class StreamSession:
             log.warning("chat.startStream failed: %s", exc, exc_info=True)
             return False
 
+    async def update_plan_title(self, title: str) -> None:
+        """Dynamically change the plan block title (e.g. 'Searching codebase...')."""
+        if not self.is_active:
+            return
+        try:
+            await self._client.chat_appendStream(
+                ts=self._stream_id,
+                channel=self._channel,
+                markdown_text="",
+                chunks=[{"type": "plan_update", "title": title}],
+            )
+            log.info("Updated plan title: %s", title)
+        except Exception:
+            log.warning("update_plan_title failed", exc_info=True)
+
     async def append_text(self, text: str) -> None:
         """Append a markdown text chunk to the stream."""
         if not self.is_active:
@@ -112,14 +127,18 @@ class StreamSession:
         title: str,
         status: str = "in_progress",
         details: str = "",
+        output: str = "",
+        sources: list[dict[str, str]] | None = None,
     ) -> None:
-        """Append or update a task card in the timeline.
+        """Append or update a task card in the plan block.
 
         Args:
             task_id: Unique ID for this task card (e.g. tool_use_id).
             title: Human-readable title (e.g. "Searching for 'auth' in zeus...").
             status: One of "in_progress", "complete", "error".
             details: Optional extra text shown under the title.
+            output: Tool output summary shown on completed cards.
+            sources: GitHub permalink sources, e.g. [{"type":"url","url":"...","text":"repo/path"}].
         """
         if not self.is_active:
             return
@@ -132,6 +151,10 @@ class StreamSession:
             }
             if details:
                 chunk["details"] = details
+            if output:
+                chunk["output"] = output
+            if sources:
+                chunk["sources"] = sources
             # Slack SDK requires markdown_text even when sending chunks
             await self._client.chat_appendStream(
                 ts=self._stream_id,
@@ -173,3 +196,33 @@ class StreamSession:
             log.info("Stream stopped: ts=%s", self._stream_id)
         except Exception:
             log.debug("stop failed", exc_info=True)
+
+
+# -- Phase detection for dynamic plan titles ---------------------------------
+
+_PHASE_MAP: dict[str, str] = {
+    "search_code": "Searching codebase...",
+    "search_confluence": "Searching codebase...",
+    "memory_search": "Searching codebase...",
+    "read_file": "Reading files...",
+    "list_files": "Reading files...",
+    "read_confluence_page": "Reading files...",
+    "get_pull_request": "Reading files...",
+    "Write": "Implementing changes...",
+    "Edit": "Implementing changes...",
+    "Bash": "Implementing changes...",
+}
+
+
+def detect_phase(tool_name: str, tool_input: dict[str, Any] | None = None) -> str | None:
+    """Map a tool name to a plan-title phase string, or None if unmapped.
+
+    The ``Task`` tool is handled specially — its phase includes the subagent type.
+    """
+    short = tool_name.removeprefix("mcp__strike__")
+
+    if short == "Task":
+        agent_type = (tool_input or {}).get("subagent_type", "subagent")
+        return f"Delegating to {agent_type}..."
+
+    return _PHASE_MAP.get(short)

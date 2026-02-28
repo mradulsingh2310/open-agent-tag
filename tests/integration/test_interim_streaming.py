@@ -101,7 +101,7 @@ class TestStreamSessionAPI:
         assert call_kwargs.get("thread_ts") == "1700000001.123456"
 
         # According to Slack SDK docs, task_display_mode should be used
-        assert call_kwargs.get("task_display_mode") == "timeline"
+        assert call_kwargs.get("task_display_mode") in ("timeline", "plan")
 
         # Check recipient IDs are passed
         assert call_kwargs.get("recipient_team_id") == "T1234567890"

@@ -55,7 +55,7 @@ _TOOL_GROUPS: dict[str, set[str]] = {
     },
     "slack": {
         "search_slack", "read_slack_thread", "resolve_slack_link",
-        "list_slack_channels", "fetch_slack_image",
+        "list_slack_channels", "fetch_slack_image", "fetch_slack_file",
     },
     "changelog": {"fetch_changelog_pr_diff"},
     "jam": {
@@ -144,6 +144,11 @@ _TOOL_SCHEMAS: dict[str, dict] = {
     "list_slack_channels": {"type": "object", "properties": {}, "required": []},
     "fetch_slack_image": _schema(
         ("file_id", "string", "Slack file ID of the image to fetch."),
+    ),
+    "fetch_slack_file": _schema(
+        ("file_id", "string", "Slack file ID of the file to download."),
+        ("save_dir", "string", "Directory to save the file into. Defaults to current directory."),
+        required=["file_id"],
     ),
     "fetch_changelog_pr_diff": _schema(_REPO, _PR_NUMBER),
     # Jam.dev tools
@@ -507,6 +512,17 @@ def create_strike_mcp_server(
         return {"content": [{"type": "text", "text": result}]}
 
     tool_registry["fetch_slack_image"] = fetch_slack_image
+
+    @tool(
+        "fetch_slack_file",
+        "Download any Slack file and save it to the worktree. Returns the saved file path.",
+        _TOOL_SCHEMAS["fetch_slack_file"],
+    )
+    async def fetch_slack_file(args: dict[str, Any]) -> dict[str, Any]:
+        result = await dispatcher.dispatch("fetch_slack_file", args)
+        return _text_result(result)
+
+    tool_registry["fetch_slack_file"] = fetch_slack_file
 
     # ── Changelog tools ──────────────────────────────────────────────
 

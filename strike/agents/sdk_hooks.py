@@ -285,6 +285,7 @@ _TOOL_STATUS_MAP: dict[str, Callable[[dict[str, Any]], str]] = {
     "read_pr_file": lambda inp: f"Reading {inp.get('path', '')} from PR #{inp.get('pr_number', '')}...",
     "create_worktree": lambda inp: f"Setting up workspace for {inp.get('repo', '')}...",
     "commit_and_pr": lambda _: "Creating pull request...",
+    "fetch_slack_file": lambda _: "Downloading a file...",
     "ask_user_question": lambda _: "Waiting for your answer...",
     "Task": lambda inp: f"Delegating to {inp.get('subagent_type', 'subagent')}...",
 }
@@ -473,11 +474,112 @@ def build_claude_md_loader(
     return loader
 
 
-def build_stream_task_complete_hook() -> Callable:
-    """Return a PostToolUse hook that updates streaming timeline cards on tool completion.
+def format_tool_output(
+    tool_name: str,
+    tool_input: dict[str, Any],
+    tool_response: str,
+) -> str:
+    """Build a human-readable output summary for a completed task card."""
+    short = tool_name.removeprefix("mcp__strike__")
 
-    Reads the active StreamSession from current_stream ContextVar.
-    No-op when no stream is active.
+    if short == "search_code":
+        lines = tool_response.splitlines()
+        match_count = sum(1 for l in lines if l.strip() and not l.startswith("─"))
+        pattern = tool_input.get("pattern", "")
+        repo = tool_input.get("repo", "repos")
+        snippet = lines[0][:120] if lines else ""
+        summary = f"Found {match_count} matches for '{pattern}' in {repo}"
+        if snippet:
+            summary += f"\n{snippet}"
+        return summary
+
+    if short == "read_file":
+        line_count = len(tool_response.splitlines())
+        repo = tool_input.get("repo", "")
+        path = tool_input.get("path", "")
+        return f"Read {line_count} lines from {repo}/{path}"
+
+    if short == "list_files":
+        file_count = len([l for l in tool_response.splitlines() if l.strip()])
+        repo = tool_input.get("repo", "")
+        path = tool_input.get("path", "")
+        return f"Listed {file_count} files in {repo}/{path}"
+
+    if short == "commit_and_pr":
+        import re as _re
+        m = _re.search(r"#(\d+)", tool_response)
+        if m:
+            return f"Created PR #{m.group(1)}"
+        return "Created pull request"
+
+    if short == "search_confluence":
+        query = tool_input.get("query", "")
+        return f"Found results for '{query}'"
+
+    # Fallback: first 200 chars
+    if len(tool_response) > 200:
+        return tool_response[:200] + "..."
+    return tool_response
+
+
+def build_tool_sources(
+    tool_name: str,
+    tool_input: dict[str, Any],
+    repo_manager: "RepoManager | None",
+) -> list[dict[str, str]]:
+    """Build GitHub permalink sources for file-based tools."""
+    if repo_manager is None:
+        return []
+
+    short = tool_name.removeprefix("mcp__strike__")
+    if short not in ("search_code", "read_file", "list_files", "read_pr_file"):
+        return []
+
+    repo = tool_input.get("repo")
+    path = tool_input.get("path", "")
+    if not repo:
+        return []
+
+    start_line = tool_input.get("start_line")
+    end_line = tool_input.get("end_line")
+    url = repo_manager.github_url(repo, path, start_line, end_line)
+    if not url:
+        return []
+
+    text = f"{repo}/{path}" if path else repo
+    return [{"type": "url", "url": url, "text": text}]
+
+
+def build_plan_phase_hook() -> Callable:
+    """Return a PreToolUse hook that updates the plan title when the tool category changes."""
+
+    async def plan_phase_hook(
+        input_data: HookInput,
+        tool_use_id: str | None,
+        context: HookContext,
+    ) -> HookJSONOutput:
+        from strike.handlers.stream_manager import current_stream, detect_phase
+
+        stream = current_stream.get(None)
+        if stream is None or not stream.is_active:
+            return {}
+
+        tool_name = input_data.get("tool_name", "")
+        tool_input = input_data.get("tool_input", {})
+        phase = detect_phase(tool_name, tool_input)
+        if phase:
+            await stream.update_plan_title(phase)
+        return {}
+
+    return plan_phase_hook
+
+
+def build_stream_task_complete_hook(
+    repo_manager: "RepoManager | None" = None,
+) -> Callable:
+    """Return a PostToolUse hook that updates streaming task cards on tool completion.
+
+    Adds output summary and GitHub sources on completed cards.
     """
 
     async def stream_task_complete(
@@ -504,14 +606,86 @@ def build_stream_task_complete_hook() -> Callable:
         if tool_response is not None and str(tool_response).startswith("Error:"):
             status = "error"
 
+        output = ""
+        sources: list[dict[str, str]] = []
+        if tool_response is not None and status == "complete":
+            output = format_tool_output(tool_name, tool_input, str(tool_response))
+            sources = build_tool_sources(tool_name, tool_input, repo_manager)
+
         await stream.append_task(
             task_id=tool_use_id,
             title=title,
             status=status,
+            output=output,
+            sources=sources or None,
         )
         return {}
 
     return stream_task_complete
+
+
+_VISION_TOOLS = {
+    "fetch_slack_image", "fetch_confluence_image",
+    "get_jam_screenshot", "analyze_jam_video",
+}
+
+
+def build_vision_model_switch_hook(
+    session_holder: list[SDKSession | None],
+) -> Callable:
+    """Return a PostToolUse hook that switches model to Sonnet when images are detected.
+
+    Once an image-returning tool produces image content, the session's
+    model_override is set to the vision model (Sonnet) for the remainder
+    of the session. This ensures subsequent turns use a vision-capable model.
+    """
+
+    async def vision_switch(
+        input_data: HookInput,
+        tool_use_id: str | None,
+        context: HookContext,
+    ) -> HookJSONOutput:
+        session = session_holder[0]
+        if session is None:
+            return {}
+
+        tool_name = input_data.get("tool_name", "")
+        short_name = tool_name.removeprefix("mcp__strike__")
+
+        if short_name not in _VISION_TOOLS:
+            return {}
+
+        # Check if response contains image content blocks
+        tool_response = input_data.get("tool_response")
+        if tool_response is None:
+            return {}
+
+        has_image = False
+        if isinstance(tool_response, list):
+            has_image = any(
+                isinstance(block, dict) and block.get("type") == "image"
+                for block in tool_response
+            )
+        elif isinstance(tool_response, dict):
+            content = tool_response.get("content", [])
+            if isinstance(content, list):
+                has_image = any(
+                    isinstance(block, dict) and block.get("type") == "image"
+                    for block in content
+                )
+
+        if has_image and not session.model_override:
+            from strike.common.llm_settings import DEFAULT_VISION_MODEL
+            session.model_override = DEFAULT_VISION_MODEL
+            log.info(
+                "Vision content detected — setting model_override to %s for thread %s",
+                DEFAULT_VISION_MODEL,
+                session.thread_ts,
+            )
+
+        return {}
+
+    return vision_switch
 
 
 def build_hooks(
@@ -572,14 +746,19 @@ def build_hooks(
     if lsp_enabled:
         pre_tool_hooks.append(build_lsp_enforcement_hook())
 
+    pre_tool_hooks.append(build_plan_phase_hook())
+
     if pre_tool_hooks:
         hooks["PreToolUse"] = [HookMatcher(hooks=pre_tool_hooks)]
 
     post_tool_hooks: list[Callable] = [build_tool_logging_hook()]
-    post_tool_hooks.append(build_stream_task_complete_hook())
+    post_tool_hooks.append(build_stream_task_complete_hook(repo_manager=repo_manager))
 
     if session_holder is not None and repo_manager is not None:
         post_tool_hooks.append(build_claude_md_loader(session_holder, repo_manager))
+
+    if session_holder is not None:
+        post_tool_hooks.append(build_vision_model_switch_hook(session_holder))
 
     hooks["PostToolUse"] = [HookMatcher(hooks=post_tool_hooks)]
 
