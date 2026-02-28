@@ -96,14 +96,15 @@ class StreamSession:
         if not self.is_active:
             return
         try:
-            # Slack API uses 'ts' not 'stream_id'
             await self._client.chat_appendStream(
                 ts=self._stream_id,
                 channel=self._channel,
+                markdown_text="",
                 chunks=[{"type": "markdown_text", "text": text}],
             )
+            log.info("Appended text chunk (%d chars)", len(text))
         except Exception:
-            log.debug("append_text failed", exc_info=True)
+            log.warning("append_text failed", exc_info=True)
 
     async def append_task(
         self,
@@ -131,14 +132,32 @@ class StreamSession:
             }
             if details:
                 chunk["details"] = details
-            # Slack API uses 'ts' not 'stream_id'
+            # Slack SDK requires markdown_text even when sending chunks
             await self._client.chat_appendStream(
                 ts=self._stream_id,
                 channel=self._channel,
+                markdown_text="",
                 chunks=[chunk],
             )
+            log.info("Appended task_update: %s status=%s", task_id, status)
         except Exception:
-            log.debug("append_task failed", exc_info=True)
+            log.warning("append_task failed", exc_info=True)
+
+    async def append_subagent_spawn(self, task_id: str, agent_type: str) -> None:
+        """Show a 'Delegating to {agent_type}...' card when a subagent is invoked."""
+        await self.append_task(
+            task_id=f"spawn_{task_id}",
+            title=f"Delegating to {agent_type}...",
+            status="in_progress",
+        )
+
+    async def complete_subagent_spawn(self, task_id: str, agent_type: str) -> None:
+        """Mark a subagent spawn card as complete."""
+        await self.append_task(
+            task_id=f"spawn_{task_id}",
+            title=f"Delegated to {agent_type}",
+            status="complete",
+        )
 
     async def stop(self) -> None:
         """Finalize the streaming message."""
@@ -151,5 +170,6 @@ class StreamSession:
                 ts=self._stream_id,
                 channel=self._channel,
             )
+            log.info("Stream stopped: ts=%s", self._stream_id)
         except Exception:
             log.debug("stop failed", exc_info=True)

@@ -337,7 +337,11 @@ def build_slack_status_hook(
     ) -> HookJSONOutput:
         tool_name = input_data.get("tool_name", "")
         tool_input = input_data.get("tool_input", {})
-        status = format_tool_status(tool_name, tool_input)
+
+        from strike.handlers.stream_manager import current_subagent
+        subagent = current_subagent.get(None) or ""
+
+        status = format_tool_status(tool_name, tool_input, prefix=subagent)
         try:
             await set_status(status)
         except Exception:

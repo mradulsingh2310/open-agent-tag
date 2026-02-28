@@ -1,28 +1,78 @@
 """Slack Block Kit builders for interactive agent questions.
 
-Builds rich UI blocks for the ask_user_question MCP tool and converts
-interactive responses into static "answered" blocks for thread cleanup.
+Builds a compact preview message for the thread and a modal form
+for the ask_user_question MCP tool.  Converts interactive responses
+into static "answered" blocks for thread cleanup.
 """
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 
-def build_question_blocks(
+def build_question_preview_blocks(
     questions: list[dict[str, Any]],
     thread_ts: str,
 ) -> list[dict[str, Any]]:
-    """Build Block Kit blocks for a list of questions.
+    """Build a compact thread message with an 'Answer Questions' button.
 
-    Each question produces:
-    - A header section with the question text
-    - Radio buttons (single-select) or checkboxes (multi-select)
-    - A plain_text_input for "Other" free-text answers
-
-    A caution block and Submit / Skip buttons are appended at the end.
+    The message shows a summary of questions; clicking the button opens the
+    full modal form.
     """
-    blocks: list[dict[str, Any]] = []
+    blocks: list[dict[str, Any]] = [
+        {
+            "type": "header",
+            "text": {"type": "plain_text", "text": "Questions for You"},
+        },
+        {
+            "type": "context",
+            "elements": [
+                {
+                    "type": "mrkdwn",
+                    "text": f"Strike needs your input on {len(questions)} question(s)",
+                }
+            ],
+        },
+    ]
+
+    for q in questions:
+        header = q.get("header", "")
+        question_text = q.get("question", "")
+        display = f"*{header}*: {question_text}" if header else question_text
+        blocks.append({
+            "type": "section",
+            "text": {"type": "mrkdwn", "text": display},
+        })
+
+    blocks.append({"type": "divider"})
+
+    blocks.append({
+        "type": "actions",
+        "elements": [
+            {
+                "type": "button",
+                "text": {"type": "plain_text", "text": "Answer Questions"},
+                "action_id": "question_open_modal",
+                "value": thread_ts,
+                "style": "primary",
+            }
+        ],
+    })
+
+    return blocks
+
+
+def build_question_modal(
+    questions: list[dict[str, Any]],
+    private_metadata: dict[str, str],
+) -> dict[str, Any]:
+    """Build a Slack modal view dict containing the full question form.
+
+    ``private_metadata`` must include ``thread_ts``, ``channel``, and
+    ``message_ts`` so the submission handler can update the thread message.
+    """
+    modal_blocks: list[dict[str, Any]] = []
 
     for idx, q in enumerate(questions):
         header = q.get("header", "")
@@ -30,102 +80,81 @@ def build_question_blocks(
         options = q.get("options", [])
         multi = q.get("multiSelect", False)
 
-        # Section: header chip + question
-        display_text = f"*{header}*\n{question_text}" if header else question_text
-        blocks.append({
-            "type": "section",
-            "text": {"type": "mrkdwn", "text": display_text},
+        if header:
+            modal_blocks.append({
+                "type": "header",
+                "text": {"type": "plain_text", "text": header[:150]},
+            })
+
+        modal_blocks.append({
+            "type": "context",
+            "elements": [{"type": "mrkdwn", "text": question_text}],
         })
 
-        # Build option objects — append "Other" at the end
+        # Build option objects with mrkdwn text
         block_options = []
         for opt in options:
             label = opt.get("label", "")
             desc = opt.get("description", "")
             option_obj: dict[str, Any] = {
-                "text": {"type": "plain_text", "text": label[:75]},
+                "text": {"type": "mrkdwn", "text": f"*{label[:72]}*"},
                 "value": label,
             }
             if desc:
                 option_obj["description"] = {
-                    "type": "plain_text",
-                    "text": desc[:75],
+                    "type": "mrkdwn",
+                    "text": desc[:150],
                 }
             block_options.append(option_obj)
 
         block_options.append({
-            "text": {"type": "plain_text", "text": "Other"},
+            "text": {"type": "mrkdwn", "text": "Other"},
             "value": "__other__",
         })
 
-        # Radio buttons or checkboxes
         element_type = "checkboxes" if multi else "radio_buttons"
-        action_id = f"question_select_{idx}"
 
-        blocks.append({
-            "type": "actions",
+        modal_blocks.append({
+            "type": "input",
             "block_id": f"question_block_{idx}",
-            "elements": [
-                {
-                    "type": element_type,
-                    "action_id": action_id,
-                    "options": block_options,
-                }
-            ],
+            "optional": True,
+            "element": {
+                "type": element_type,
+                "action_id": f"question_select_{idx}",
+                "options": block_options,
+            },
+            "label": {"type": "plain_text", "text": "Select an option"},
         })
 
-        # Plain-text input for "Other" free-text
-        blocks.append({
+        # Free-text custom answer
+        modal_blocks.append({
             "type": "input",
             "block_id": f"question_other_block_{idx}",
             "optional": True,
             "element": {
                 "type": "plain_text_input",
                 "action_id": f"question_other_input_{idx}",
+                "multiline": True,
                 "placeholder": {
                     "type": "plain_text",
                     "text": "Type your own answer here...",
                 },
             },
-            "label": {
-                "type": "plain_text",
-                "text": "Custom answer (optional)",
-            },
+            "label": {"type": "plain_text", "text": "Custom answer (optional)"},
         })
 
-    # Caution block
-    blocks.append({
-        "type": "context",
-        "elements": [
-            {
-                "type": "mrkdwn",
-                "text": ":warning: These questions need to be answered within 5 minutes or your session will continue without answers.",
-            }
-        ],
-    })
+        modal_blocks.append({"type": "divider"})
 
-    # Submit + Skip buttons
-    blocks.append({
-        "type": "actions",
-        "block_id": "question_actions",
-        "elements": [
-            {
-                "type": "button",
-                "text": {"type": "plain_text", "text": "Submit"},
-                "style": "primary",
-                "action_id": "question_submit",
-                "value": thread_ts,
-            },
-            {
-                "type": "button",
-                "text": {"type": "plain_text", "text": "Skip"},
-                "action_id": "question_skip",
-                "value": thread_ts,
-            },
-        ],
-    })
-
-    return blocks
+    return {
+        "type": "modal",
+        "callback_id": "question_submit_modal",
+        "notify_on_close": True,
+        "private_metadata": json.dumps(private_metadata),
+        "title": {"type": "plain_text", "text": "Answer Questions"},
+        "submit": {"type": "plain_text", "text": "Submit Answers"},
+        "close": {"type": "plain_text", "text": "Skip"},
+        "blocks": modal_blocks,
+    }
 
 
 def build_answered_blocks(
@@ -151,8 +180,12 @@ def build_answered_blocks(
         question_text = q.get("question", "")
         display_text = f"*{header}*\n{question_text}" if header else question_text
 
-        answer_key = str(idx)
-        answer = answers.get(answer_key, "_No answer_")
+        answer = answers.get(str(idx))
+        if answer is None:
+            answer = "_No answer_"
+            emoji = ":heavy_minus_sign:"
+        else:
+            emoji = ":white_check_mark:"
         if isinstance(answer, list):
             answer = ", ".join(answer)
 
@@ -160,7 +193,7 @@ def build_answered_blocks(
             "type": "section",
             "text": {
                 "type": "mrkdwn",
-                "text": f"{display_text}\n:white_check_mark: {answer}",
+                "text": f"{display_text}\n{emoji} {answer}",
             },
         })
 

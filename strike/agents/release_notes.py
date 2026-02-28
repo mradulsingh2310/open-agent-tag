@@ -50,6 +50,7 @@ async def run_release_notes_agent(
         agents={"code-explorer": CODE_EXPLORER},
         max_turns=config.changelog_max_tool_rounds * 2,
         env=env,
+        max_buffer_size=10_000_000,
     )
 
     final_text = ""

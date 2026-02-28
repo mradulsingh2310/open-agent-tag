@@ -76,6 +76,7 @@ class TestStreamSession:
         client.chat_appendStream.assert_awaited_once_with(
             ts="1503435956.000247",
             channel="C123",
+            markdown_text="",
             chunks=[{"type": "markdown_text", "text": "Hello world"}],
         )
 
@@ -126,6 +127,49 @@ class TestStreamSession:
 
         # Should not raise
         await session.append_task("t1", "Search", "in_progress")
+
+    @pytest.mark.asyncio
+    async def test_append_text_always_passes_markdown_text_empty(self):
+        """markdown_text="" must always be passed alongside chunks."""
+        client = self._make_client()
+        session = StreamSession(client, "C123", "ts123")
+        await session.start()
+
+        await session.append_text("test")
+
+        call_kwargs = client.chat_appendStream.call_args.kwargs
+        assert call_kwargs["markdown_text"] == ""
+        assert call_kwargs["chunks"] == [{"type": "markdown_text", "text": "test"}]
+
+    @pytest.mark.asyncio
+    async def test_append_subagent_spawn(self):
+        """append_subagent_spawn creates an in_progress card with spawn_ prefix."""
+        client = self._make_client()
+        session = StreamSession(client, "C123", "ts123")
+        await session.start()
+
+        await session.append_subagent_spawn(task_id="tool_42", agent_type="bug-detective")
+
+        call_kwargs = client.chat_appendStream.call_args.kwargs
+        chunk = call_kwargs["chunks"][0]
+        assert chunk["id"] == "spawn_tool_42"
+        assert chunk["title"] == "Delegating to bug-detective..."
+        assert chunk["status"] == "in_progress"
+
+    @pytest.mark.asyncio
+    async def test_complete_subagent_spawn(self):
+        """complete_subagent_spawn marks spawn card as complete."""
+        client = self._make_client()
+        session = StreamSession(client, "C123", "ts123")
+        await session.start()
+
+        await session.complete_subagent_spawn(task_id="tool_42", agent_type="bug-detective")
+
+        call_kwargs = client.chat_appendStream.call_args.kwargs
+        chunk = call_kwargs["chunks"][0]
+        assert chunk["id"] == "spawn_tool_42"
+        assert chunk["title"] == "Delegated to bug-detective"
+        assert chunk["status"] == "complete"
 
     @pytest.mark.asyncio
     async def test_stop(self):

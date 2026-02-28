@@ -775,7 +775,7 @@ def create_strike_mcp_server(
         import json
         import logging
 
-        from strike.handlers.question_blocks import build_question_blocks
+        from strike.handlers.question_blocks import build_question_preview_blocks
         from strike.handlers.question_registry import QuestionRegistry
 
         _log = logging.getLogger("strike.mcp.ask_user_question")
@@ -799,8 +799,16 @@ def create_strike_mcp_server(
                 "content": [{"type": "text", "text": "Error: No questions provided."}]
             }
 
-        # Build and post Block Kit message
-        blocks = build_question_blocks(questions, thread_ts)
+        # Register PQ early so the button handler can find it immediately
+        registry = QuestionRegistry.get_instance()
+        pq = registry.register(
+            thread_ts=thread_ts,
+            questions=questions,
+            channel=slack_ctx.channel,
+        )
+
+        # Build and post preview message with modal trigger button
+        blocks = build_question_preview_blocks(questions, thread_ts)
         try:
             resp = await slack_ctx.client.chat_postMessage(
                 channel=slack_ctx.channel,
@@ -809,8 +817,10 @@ def create_strike_mcp_server(
                 blocks=blocks,
             )
             message_ts = resp["ts"]
+            pq.message_ts = message_ts
         except Exception as exc:
             _log.error("Failed to post question message: %s", exc)
+            registry.remove(thread_ts)
             return {
                 "content": [
                     {
@@ -819,22 +829,13 @@ def create_strike_mcp_server(
                     }
                 ]
             }
-
-        # Register and wait for answer
-        registry = QuestionRegistry.get_instance()
-        registry.register(
-            thread_ts=thread_ts,
-            questions=questions,
-            message_ts=message_ts,
-            channel=slack_ctx.channel,
-        )
         registry.schedule_reminder(
             thread_ts=thread_ts,
             channel=slack_ctx.channel,
             client=slack_ctx.client,
         )
 
-        pq = await registry.wait_for_answer(thread_ts, timeout=300)
+        pq = await registry.wait_for_answer(thread_ts, timeout=600)
 
         if pq is None:
             # Timeout — update message to show expired
@@ -848,7 +849,7 @@ def create_strike_mcp_server(
                             "type": "section",
                             "text": {
                                 "type": "mrkdwn",
-                                "text": ":hourglass: *Questions expired* — no response within 5 minutes.",
+                                "text": ":hourglass: *Questions expired* — no response within 10 minutes.",
                             },
                         }
                     ],

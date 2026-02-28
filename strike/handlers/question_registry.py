@@ -13,8 +13,8 @@ from typing import Any
 
 log = logging.getLogger("strike.question_registry")
 
-_DEFAULT_TIMEOUT = 300  # 5 minutes
-_REMINDER_DELAY = 180   # 3 minutes
+_DEFAULT_TIMEOUT = 600  # 10 minutes
+_REMINDER_DELAY = 420   # 7 minutes
 
 
 @dataclass
@@ -113,7 +113,7 @@ class QuestionRegistry:
                 await client.chat_postMessage(
                     channel=channel,
                     thread_ts=thread_ts,
-                    text=":bell: Reminder: I'm still waiting for your answer above. The question will expire in 2 minutes.",
+                    text=":bell: Friendly reminder — I still have some questions waiting for you above whenever you get a chance.",
                 )
             except Exception:
                 log.debug("Failed to send question reminder", exc_info=True)

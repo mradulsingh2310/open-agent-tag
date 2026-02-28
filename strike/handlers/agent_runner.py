@@ -8,7 +8,7 @@ import os
 import time
 from typing import Any
 
-from claude_agent_sdk import ClaudeAgentOptions, CLIConnectionError
+from claude_agent_sdk import ClaudeAgentOptions, CLIConnectionError, CLIJSONDecodeError
 from claude_agent_sdk.types import (
     AssistantMessage,
     ResultMessage,
@@ -166,6 +166,7 @@ def build_options(
         plugins=plugins,
         env=env,
         setting_sources=["project"],
+        max_buffer_size=10_000_000,
     )
 
 
@@ -179,6 +180,118 @@ async def _set_status(client, channel: str, thread_ts: str, status: str) -> None
         )
     except Exception:
         log.debug("assistant.threads.setStatus not supported in this context")
+
+
+async def _process_responses(
+    session: SDKSession,
+    stream: StreamSession | None,
+    subagent_map: dict[str, str],
+    flags: MessageFlags,
+    config: Settings,
+    client,
+    channel: str,
+    thread_ts: str,
+    tracker: CostTracker,
+    deliver_interim: bool,
+) -> str | None:
+    """Process receive_response() messages. Returns last assistant text or None."""
+    from strike.handlers.stream_manager import current_subagent
+
+    last_model = "unknown"
+    last_text: str | None = None
+
+    async for msg in session.client.receive_response():
+        if isinstance(msg, AssistantMessage):
+            last_model = getattr(msg, "model", "unknown")
+
+            parent_id = getattr(msg, "parent_tool_use_id", None)
+            subagent_name = subagent_map.get(parent_id, "") if parent_id else ""
+            subagent_token = current_subagent.set(subagent_name or None)
+
+            message_parts: list[str] = []
+            for block in msg.content:
+                if isinstance(block, TextBlock):
+                    message_parts.append(block.text)
+                elif isinstance(block, ThinkingBlock) and flags.thinking:
+                    message_parts.append(f"**💭 Thinking:** _{block.thinking}_")
+                elif isinstance(block, ToolUseBlock):
+                    log.info("Tool call: %s(%s)", block.name, block.input)
+
+                    if block.name == "Task":
+                        agent_type = block.input.get("subagent_type", "subagent")
+                        subagent_map[block.id] = agent_type
+                        if stream:
+                            await stream.append_subagent_spawn(
+                                task_id=block.id, agent_type=agent_type,
+                            )
+                    elif stream:
+                        title = format_tool_status(
+                            block.name, block.input, prefix=subagent_name,
+                        )
+                        await stream.append_task(
+                            task_id=block.id,
+                            title=title,
+                            status="in_progress",
+                        )
+                    else:
+                        title = format_tool_status(
+                            block.name, block.input, prefix=subagent_name,
+                        )
+                        try:
+                            await _set_status(client, channel, thread_ts, title)
+                        except Exception:
+                            pass
+
+            current_subagent.reset(subagent_token)
+
+            if message_parts:
+                if stream:
+                    await stream.append_text("\n".join(message_parts))
+                elif deliver_interim:
+                    text = "\n".join(message_parts)
+                    await deliver_response(
+                        client,
+                        channel,
+                        thread_ts,
+                        text,
+                        config=config,
+                        cost_tracker=tracker,
+                    )
+                else:
+                    last_text = "\n".join(message_parts)
+
+        elif isinstance(msg, ResultMessage):
+            if stream:
+                await stream.stop()
+                current_stream.set(None)
+
+            sdk_sid = getattr(msg, "session_id", None)
+            if sdk_sid:
+                session.sdk_session_id = sdk_sid
+
+            usage = getattr(msg, "usage", None)
+            if usage:
+                session.record_usage(
+                    input_tokens=usage.get("input_tokens", 0),
+                    output_tokens=usage.get("output_tokens", 0),
+                    model=last_model,
+                )
+                log.info(
+                    "ResultMessage: %d in + %d out tokens, cost=$%.4f",
+                    usage.get("input_tokens", 0),
+                    usage.get("output_tokens", 0),
+                    msg.total_cost_usd or 0.0,
+                )
+
+            if session.plan_mode:
+                await client.chat_postMessage(
+                    channel=channel,
+                    thread_ts=thread_ts,
+                    text="Do you want to implement this plan?",
+                    blocks=build_plan_buttons(),
+                )
+
+    return last_text
 
 
 async def run_agent_session(
@@ -319,8 +432,6 @@ async def run_agent_session(
             query_to_send = slack_header + query_to_send
 
             await session.client.query(query_to_send)
-            last_model = "unknown"
-            last_text: str | None = None
             deliver_interim = session.plan_mode or flags.interim
             subagent_map: dict[str, str] = {}
 
@@ -341,93 +452,10 @@ async def run_agent_session(
                 current_stream.set(stream)
 
             try:
-                async for msg in session.client.receive_response():
-                    if isinstance(msg, AssistantMessage):
-                        last_model = getattr(msg, "model", "unknown")
-
-                        # Detect subagent context via parent_tool_use_id
-                        parent_id = getattr(msg, "parent_tool_use_id", None)
-                        subagent_name = subagent_map.get(parent_id, "") if parent_id else ""
-
-                        # Set ContextVar so PostToolUse hooks can read it
-                        from strike.handlers.stream_manager import current_subagent
-                        subagent_token = current_subagent.set(subagent_name or None)
-
-                        message_parts: list[str] = []
-                        for block in msg.content:
-                            if isinstance(block, TextBlock):
-                                message_parts.append(block.text)
-                            elif isinstance(block, ThinkingBlock) and flags.thinking:
-                                message_parts.append(f"**💭 Thinking:** _{block.thinking}_")
-                            elif isinstance(block, ToolUseBlock):
-                                log.info("Tool call: %s(%s)", block.name, block.input)
-
-                                # Track Task tool invocations for subagent mapping
-                                if block.name == "Task":
-                                    agent_type = block.input.get("subagent_type", "subagent")
-                                    subagent_map[block.id] = agent_type
-
-                                if stream:
-                                    title = format_tool_status(
-                                        block.name, block.input, prefix=subagent_name,
-                                    )
-                                    await stream.append_task(
-                                        task_id=block.id,
-                                        title=title,
-                                        status="in_progress",
-                                    )
-
-                        # Reset ContextVar after processing message
-                        current_subagent.reset(subagent_token)
-
-                        if message_parts:
-                            if stream:
-                                await stream.append_text("\n".join(message_parts))
-                            elif deliver_interim:
-                                text = "\n".join(message_parts)
-                                await deliver_response(
-                                    client,
-                                    channel,
-                                    thread_ts,
-                                    text,
-                                    config=config,
-                                    cost_tracker=tracker,
-                                )
-                            else:
-                                last_text = "\n".join(message_parts)
-
-                    elif isinstance(msg, ResultMessage):
-                        # Stop stream before posting buttons or final text
-                        if stream:
-                            await stream.stop()
-                            current_stream.set(None)
-
-                        # Capture the CLI's real session ID for resume
-                        sdk_sid = getattr(msg, "session_id", None)
-                        if sdk_sid:
-                            session.sdk_session_id = sdk_sid
-
-                        usage = getattr(msg, "usage", None)
-                        if usage:
-                            session.record_usage(
-                                input_tokens=usage.get("input_tokens", 0),
-                                output_tokens=usage.get("output_tokens", 0),
-                                model=last_model,
-                            )
-                            log.info(
-                                "ResultMessage: %d in + %d out tokens, cost=$%.4f",
-                                usage.get("input_tokens", 0),
-                                usage.get("output_tokens", 0),
-                                msg.total_cost_usd or 0.0,
-                            )
-
-                        if session.plan_mode:
-                            await client.chat_postMessage(
-                                channel=channel,
-                                thread_ts=thread_ts,
-                                text="Do you want to implement this plan?",
-                                blocks=build_plan_buttons(),
-                            )
+                last_text = await _process_responses(
+                    session, stream, subagent_map, flags, config,
+                    client, channel, thread_ts, tracker, deliver_interim,
+                )
             finally:
                 # Ensure stream is stopped on any exception
                 if stream and stream.is_active:
@@ -468,6 +496,59 @@ async def run_agent_session(
         except asyncio.CancelledError:
             log.info("Agent session cancelled for thread %s", thread_ts)
             raise  # Re-raise to properly stop the task
+        except CLIJSONDecodeError as exc:
+            log.warning(
+                "Buffer size exceeded for thread %s (attempt %d): %s",
+                thread_ts, attempt, exc,
+            )
+            # Tell the agent to retry with smaller output
+            try:
+                await session.client.query(
+                    "Your previous response exceeded the maximum message buffer size. "
+                    "Please retry with a shorter response. If a tool returned a large "
+                    "result, summarize the key findings instead of including the full output."
+                )
+                last_text = await _process_responses(
+                    session, stream, subagent_map, flags, config,
+                    client, channel, thread_ts, tracker, deliver_interim,
+                )
+                if last_text:
+                    await deliver_response(
+                        client, channel, thread_ts, last_text,
+                        config=config, cost_tracker=tracker,
+                    )
+                continue
+            except CLIConnectionError:
+                # Subprocess died during recovery — evict so retry loop
+                # respawns from the on-disk session history via SQLite
+                log.warning(
+                    "Subprocess died during buffer-error recovery for thread %s, "
+                    "evicting session for respawn",
+                    thread_ts,
+                )
+                await sdk_manager.evict_dead(thread_ts)
+                if attempt == _AGENT_MAX_RETRIES:
+                    await _set_status(client, channel, thread_ts, "")
+                    await client.chat_postMessage(
+                        channel=channel,
+                        thread_ts=thread_ts,
+                        text=":warning: Sorry, I hit an error while processing your request. Please try again.",
+                    )
+                    return
+                delay = _AGENT_BACKOFF_BASE**attempt
+                await asyncio.sleep(delay)
+            except Exception:
+                log.exception("Recovery from buffer error also failed")
+                if attempt == _AGENT_MAX_RETRIES:
+                    await _set_status(client, channel, thread_ts, "")
+                    await client.chat_postMessage(
+                        channel=channel,
+                        thread_ts=thread_ts,
+                        text=":warning: Sorry, I hit an error while processing your request. Please try again.",
+                    )
+                    return
+                delay = _AGENT_BACKOFF_BASE**attempt
+                await asyncio.sleep(delay)
         except CLIConnectionError:
             log.warning(
                 "Dead subprocess for thread %s (attempt %d), evicting session",

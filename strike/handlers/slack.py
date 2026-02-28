@@ -25,7 +25,7 @@ from strike.handlers.plan_buttons import (
     build_feedback_submitted_blocks,
     build_feedback_modal,
 )
-from strike.handlers.question_blocks import build_answered_blocks
+from strike.handlers.question_blocks import build_answered_blocks, build_question_modal
 from strike.handlers.question_registry import QuestionRegistry
 from strike.services.git_ops import GitOpsService
 from strike.services.session_store import SessionStore
@@ -954,6 +954,24 @@ async def start_slack(
         thread_ts = body["message"].get("thread_ts") or body["message"]["ts"]
         button_message_ts = body["message"]["ts"]
 
+        # Open feedback modal first — trigger_id expires in 3s
+        try:
+            await client.views_open(
+                trigger_id=body["trigger_id"],
+                view=build_feedback_modal(thread_ts, button_message_ts),
+            )
+        except Exception as exc:
+            log.warning("Failed to open feedback modal: %s", exc)
+            try:
+                await client.chat_postMessage(
+                    channel=channel,
+                    thread_ts=thread_ts,
+                    text=":warning: Couldn't open the feedback form — please click *Give Feedback* again.",
+                )
+            except Exception:
+                log.debug("Failed to send modal retry hint", exc_info=True)
+            return
+
         # Update button message to show selection state
         try:
             await client.chat_update(
@@ -964,15 +982,6 @@ async def start_slack(
             )
         except Exception:
             log.debug("Failed to update plan button message", exc_info=True)
-
-        # Open feedback modal
-        try:
-            await client.views_open(
-                trigger_id=body["trigger_id"],
-                view=build_feedback_modal(thread_ts, button_message_ts),
-            )
-        except Exception:
-            log.warning("Failed to open feedback modal", exc_info=True)
 
     @app.action("plan_show")
     async def handle_plan_show(ack, body, client) -> None:
@@ -1159,28 +1168,57 @@ async def start_slack(
 
     # ── Question action handlers ────────────────────────────────
 
-    @app.action(re.compile(r"question_select_\d+"))
-    async def handle_question_select(ack, body, client) -> None:
+    @app.action("question_open_modal")
+    async def handle_question_open_modal(ack, body, client) -> None:
         await ack()
-
-    @app.action(re.compile(r"question_other_input_\d+"))
-    async def handle_question_other(ack, body, client) -> None:
-        await ack()
-
-    @app.action("question_submit")
-    async def handle_question_submit(ack, body, client) -> None:
-        await ack()
-        thread_ts = body.get("message", {}).get("thread_ts") or body["message"]["ts"]
-        message_ts = body["message"]["ts"]
-        channel = body["channel"]["id"]
+        thread_ts = body["actions"][0]["value"]
 
         registry = QuestionRegistry.get_instance()
         pq = registry.get(thread_ts)
         if pq is None:
             return
 
-        # Collect answers from state values
-        state_values = body.get("state", {}).get("values", {})
+        metadata = {
+            "thread_ts": pq.thread_ts,
+            "channel": pq.channel,
+            "message_ts": pq.message_ts,
+        }
+        modal = build_question_modal(pq.questions, metadata)
+
+        try:
+            await client.views_open(
+                trigger_id=body["trigger_id"],
+                view=modal,
+            )
+        except Exception as exc:
+            log.warning("Failed to open question modal: %s", exc)
+            # Expired trigger_id — nudge user to retry
+            try:
+                channel = body.get("channel", {}).get("id") or pq.channel
+                await client.chat_postMessage(
+                    channel=channel,
+                    thread_ts=thread_ts,
+                    text=":warning: Couldn't open the form — please click *Answer Questions* again.",
+                )
+            except Exception:
+                log.debug("Failed to send modal retry hint", exc_info=True)
+
+    @app.view("question_submit_modal")
+    async def handle_question_submit_modal(ack, body, client, view) -> None:
+        await ack()
+        import json as _json
+
+        meta = _json.loads(view["private_metadata"])
+        thread_ts = meta["thread_ts"]
+        channel = meta["channel"]
+        message_ts = meta["message_ts"]
+
+        registry = QuestionRegistry.get_instance()
+        pq = registry.get(thread_ts)
+        if pq is None:
+            return
+
+        state_values = view.get("state", {}).get("values", {})
         answers: dict[str, Any] = {}
 
         for idx in range(len(pq.questions)):
@@ -1196,7 +1234,6 @@ async def start_slack(
             if selected:
                 value = selected.get("value", "")
                 if value == "__other__":
-                    # Get text from the "Other" input
                     other_state = state_values.get(other_block_id, {}).get(
                         other_action_id, {}
                     )
@@ -1224,11 +1261,18 @@ async def start_slack(
                 answers[str(idx)] = values
                 continue
 
-            answers[str(idx)] = None
+            # No radio/checkbox selected — check for custom text input
+            other_state = state_values.get(other_block_id, {}).get(
+                other_action_id, {}
+            )
+            custom_text = other_state.get("value")
+            if custom_text:
+                answers[str(idx)] = custom_text
+            else:
+                answers[str(idx)] = None
 
         pq.answers = answers
 
-        # Update message with static answered blocks
         answered_blocks = build_answered_blocks(pq.questions, answers)
         try:
             await client.chat_update(
@@ -1242,12 +1286,15 @@ async def start_slack(
 
         pq.event.set()
 
-    @app.action("question_skip")
-    async def handle_question_skip(ack, body, client) -> None:
+    @app.view_closed("question_submit_modal")
+    async def handle_question_skip_modal(ack, body, client, view) -> None:
         await ack()
-        thread_ts = body.get("message", {}).get("thread_ts") or body["message"]["ts"]
-        message_ts = body["message"]["ts"]
-        channel = body["channel"]["id"]
+        import json as _json
+
+        meta = _json.loads(view["private_metadata"])
+        thread_ts = meta["thread_ts"]
+        channel = meta["channel"]
+        message_ts = meta["message_ts"]
 
         registry = QuestionRegistry.get_instance()
         pq = registry.get(thread_ts)
@@ -1256,7 +1303,6 @@ async def start_slack(
 
         pq.skipped = True
 
-        # Update message
         answered_blocks = build_answered_blocks(pq.questions, {}, skipped=True)
         try:
             await client.chat_update(

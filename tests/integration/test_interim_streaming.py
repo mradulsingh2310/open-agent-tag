@@ -180,6 +180,10 @@ class TestStreamSessionAPI:
         assert call_kwargs["ts"] == "1700000002.987654"
         assert "stream_id" not in call_kwargs, "chat_appendStream should not use 'stream_id' parameter"
 
+        # markdown_text="" must always be present alongside chunks
+        assert call_kwargs["markdown_text"] == ""
+        assert call_kwargs["chunks"] == [{"type": "markdown_text", "text": "Hello **world**"}]
+
     @pytest.mark.asyncio
     async def test_stop_uses_correct_ts_parameter(self, mock_slack_client):
         """Verify chat_stopStream uses 'ts' not 'stream_id' parameter."""
@@ -352,6 +356,91 @@ class TestAgentRunnerInterimIntegration:
         assert asyncio.iscoroutinefunction(
             slack_client.chat_stopStream
         ), "chat_stopStream should be async"
+
+
+class TestSubagentSpawnCards:
+    """Tests for subagent spawn card creation."""
+
+    @pytest.fixture
+    def mock_slack_client(self):
+        client = MagicMock()
+        client.chat_startStream = AsyncMock()
+        client.chat_appendStream = AsyncMock()
+        client.chat_stopStream = AsyncMock()
+        return client
+
+    @pytest.mark.asyncio
+    async def test_subagent_spawn_creates_card(self, mock_slack_client):
+        """append_subagent_spawn creates a card with spawn_ prefix and in_progress status."""
+        session = StreamSession(
+            client=mock_slack_client,
+            channel="C123",
+            thread_ts="ts123",
+        )
+        mock_slack_client.chat_startStream.return_value = MockSlackResponse(
+            {"ok": True, "ts": "1700000002.987654"}
+        )
+        await session.start("timeline")
+
+        await session.append_subagent_spawn(task_id="tool_99", agent_type="code-explorer")
+
+        call_kwargs = mock_slack_client.chat_appendStream.call_args.kwargs
+        chunk = call_kwargs["chunks"][0]
+        assert chunk["id"] == "spawn_tool_99"
+        assert chunk["title"] == "Delegating to code-explorer..."
+        assert chunk["status"] == "in_progress"
+
+    @pytest.mark.asyncio
+    async def test_subagent_complete_marks_done(self, mock_slack_client):
+        """complete_subagent_spawn marks spawn card as complete."""
+        session = StreamSession(
+            client=mock_slack_client,
+            channel="C123",
+            thread_ts="ts123",
+        )
+        mock_slack_client.chat_startStream.return_value = MockSlackResponse(
+            {"ok": True, "ts": "1700000002.987654"}
+        )
+        await session.start("timeline")
+
+        await session.complete_subagent_spawn(task_id="tool_99", agent_type="code-explorer")
+
+        call_kwargs = mock_slack_client.chat_appendStream.call_args.kwargs
+        chunk = call_kwargs["chunks"][0]
+        assert chunk["id"] == "spawn_tool_99"
+        assert chunk["title"] == "Delegated to code-explorer"
+        assert chunk["status"] == "complete"
+
+
+class TestSetStatusFallback:
+    """Tests for _set_status fallback when streaming is unavailable."""
+
+    @pytest.mark.asyncio
+    async def test_set_status_called_when_no_stream(self):
+        """When stream is None, _set_status should be called for tool activity."""
+        from strike.handlers.agent_runner import _set_status
+
+        client = MagicMock()
+        client.assistant_threads_setStatus = AsyncMock()
+
+        await _set_status(client, "C123", "ts123", "Searching for 'auth' in zeus...")
+
+        client.assistant_threads_setStatus.assert_awaited_once_with(
+            channel_id="C123",
+            thread_ts="ts123",
+            status="Searching for 'auth' in zeus...",
+        )
+
+    @pytest.mark.asyncio
+    async def test_set_status_swallows_errors(self):
+        """_set_status should not raise even if the API call fails."""
+        from strike.handlers.agent_runner import _set_status
+
+        client = MagicMock()
+        client.assistant_threads_setStatus = AsyncMock(side_effect=Exception("API error"))
+
+        # Should not raise
+        await _set_status(client, "C123", "ts123", "test status")
 
 
 class TestStreamingParameterCompatibility:

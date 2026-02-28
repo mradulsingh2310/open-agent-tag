@@ -118,6 +118,28 @@ RUN --mount=type=secret,id=BUF_USERNAME \
     printf 'machine buf.build\n    login %s\n    password %s\n' "$(cat /run/secrets/BUF_USERNAME)" "$(cat /run/secrets/BUF_TOKEN)" > /root/.netrc && \
     chmod 600 /root/.netrc
 
+# ── .npmrc setup script (runtime) ────────────────────────────────
+RUN cat > /usr/local/bin/setup-npmrc <<'SCRIPT'
+#!/bin/bash
+# Generate .npmrc from environment variables for private registry auth
+if [ -n "$BUF_TEAM_NPM_TOKEN" ]; then
+    cat > /root/.npmrc <<EOF
+@bufteam:registry=https://dealmeridian.buf.dev/gen/npm/v1/
+//dealmeridian.buf.dev/gen/npm/v1/:_authToken=${BUF_TEAM_NPM_TOKEN}
+@bryntum:registry=https://npm.bryntum.com
+//npm.bryntum.com/:_authToken=${BRYNTUM_NPM_TOKEN}
+@buf:registry=https://buf.build/gen/npm/v1/
+//buf.build/gen/npm/v1/:_authToken=${BUF_BUILD_NPM_TOKEN}
+@tiptap-pro:registry=https://registry.tiptap.dev/
+//registry.tiptap.dev/:_authToken=${TIPTAP_NPM_TOKEN}
+EOF
+    echo ".npmrc generated for private registries"
+else
+    echo "WARN: BUF_TEAM_NPM_TOKEN not set, private npm registries may fail"
+fi
+SCRIPT
+RUN chmod +x /usr/local/bin/setup-npmrc
+
 # ── Application user ─────────────────────────────────────────────
 RUN useradd -m -s /bin/bash strike
 
@@ -131,8 +153,21 @@ COPY --from=builder /app/config config/
 COPY docker/scripts/pytest /usr/local/bin/pytest
 RUN chmod +x /usr/local/bin/pytest
 
+# ── Node.js 22 + pnpm ─────────────────────────────────────────────
+ARG NODE_VERSION=22.14.0
+RUN curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-$(dpkg --print-architecture).tar.xz" \
+        | tar -xJf - -C /usr/local --strip-components=1 \
+    && corepack enable \
+    && corepack prepare pnpm@10.17.1 --activate
+
+# ── TypeScript Language Server ────────────────────────────────────
+RUN npm install -g typescript-language-server@5.1.0 typescript@5.7.3
+
+# ── ESLint + Prettier (global for LSP support) ─────────────────────
+RUN npm install -g eslint@9.39.1 prettier@3.5.2 @eslint/js@9.39.1 typescript-eslint@8.48.0
+
 # ── LSP plugin directories ──────────────────────────────────────
-RUN mkdir -p /app/plugins/ty /app/plugins/jdtls
+RUN mkdir -p /app/plugins/ty /app/plugins/jdtls /app/plugins/typescript
 
 # ty (Python LSP — Rust binary, no Node.js needed)
 RUN echo '{"name":"ty-lsp","version":"0.1.0"}' > /app/plugins/ty/plugin.json \
@@ -142,12 +177,21 @@ RUN echo '{"name":"ty-lsp","version":"0.1.0"}' > /app/plugins/ty/plugin.json \
 RUN echo '{"name":"jdtls-lsp","version":"0.1.0"}' > /app/plugins/jdtls/plugin.json \
     && echo '{"java":{"command":"java","args":["-Declipse.application=org.eclipse.jdt.ls.core.id1","-Dosgi.bundles.defaultStartLevel=4","-Declipse.product=org.eclipse.jdt.ls.core.product","-Dlog.level=ALL","-jar","/opt/jdtls/plugins/org.eclipse.equinox.launcher_1.6.900.v20240613-2009.jar","-configuration","/opt/jdtls/config_linux","--add-modules=ALL-SYSTEM","--add-opens","java.base/java.util=ALL-UNNAMED","--add-opens","java.base/java.lang=ALL-UNNAMED"],"extensionToLanguage":{".java":"java"}}}' > /app/plugins/jdtls/.lsp.json
 
+# TypeScript LSP plugin
+RUN echo '{"name":"typescript-lsp","version":"5.1.0"}' > /app/plugins/typescript/plugin.json \
+    && echo '{"typescript":{"command":"typescript-language-server","args":["--stdio"],"extensionToLanguage":{".ts":"typescript",".tsx":"typescript",".js":"javascript",".jsx":"javascript",".mjs":"javascript",".cjs":"javascript",".mts":"typescript",".cts":"typescript"}}}' > /app/plugins/typescript/.lsp.json
+
 RUN chown -R strike:strike /app
 
-ENV PATH="/app/.venv/bin:$PATH"
+# Set PATH for Python venv and Node.js global packages
+ENV PATH="/app/.venv/bin:/usr/local/bin:$PATH"
+ENV NODE_PATH="/usr/local/lib/node_modules"
 ENV ENABLE_LSP_TOOL=1
 
 EXPOSE 8080
 
-# Start as root to fix volume ownership, then drop to strike user
-CMD ["sh", "-c", "chown -R strike:strike /app/data /app/repos 2>/dev/null; exec gosu strike python -m strike.main"]
+# Generate .npmrc at startup, copy to strike user, fix ownership, then drop to strike user
+CMD ["sh", "-c", "setup-npmrc; \
+    mkdir -p /home/strike && cp /root/.npmrc /home/strike/.npmrc 2>/dev/null || true; \
+    chown -R strike:strike /app/data /app/repos /home/strike 2>/dev/null; \
+    exec gosu strike python -m strike.main"]
