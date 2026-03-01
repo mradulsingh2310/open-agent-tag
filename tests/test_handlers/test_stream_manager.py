@@ -438,6 +438,46 @@ class TestSectionTracking:
         assert "blocks" not in call_kwargs
 
     @pytest.mark.asyncio
+    async def test_stop_sends_plan_update_complete_before_stopstream(self):
+        """stop() must send plan_update status=complete via appendStream before stopStream."""
+        client, session = self._make_session()
+        await session.start()
+
+        await session.stop()
+
+        # appendStream should have been called for the flush
+        client.chat_appendStream.assert_awaited()
+        last_append = client.chat_appendStream.call_args.kwargs
+        assert {"type": "plan_update", "status": "complete"} in last_append["chunks"]
+
+    @pytest.mark.asyncio
+    async def test_stop_flushes_in_progress_tasks_as_complete(self):
+        """stop() must flush still-in-progress tasks to complete before stopStream."""
+        client, session = self._make_session()
+        await session.start()
+
+        await session.append_task("t1", "Searching...", "in_progress")
+        await session.stop()
+
+        flush_chunks = client.chat_appendStream.call_args.kwargs["chunks"]
+        task_chunk = next(c for c in flush_chunks if c.get("type") == "task_update")
+        assert task_chunk["id"] == "t1"
+        assert task_chunk["status"] == "complete"
+
+    @pytest.mark.asyncio
+    async def test_stop_does_not_flush_already_complete_tasks(self):
+        """stop() should not re-send task_update for tasks already complete."""
+        client, session = self._make_session()
+        await session.start()
+
+        await session.append_task("t1", "Done", "complete")
+        await session.stop()
+
+        flush_chunks = client.chat_appendStream.call_args.kwargs["chunks"]
+        task_chunks = [c for c in flush_chunks if c.get("type") == "task_update"]
+        assert task_chunks == []
+
+    @pytest.mark.asyncio
     async def test_default_start_mode_is_plan(self):
         client, session = self._make_session()
         await session.start()

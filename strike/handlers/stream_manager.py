@@ -273,6 +273,27 @@ class StreamSession:
             return
         self._stopped = True
         try:
+            # Flush any still-in-progress tasks and mark the plan header complete
+            # before stopStream — plan_update/task_update chunks drive the live UI;
+            # stopStream blocks alone don't stop the spinner.
+            flush_chunks: list[dict[str, Any]] = []
+            for section in self._sections:
+                for t in section["tasks"]:
+                    if t["status"] == "in_progress":
+                        flush_chunks.append({
+                            "type": "task_update",
+                            "id": t["task_id"],
+                            "title": t["title"],
+                            "status": "complete",
+                        })
+            flush_chunks.append({"type": "plan_update", "status": "complete"})
+            await self._client.chat_appendStream(
+                ts=self._stream_id,
+                channel=self._channel,
+                markdown_text="",
+                chunks=flush_chunks,
+            )
+
             blocks = self._build_final_blocks()
             kwargs: dict[str, Any] = {
                 "ts": self._stream_id,
