@@ -339,7 +339,10 @@ async def run_agent_session(
 
     for attempt in range(_AGENT_MAX_RETRIES + 1):
         try:
-            await _set_status(client, channel, thread_ts, "is thinking...")
+            # Skip the status indicator when streaming is active — the plan block
+            # already shows progress and the status creates a duplicate Strike message.
+            if not (flags.interim or flags.plan_mode):
+                await _set_status(client, channel, thread_ts, "is thinking...")
 
             if is_proceed and worktree_root and worktree_manager:
                 # Proceed flow: create worktree BEFORE session so CWD is set
