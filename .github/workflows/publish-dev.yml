@@ -48,6 +48,7 @@ jobs:
           cache-to: type=registry,ref=${{ steps.login-ecr.outputs.registry }}/strike:cache,mode=max
           secrets: |
             BUF_TOKEN=${{ secrets.BUF_TOKEN }}
+            BUF_USERNAME=${{ secrets.BUF_USERNAME }}
 
       - name: Fill in the new image ID in the Amazon ECS task definition
         id: task-def

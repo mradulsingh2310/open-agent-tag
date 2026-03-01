@@ -18,7 +18,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 FROM bufbuild/buf:latest AS buf
 
 # ── Stage 3: Fat runtime with all language runtimes ──────────────
-FROM python:3.13-slim
+FROM python:3.13-slim AS runtime
 
 # Core utilities
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -54,6 +54,9 @@ RUN pip install --no-cache-dir "poetry==${POETRY_VERSION}" ty
 # ── Buf CLI (from stage 2) ───────────────────────────────────────
 COPY --from=buf /usr/local/bin/buf /usr/local/bin/buf
 
+# ── uv (Python package manager, from builder) ──────────────────
+COPY --from=builder /usr/local/bin/uv /usr/local/bin/uv
+
 # ── Eclipse jdtls (Java LSP) ────────────────────────────────────
 RUN mkdir -p /opt/jdtls && \
     curl -fsSL "https://download.eclipse.org/jdtls/milestones/1.54.0/jdt-language-server-1.54.0-202511261751.tar.gz" \
@@ -67,6 +70,8 @@ RUN git config --global commit.gpgsign false && \
 # ── Build-time secrets → config files ────────────────────────────
 # Maven settings.xml (Buf + Confluent repos)
 RUN --mount=type=secret,id=BUF_TOKEN \
+    BUF_TOKEN=$(cat /run/secrets/BUF_TOKEN) && \
+    [ -n "$BUF_TOKEN" ] || { echo "ERROR: BUF_TOKEN secret is empty"; exit 1; } && \
     mkdir -p /root/.m2 && \
     cat > /root/.m2/settings.xml <<EOF
 <settings>
@@ -77,7 +82,7 @@ RUN --mount=type=secret,id=BUF_TOKEN \
         <httpHeaders>
           <property>
             <name>Authorization</name>
-            <value>Bearer $(cat /run/secrets/BUF_TOKEN)</value>
+            <value>Bearer ${BUF_TOKEN}</value>
           </property>
         </httpHeaders>
       </configuration>
@@ -115,7 +120,11 @@ EOF
 # .netrc (Buf CLI auth)
 RUN --mount=type=secret,id=BUF_USERNAME \
     --mount=type=secret,id=BUF_TOKEN \
-    printf 'machine buf.build\n    login %s\n    password %s\n' "$(cat /run/secrets/BUF_USERNAME)" "$(cat /run/secrets/BUF_TOKEN)" > /root/.netrc && \
+    BUF_TOKEN=$(cat /run/secrets/BUF_TOKEN) && \
+    BUF_USERNAME=$(cat /run/secrets/BUF_USERNAME) && \
+    [ -n "$BUF_TOKEN" ] || { echo "ERROR: BUF_TOKEN secret is empty"; exit 1; } && \
+    [ -n "$BUF_USERNAME" ] || { echo "ERROR: BUF_USERNAME secret is empty"; exit 1; } && \
+    printf 'machine buf.build\n    login %s\n    password %s\n' "$BUF_USERNAME" "$BUF_TOKEN" > /root/.netrc && \
     chmod 600 /root/.netrc
 
 # ── .npmrc setup script (runtime) ────────────────────────────────
@@ -165,6 +174,16 @@ RUN npm install -g typescript-language-server@5.1.0 typescript@5.7.3
 
 # ── ESLint + Prettier (global for LSP support) ─────────────────────
 RUN npm install -g eslint@9.39.1 prettier@3.5.2 @eslint/js@9.39.1 typescript-eslint@8.48.0
+
+# ── Turbo (monorepo build system for UI repo) ─────────────────────
+RUN npm install -g turbo
+
+# ── Docker CLI (for DinD sidecar, TestContainers) ─────────────────
+RUN curl -fsSL https://download.docker.com/linux/debian/gpg | gpg --dearmor -o /usr/share/keyrings/docker.gpg \
+    && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/docker.gpg] https://download.docker.com/linux/debian $(. /etc/os-release && echo $VERSION_CODENAME) stable" \
+        > /etc/apt/sources.list.d/docker.list \
+    && apt-get update && apt-get install -y --no-install-recommends docker-ce-cli \
+    && rm -rf /var/lib/apt/lists/*
 
 # ── LSP plugin directories ──────────────────────────────────────
 RUN mkdir -p /app/plugins/ty /app/plugins/jdtls /app/plugins/typescript
