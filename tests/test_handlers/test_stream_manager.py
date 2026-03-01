@@ -22,14 +22,14 @@ class TestStreamSession:
         client = self._make_client()
         session = StreamSession(client, "C123", "ts123")
 
-        result = await session.start("timeline")
+        result = await session.start("plan")
 
         assert result is True
         assert session.is_active is True
         client.chat_startStream.assert_awaited_once_with(
             channel="C123",
             thread_ts="ts123",
-            task_display_mode="timeline",
+            task_display_mode="plan",
         )
 
     @pytest.mark.asyncio
@@ -180,6 +180,7 @@ class TestStreamSession:
         await session.stop()
 
         assert session.is_active is False
+        # stop() with no tasks passes no blocks
         client.chat_stopStream.assert_awaited_once_with(
             ts="1503435956.000247",
             channel="C123",
@@ -303,6 +304,160 @@ class TestAppendTaskWithOutputAndSources:
         chunk = client.chat_appendStream.call_args.kwargs["chunks"][0]
         assert "output" not in chunk
         assert "sources" not in chunk
+
+
+class TestSectionTracking:
+    """Tests for agent section tracking and grouped final blocks."""
+
+    def _make_session(self):
+        client = AsyncMock()
+        client.chat_startStream.return_value = {"ok": True, "ts": "stream_ts"}
+        return client, StreamSession(client, "C123", "ts123")
+
+    @pytest.mark.asyncio
+    async def test_start_section_creates_new_section(self):
+        client, session = self._make_session()
+        await session.start()
+
+        await session.start_section("confluence-navigator")
+
+        assert len(session._sections) == 2
+        assert session._sections[1]["name"] == "confluence-navigator"
+        assert session._sections[1]["tasks"] == []
+        assert session._current_section_idx == 1
+
+    @pytest.mark.asyncio
+    async def test_start_section_sends_plan_update(self):
+        client, session = self._make_session()
+        await session.start()
+
+        await session.start_section("code-explorer")
+
+        # Last call should be the plan_update for the new section
+        call_kwargs = client.chat_appendStream.call_args.kwargs
+        assert call_kwargs["chunks"] == [{"type": "plan_update", "title": "code-explorer"}]
+
+    @pytest.mark.asyncio
+    async def test_append_task_records_in_current_section(self):
+        client, session = self._make_session()
+        await session.start()
+
+        await session.append_task("t1", "Searching...", "in_progress")
+
+        assert len(session._sections[0]["tasks"]) == 1
+        assert session._sections[0]["tasks"][0]["task_id"] == "t1"
+        assert session._sections[0]["tasks"][0]["status"] == "in_progress"
+
+    @pytest.mark.asyncio
+    async def test_append_task_updates_in_place(self):
+        """Same task_id should update existing entry, not create a new one."""
+        client, session = self._make_session()
+        await session.start()
+
+        await session.append_task("t1", "Searching...", "in_progress")
+        await session.append_task("t1", "Searched code", "complete", output="Found 5 results")
+
+        assert len(session._sections[0]["tasks"]) == 1
+        assert session._sections[0]["tasks"][0]["status"] == "complete"
+        assert session._sections[0]["tasks"][0]["output"] == "Found 5 results"
+
+    @pytest.mark.asyncio
+    async def test_append_task_records_in_correct_section(self):
+        client, session = self._make_session()
+        await session.start()
+
+        await session.append_task("t1", "Main search", "complete")
+        await session.start_section("sub-agent")
+        await session.append_task("t2", "Sub search", "complete")
+
+        assert len(session._sections[0]["tasks"]) == 1
+        assert session._sections[0]["tasks"][0]["task_id"] == "t1"
+        assert len(session._sections[1]["tasks"]) == 1
+        assert session._sections[1]["tasks"][0]["task_id"] == "t2"
+
+    @pytest.mark.asyncio
+    async def test_build_final_blocks_returns_plan_dicts(self):
+        client, session = self._make_session()
+        await session.start()
+
+        await session.append_task("t1", "Searching code", "complete")
+        await session.start_section("confluence-navigator")
+        await session.append_task("t2", "Reading docs", "complete", output="Found info")
+
+        blocks = session._build_final_blocks()
+
+        assert len(blocks) == 2
+        # First block: Main Agent
+        assert blocks[0]["type"] == "plan"
+        assert blocks[0]["title"] == {"type": "plain_text", "text": "Main Agent"}
+        assert len(blocks[0]["tasks"]) == 1
+        assert blocks[0]["tasks"][0]["task_id"] == "t1"
+        # Second block: confluence-navigator
+        assert blocks[1]["type"] == "plan"
+        assert blocks[1]["title"] == {"type": "plain_text", "text": "confluence-navigator"}
+        assert len(blocks[1]["tasks"]) == 1
+        assert blocks[1]["tasks"][0]["task_id"] == "t2"
+        # Output should be wrapped in rich_text
+        assert blocks[1]["tasks"][0]["output"]["type"] == "rich_text"
+
+    @pytest.mark.asyncio
+    async def test_build_final_blocks_skips_empty_sections(self):
+        client, session = self._make_session()
+        await session.start()
+
+        # Main Agent has no tasks, sub-agent has one
+        await session.start_section("sub-agent")
+        await session.append_task("t1", "Search", "complete")
+
+        blocks = session._build_final_blocks()
+
+        assert len(blocks) == 1
+        assert blocks[0]["title"]["text"] == "sub-agent"
+
+    @pytest.mark.asyncio
+    async def test_stop_passes_blocks_to_stop_stream(self):
+        client, session = self._make_session()
+        await session.start()
+
+        await session.append_task("t1", "Searching", "complete")
+        await session.stop()
+
+        call_kwargs = client.chat_stopStream.call_args.kwargs
+        assert "blocks" in call_kwargs
+        assert len(call_kwargs["blocks"]) == 1
+        assert call_kwargs["blocks"][0]["type"] == "plan"
+
+    @pytest.mark.asyncio
+    async def test_stop_no_blocks_when_no_tasks(self):
+        client, session = self._make_session()
+        await session.start()
+
+        await session.stop()
+
+        call_kwargs = client.chat_stopStream.call_args.kwargs
+        assert "blocks" not in call_kwargs
+
+    @pytest.mark.asyncio
+    async def test_default_start_mode_is_plan(self):
+        client, session = self._make_session()
+        await session.start()
+
+        call_kwargs = client.chat_startStream.call_args.kwargs
+        assert call_kwargs["task_display_mode"] == "plan"
+
+
+class TestRichText:
+    """Tests for _rich_text helper."""
+
+    def test_rich_text_structure(self):
+        from strike.handlers.stream_manager import _rich_text
+
+        result = _rich_text("hello world")
+        assert result["type"] == "rich_text"
+        assert len(result["elements"]) == 1
+        section = result["elements"][0]
+        assert section["type"] == "rich_text_section"
+        assert section["elements"][0] == {"type": "text", "text": "hello world"}
 
 
 class TestDetectPhase:

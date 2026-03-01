@@ -39,12 +39,15 @@ class StreamSession:
         self._recipient_user_id = recipient_user_id
         self._stream_id: str | None = None
         self._stopped = False
+        # Section tracking for grouped plan blocks per agent
+        self._sections: list[dict[str, Any]] = [{"name": "Main Agent", "tasks": []}]
+        self._current_section_idx: int = 0
 
     @property
     def is_active(self) -> bool:
         return self._stream_id is not None and not self._stopped
 
-    async def start(self, task_display_mode: str = "timeline") -> bool:
+    async def start(self, task_display_mode: str = "plan") -> bool:
         """Start a streaming message. Returns True on success."""
         try:
             kwargs: dict[str, Any] = {
@@ -106,6 +109,16 @@ class StreamSession:
         except Exception:
             log.warning("update_plan_title failed", exc_info=True)
 
+    async def start_section(self, name: str) -> None:
+        """Start a new agent section for grouped plan blocks.
+
+        Creates a new section to accumulate tasks under, and updates the
+        live plan title to reflect the new agent context.
+        """
+        self._sections.append({"name": name, "tasks": []})
+        self._current_section_idx = len(self._sections) - 1
+        await self.update_plan_title(name)
+
     async def append_text(self, text: str) -> None:
         """Append a markdown text chunk to the stream.
 
@@ -147,6 +160,9 @@ class StreamSession:
             output: Tool output summary shown on completed cards.
             sources: GitHub permalink sources, e.g. [{"type":"url","url":"...","text":"repo/path"}].
         """
+        # Record task in current section for final grouped blocks
+        self._record_task(task_id, title, status, output, sources)
+
         if not self.is_active:
             return
         try:
@@ -174,6 +190,59 @@ class StreamSession:
         except Exception:
             log.warning("append_task failed", exc_info=True)
 
+    def _record_task(
+        self,
+        task_id: str,
+        title: str,
+        status: str,
+        output: str = "",
+        sources: list[dict[str, str]] | None = None,
+    ) -> None:
+        """Upsert a task into the current section for final block construction."""
+        section = self._sections[self._current_section_idx]
+        # Update in-place if task_id already exists (e.g. in_progress → complete)
+        for t in section["tasks"]:
+            if t["task_id"] == task_id:
+                t["title"] = title
+                t["status"] = status
+                if output:
+                    t["output"] = output
+                if sources:
+                    t["sources"] = sources
+                return
+        entry: dict[str, Any] = {"task_id": task_id, "title": title, "status": status}
+        if output:
+            entry["output"] = output
+        if sources:
+            entry["sources"] = sources
+        section["tasks"].append(entry)
+
+    def _build_final_blocks(self) -> list[dict[str, Any]]:
+        """Construct grouped plan Block Kit blocks — one per agent section."""
+        blocks: list[dict[str, Any]] = []
+        for section in self._sections:
+            if not section["tasks"]:
+                continue
+            tasks: list[dict[str, Any]] = []
+            for t in section["tasks"]:
+                card: dict[str, Any] = {
+                    "type": "task_card",
+                    "task_id": t["task_id"],
+                    "title": t["title"],
+                    "status": t["status"],
+                }
+                if t.get("output"):
+                    card["output"] = _rich_text(t["output"])
+                if t.get("sources"):
+                    card["sources"] = t["sources"]
+                tasks.append(card)
+            blocks.append({
+                "type": "plan",
+                "title": {"type": "plain_text", "text": section["name"]},
+                "tasks": tasks,
+            })
+        return blocks
+
     async def append_subagent_spawn(self, task_id: str, agent_type: str) -> None:
         """Show a 'Delegating to {agent_type}...' card when a subagent is invoked."""
         await self.append_task(
@@ -191,19 +260,40 @@ class StreamSession:
         )
 
     async def stop(self) -> None:
-        """Finalize the streaming message."""
+        """Finalize the streaming message with grouped plan blocks."""
         if not self.is_active:
             return
         self._stopped = True
         try:
-            # Slack API uses 'ts' not 'stream_id'
-            await self._client.chat_stopStream(
-                ts=self._stream_id,
-                channel=self._channel,
-            )
-            log.info("Stream stopped: ts=%s", self._stream_id)
+            blocks = self._build_final_blocks()
+            kwargs: dict[str, Any] = {
+                "ts": self._stream_id,
+                "channel": self._channel,
+            }
+            if blocks:
+                kwargs["blocks"] = blocks
+            await self._client.chat_stopStream(**kwargs)
+            log.info("Stream stopped: ts=%s, blocks=%d", self._stream_id, len(blocks))
         except Exception:
             log.debug("stop failed", exc_info=True)
+
+
+def _rich_text(text: str) -> dict[str, Any]:
+    """Build a Slack rich_text block from plain text.
+
+    Slack's task_card ``output`` field expects a rich_text structure, not a
+    plain string.  This wraps the text in the minimal ``rich_text`` /
+    ``rich_text_section`` / ``text`` hierarchy Slack requires.
+    """
+    return {
+        "type": "rich_text",
+        "elements": [
+            {
+                "type": "rich_text_section",
+                "elements": [{"type": "text", "text": text}],
+            }
+        ],
+    }
 
 
 # -- Phase detection for dynamic plan titles ---------------------------------

@@ -210,14 +210,14 @@ async def _process_responses(
             subagent_name = subagent_map.get(parent_id, "") if parent_id else ""
             subagent_token = current_subagent.set(subagent_name or None)
 
-            # Emit subagent section header when context changes
+            # Switch agent section for grouped plan blocks
             if stream and subagent_name != current_section:
                 if first_section:
                     first_section = False
                 elif subagent_name:
-                    await stream.append_text(f"**🤖 {subagent_name}**")
+                    await stream.start_section(subagent_name)
                 else:
-                    await stream.append_text("**🔄 Main agent**")
+                    await stream.start_section("Main Agent")
                 current_section = subagent_name
 
             message_parts: list[str] = []
@@ -274,6 +274,7 @@ async def _process_responses(
 
         elif isinstance(msg, ResultMessage):
             if stream:
+                await stream.update_plan_title("Complete")
                 await stream.stop()
                 current_stream.set(None)
 
@@ -457,12 +458,12 @@ async def run_agent_session(
                     recipient_team_id=recipient_team_id,
                     recipient_user_id=recipient_user_id,
                 )
-                started = await stream.start("timeline")
+                started = await stream.start("plan")
                 if not started:
                     stream = None
             if stream:
                 current_stream.set(stream)
-                await stream.append_text("Analyzing request...")
+                await stream.update_plan_title("Analyzing request...")
 
             try:
                 last_text = await _process_responses(

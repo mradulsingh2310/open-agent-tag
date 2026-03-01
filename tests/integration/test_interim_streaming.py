@@ -86,7 +86,7 @@ class TestStreamSessionAPI:
             {"ok": True, "ts": "1700000002.987654"}
         )
 
-        result = await session.start("timeline")
+        result = await session.start("plan")
 
         assert result is True
         assert session._stream_id == "1700000002.987654"
@@ -101,7 +101,7 @@ class TestStreamSessionAPI:
         assert call_kwargs.get("thread_ts") == "1700000001.123456"
 
         # According to Slack SDK docs, task_display_mode should be used
-        assert call_kwargs.get("task_display_mode") in ("timeline", "plan")
+        assert call_kwargs.get("task_display_mode") == "plan"
 
         # Check recipient IDs are passed
         assert call_kwargs.get("recipient_team_id") == "T1234567890"
@@ -123,7 +123,7 @@ class TestStreamSessionAPI:
             {"ok": True, "ts": "1700000002.987654"}
         )
 
-        result = await session.start("timeline")
+        result = await session.start("plan")
         assert result is True
 
         # Verify recipient IDs are in the call
@@ -143,7 +143,7 @@ class TestStreamSessionAPI:
             {"ok": True, "ts": "1700000002.987654"}
         )
 
-        result = await session_no_ids.start("timeline")
+        result = await session_no_ids.start("plan")
         assert result is True
 
         # Verify recipient IDs are not in the call
@@ -166,7 +166,7 @@ class TestStreamSessionAPI:
         mock_slack_client.chat_startStream.return_value = MockSlackResponse(
             {"ok": True, "ts": "1700000002.987654"}
         )
-        await session.start("timeline")
+        await session.start("plan")
 
         # Now append text
         mock_slack_client.chat_appendStream.reset_mock()
@@ -200,7 +200,7 @@ class TestStreamSessionAPI:
         mock_slack_client.chat_startStream.return_value = MockSlackResponse(
             {"ok": True, "ts": "1700000002.987654"}
         )
-        await session.start("timeline")
+        await session.start("plan")
 
         # Stop the stream
         mock_slack_client.chat_stopStream.reset_mock()
@@ -229,7 +229,7 @@ class TestStreamSessionAPI:
         mock_slack_client.chat_startStream.return_value = MockSlackResponse(
             {"ok": True, "ts": "1700000002.987654"}
         )
-        await session.start("timeline")
+        await session.start("plan")
 
         # Append a task
         mock_slack_client.chat_appendStream.reset_mock()
@@ -381,7 +381,7 @@ class TestSubagentSpawnCards:
         mock_slack_client.chat_startStream.return_value = MockSlackResponse(
             {"ok": True, "ts": "1700000002.987654"}
         )
-        await session.start("timeline")
+        await session.start("plan")
 
         await session.append_subagent_spawn(task_id="tool_99", agent_type="code-explorer")
 
@@ -402,7 +402,7 @@ class TestSubagentSpawnCards:
         mock_slack_client.chat_startStream.return_value = MockSlackResponse(
             {"ok": True, "ts": "1700000002.987654"}
         )
-        await session.start("timeline")
+        await session.start("plan")
 
         await session.complete_subagent_spawn(task_id="tool_99", agent_type="code-explorer")
 
@@ -506,7 +506,7 @@ class TestStreamingParameterCompatibility:
                 "used": ["ts", "channel", "chunks", "markdown_text"],
             },
             "stop": {
-                "used": ["ts", "channel"],
+                "used": ["ts", "channel", "blocks"],
             },
         }
 
