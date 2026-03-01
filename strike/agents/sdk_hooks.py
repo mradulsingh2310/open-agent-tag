@@ -22,14 +22,35 @@ log = logging.getLogger("strike.sdk_hooks")
 
 _REPO_TOOLS = {"search_code", "read_file", "list_files"}
 
+
+# -- call_tool unwrapping helper -------------------------------------------
+
+def _unwrap_call_tool(
+    tool_name: str, tool_input: dict[str, Any]
+) -> tuple[str, dict[str, Any]]:
+    """If tool_name is mcp__strike__call_tool, extract the real tool name and args.
+
+    Returns (short_name, args) where short_name has any mcp__strike__ prefix stripped.
+    """
+    short = tool_name
+    if short.startswith("mcp__strike__"):
+        short = short[len("mcp__strike__"):]
+
+    if short == "call_tool":
+        inner_name = tool_input.get("tool_name", "call_tool")
+        inner_args = tool_input.get("arguments", {})
+        return inner_name, inner_args
+
+    return short, tool_input
+
+
 # -- Plan mode: tools blocked until user approves the plan -----------------
 
 _BLOCKED_IN_PLAN_MODE: set[str] = {
     "Write",
     "Edit",
     "Bash",
-    "mcp__strike__create_worktree",
-    "mcp__strike__commit_and_pr",
+    "mcp__strike__call_tool",  # checked via unwrap below
 }
 
 _BLOCKED_BASH_PREFIXES: tuple[str, ...] = ("aws ",)
@@ -76,7 +97,10 @@ def build_plan_mode_guard(
             return {}
 
         tool_name = input_data.get("tool_name", "")
-        if tool_name in _BLOCKED_IN_PLAN_MODE:
+        tool_input = input_data.get("tool_input", {})
+
+        # Block native tools (Write/Edit/Bash) directly
+        if tool_name in _BLOCKED_IN_PLAN_MODE and tool_name != "mcp__strike__call_tool":
             return {
                 "hookSpecificOutput": {
                     "hookEventName": "PreToolUse",
@@ -87,17 +111,34 @@ def build_plan_mode_guard(
                     ),
                 }
             }
+
+        # Block create_worktree/commit_and_pr routed through call_tool
+        if tool_name == "mcp__strike__call_tool":
+            inner_name, _ = _unwrap_call_tool(tool_name, tool_input)
+            if inner_name in _CALL_TOOL_BLOCKED_IN_PLAN_MODE:
+                return {
+                    "hookSpecificOutput": {
+                        "hookEventName": "PreToolUse",
+                        "permissionDecision": "deny",
+                        "permissionDecisionReason": (
+                            "Plan mode is active. Present your plan to the user "
+                            "and wait for approval before making changes."
+                        ),
+                    }
+                }
+
         return {}
 
     return guard
 
 
+_CALL_TOOL_BLOCKED_IN_PLAN_MODE: set[str] = {"create_worktree", "commit_and_pr"}
+
 _BLOCKED_FOR_NON_ENGINEERS: set[str] = {
     "Write",
     "Edit",
     "Bash",
-    "mcp__strike__create_worktree",
-    "mcp__strike__commit_and_pr",
+    "mcp__strike__call_tool",  # checked via unwrap below
 }
 
 
@@ -123,7 +164,10 @@ def build_team_auth_guard(
             return {}
 
         tool_name = input_data.get("tool_name", "")
-        if tool_name in _BLOCKED_FOR_NON_ENGINEERS:
+        tool_input = input_data.get("tool_input", {})
+
+        # Block native tools directly
+        if tool_name in _BLOCKED_FOR_NON_ENGINEERS and tool_name != "mcp__strike__call_tool":
             return {
                 "hookSpecificOutput": {
                     "hookEventName": "PreToolUse",
@@ -135,6 +179,23 @@ def build_team_auth_guard(
                     ),
                 }
             }
+
+        # Block create_worktree/commit_and_pr routed through call_tool
+        if tool_name == "mcp__strike__call_tool":
+            inner_name, _ = _unwrap_call_tool(tool_name, tool_input)
+            if inner_name in _CALL_TOOL_BLOCKED_IN_PLAN_MODE:
+                return {
+                    "hookSpecificOutput": {
+                        "hookEventName": "PreToolUse",
+                        "permissionDecision": "deny",
+                        "permissionDecisionReason": (
+                            "You don't have permission to use this tool. "
+                            "Coding features are restricted to the engineering team. "
+                            "Contact Galen to get added to @dept-engineering."
+                        ),
+                    }
+                }
+
         return {}
 
     return guard
@@ -303,15 +364,13 @@ def format_tool_status(
         tool_input: The tool input dict.
         prefix: Optional subagent name to prepend (e.g. "bug-detective").
     """
-    # Strip MCP prefix (mcp__strike__search_code -> search_code)
-    short_name = tool_name
-    if short_name.startswith("mcp__strike__"):
-        short_name = short_name[len("mcp__strike__"):]
+    # Unwrap call_tool to get the real tool name
+    short_name, effective_input = _unwrap_call_tool(tool_name, tool_input)
 
     formatter = _TOOL_STATUS_MAP.get(short_name)
     if formatter:
         try:
-            status = formatter(tool_input)
+            status = formatter(effective_input)
         except (KeyError, TypeError):
             status = f"Using {short_name}..."
     else:
@@ -364,9 +423,7 @@ def build_tool_logging_hook() -> Callable:
         tool_input = input_data.get("tool_input", {})
         tool_response = input_data.get("tool_response")
 
-        short_name = tool_name
-        if short_name.startswith("mcp__strike__"):
-            short_name = short_name[len("mcp__strike__") :]
+        short_name, _ = _unwrap_call_tool(tool_name, tool_input)
 
         if tool_response is not None:
             result_str = str(tool_response)
@@ -444,12 +501,13 @@ def build_claude_md_loader(
             return {}
 
         tool_name = input_data.get("tool_name", "")
-        short_name = tool_name.removeprefix("mcp__strike__")
+        tool_input = input_data.get("tool_input", {})
+        short_name, effective_input = _unwrap_call_tool(tool_name, tool_input)
 
         if short_name not in _REPO_TOOLS:
             return {}
 
-        repo = input_data.get("tool_input", {}).get("repo")
+        repo = effective_input.get("repo")
         if not repo or repo in session.loaded_claude_mds:
             return {}
 
@@ -480,7 +538,7 @@ def format_tool_output(
     tool_response: str,
 ) -> str:
     """Build a human-readable output summary for a completed task card."""
-    short = tool_name.removeprefix("mcp__strike__")
+    short, tool_input = _unwrap_call_tool(tool_name, tool_input)
 
     if short == "search_code":
         lines = tool_response.splitlines()
@@ -531,7 +589,7 @@ def build_tool_sources(
     if repo_manager is None:
         return []
 
-    short = tool_name.removeprefix("mcp__strike__")
+    short, tool_input = _unwrap_call_tool(tool_name, tool_input)
     if short not in ("search_code", "read_file", "list_files", "read_pr_file"):
         return []
 
@@ -655,7 +713,8 @@ def build_vision_model_switch_hook(
             return {}
 
         tool_name = input_data.get("tool_name", "")
-        short_name = tool_name.removeprefix("mcp__strike__")
+        tool_input = input_data.get("tool_input", {})
+        short_name, _ = _unwrap_call_tool(tool_name, tool_input)
 
         if short_name not in _VISION_TOOLS:
             return {}

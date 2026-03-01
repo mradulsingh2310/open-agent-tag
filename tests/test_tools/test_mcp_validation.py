@@ -2,7 +2,7 @@
 
 import pytest
 
-from strike.tools.mcp_server import _validate_tool_args, _TOOL_SCHEMAS
+from strike.tools.schemas import _validate_tool_args, _TOOL_SCHEMAS
 
 
 class TestValidateToolArgs:

@@ -13,6 +13,13 @@ from claude_agent_sdk import AgentDefinition
 _SECTIONS_DIR = Path(__file__).parent.parent / "prompts" / "sections"
 _BATCHING = (_SECTIONS_DIR / "batching.txt").read_text()
 
+# All sub-agents use these 3 meta-tools to access Strike tools
+_STRIKE_TOOLS = [
+    "mcp__strike__call_tool",
+    "mcp__strike__list_tools",
+    "mcp__strike__process_large_result",
+]
+
 # ---------------------------------------------------------------------------
 # Shared prompt fragment appended to every sub-agent
 # ---------------------------------------------------------------------------
@@ -67,12 +74,7 @@ CODE_EXPLORER = AgentDefinition(
     tools=[
         "Read", "Glob", "Grep", "Bash",
         "LSP", "Skill",
-        "mcp__strike__search_code",
-        "mcp__strike__read_file",
-        "mcp__strike__list_files",
-        "mcp__strike__memory_search",
-        "mcp__strike__memory_store",
-        "mcp__strike__process_large_result",
+        *_STRIKE_TOOLS,
     ],
     model="haiku",
 )
@@ -116,14 +118,7 @@ SLACK_INVESTIGATOR = AgentDefinition(
     ),
     tools=[
         "Skill",
-        "mcp__strike__search_slack",
-        "mcp__strike__read_slack_thread",
-        "mcp__strike__resolve_slack_link",
-        "mcp__strike__list_slack_channels",
-        "mcp__strike__fetch_slack_image",
-        "mcp__strike__memory_search",
-        "mcp__strike__memory_store",
-        "mcp__strike__process_large_result",
+        *_STRIKE_TOOLS,
     ],
     model="haiku",
 )
@@ -159,13 +154,7 @@ CONFLUENCE_NAVIGATOR = AgentDefinition(
     ),
     tools=[
         "Skill",
-        "mcp__strike__search_confluence",
-        "mcp__strike__read_confluence_page",
-        "mcp__strike__list_confluence_images",
-        "mcp__strike__fetch_confluence_image",
-        "mcp__strike__memory_search",
-        "mcp__strike__memory_store",
-        "mcp__strike__process_large_result",
+        *_STRIKE_TOOLS,
     ],
     model="haiku",
 )
@@ -202,13 +191,7 @@ PR_ANALYST = AgentDefinition(
     ),
     tools=[
         "Skill",
-        "mcp__strike__list_pull_requests",
-        "mcp__strike__get_pull_request",
-        "mcp__strike__get_pr_diff",
-        "mcp__strike__read_pr_file",
-        "mcp__strike__memory_search",
-        "mcp__strike__memory_store",
-        "mcp__strike__process_large_result",
+        *_STRIKE_TOOLS,
     ],
     model="haiku",
 )
@@ -240,11 +223,7 @@ FIGMA_INSPECTOR = AgentDefinition(
     ),
     tools=[
         "Skill",
-        "mcp__strike__browse_figma_files",
-        "mcp__strike__read_figma_file",
-        "mcp__strike__memory_search",
-        "mcp__strike__memory_store",
-        "mcp__strike__process_large_result",
+        *_STRIKE_TOOLS,
     ],
     model="haiku",
 )
@@ -296,20 +275,7 @@ BUG_DETECTIVE = AgentDefinition(
     ),
     tools=[
         "Read", "Glob", "Grep", "Bash", "Skill",
-        "mcp__strike__get_jam_details",
-        "mcp__strike__get_jam_console_logs",
-        "mcp__strike__get_jam_network_requests",
-        "mcp__strike__get_jam_screenshot",
-        "mcp__strike__get_jam_user_events",
-        "mcp__strike__get_jam_video_transcript",
-        "mcp__strike__analyze_jam_video",
-        "mcp__strike__query_grafana_logs",
-        "mcp__strike__search_grafana_dashboards",
-        "mcp__strike__search_code",
-        "mcp__strike__read_file",
-        "mcp__strike__memory_search",
-        "mcp__strike__memory_store",
-        "mcp__strike__process_large_result",
+        *_STRIKE_TOOLS,
     ],
     model="sonnet",
 )
@@ -336,14 +302,7 @@ CODING_AGENT = AgentDefinition(
     tools=[
         "Read", "Write", "Edit", "Bash", "Glob", "Grep",
         "LSP", "Skill",
-        "mcp__strike__search_code",
-        "mcp__strike__read_file",
-        "mcp__strike__list_files",
-        "mcp__strike__create_worktree",
-        "mcp__strike__commit_and_pr",
-        "mcp__strike__memory_search",
-        "mcp__strike__memory_store",
-        "mcp__strike__process_large_result",
+        *_STRIKE_TOOLS,
     ],
     model="sonnet",
 )
@@ -404,16 +363,7 @@ PLANNING_AGENT = AgentDefinition(
     ),
     tools=[
         "Read", "Glob", "Grep", "Bash", "Skill",
-        "mcp__strike__search_code",
-        "mcp__strike__read_file",
-        "mcp__strike__list_files",
-        "mcp__strike__search_confluence",
-        "mcp__strike__read_confluence_page",
-        "mcp__strike__get_pull_request",
-        "mcp__strike__get_pr_diff",
-        "mcp__strike__memory_search",
-        "mcp__strike__memory_store",
-        "mcp__strike__process_large_result",
+        *_STRIKE_TOOLS,
     ],
     model="sonnet",
 )
@@ -452,11 +402,7 @@ OBSERVABILITY_AGENT = AgentDefinition(
     ),
     tools=[
         "Skill",
-        "mcp__strike__query_grafana_logs",
-        "mcp__strike__search_grafana_dashboards",
-        "mcp__strike__memory_search",
-        "mcp__strike__memory_store",
-        "mcp__strike__process_large_result",
+        *_STRIKE_TOOLS,
     ],
     model="haiku",
 )
@@ -494,13 +440,7 @@ LUCID_EXPLORER = AgentDefinition(
     ),
     tools=[
         "Skill",
-        "mcp__strike__search_lucid_documents",
-        "mcp__strike__get_lucid_document",
-        "mcp__strike__get_lucid_document_pages",
-        "mcp__strike__export_lucid_diagram",
-        "mcp__strike__memory_search",
-        "mcp__strike__memory_store",
-        "mcp__strike__process_large_result",
+        *_STRIKE_TOOLS,
     ],
     model="sonnet",
 )

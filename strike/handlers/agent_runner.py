@@ -125,13 +125,12 @@ def build_options(
     ]
 
     # Filter out coding tools for non-engineers
+    # Note: create_worktree/commit_and_pr are blocked via call_tool unwrap in sdk_hooks
     if not can_code:
         coding_tools = {
             "Write",
             "Edit",
             "Bash",
-            "mcp__strike__create_worktree",
-            "mcp__strike__commit_and_pr",
         }
         allowed = [t for t in allowed if t not in coding_tools]
 

@@ -1,0 +1,426 @@
+"""Slack event handlers — message handling, session loops, edits, cancels.
+
+All functions accept a SlackAppContext instead of reading module-level globals.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from typing import Any
+
+from strike.common.flags import MessageFlags, parse_message_flags
+from strike.common.models import QueuedMessage
+from strike.common.session import get_session_manager
+from strike.handlers.agent_runner import run_agent_session
+from strike.handlers.question_registry import QuestionRegistry
+from strike.handlers.slack_context import SlackAppContext
+from strike.handlers.slack_helpers import (
+    _HOURGLASS_REACTION,
+    _IMAGE_MIME_TYPES,
+    _JAM_LINK_RE,
+    _MENTION_RE,
+    _build_jam_bug_query,
+    _extract_file_metadata,
+    _fetch_plan_by_walking_back,
+    _fetch_thread_context_for_reply,
+    _format_file_annotations,
+)
+
+log = logging.getLogger("strike.slack")
+
+
+# ── Session loop + edit helpers ──────────────────────────────────────
+
+async def _run_session_loop(
+    *,
+    initial_query: str,
+    session_manager,
+    **session_kwargs,
+) -> None:
+    """Run a query then drain the queue, reusing the same SDK session."""
+    query = initial_query
+    while True:
+        task = asyncio.create_task(
+            run_agent_session(
+                user_query=query,
+                session_manager=session_manager,
+                **session_kwargs,
+            )
+        )
+        session_manager.register_session(session_kwargs["thread_ts"], task)
+        await task
+
+        queued = await session_manager.dequeue_all(session_kwargs["thread_ts"])
+        if not queued:
+            break
+        query = queued[0].text
+        for msg in queued[1:]:
+            await session_manager.enqueue(session_kwargs["thread_ts"], msg)
+
+    await session_manager.clear_queue(session_kwargs["thread_ts"])
+
+
+async def _respawn_after_cancel(
+    thread_ts: str,
+    session_manager,
+    **session_kwargs,
+) -> None:
+    """Wait for the cancelled task to finish, then drain the queue."""
+    existing_task = session_manager._active_tasks.get(thread_ts)
+    if existing_task:
+        try:
+            await asyncio.wait_for(asyncio.shield(existing_task), timeout=5.0)
+        except (asyncio.CancelledError, asyncio.TimeoutError):
+            pass
+
+    queued = await session_manager.dequeue_all(thread_ts)
+    if not queued:
+        return
+
+    initial_query = queued[0].text
+    for msg in queued[1:]:
+        await session_manager.enqueue(thread_ts, msg)
+
+    await _run_session_loop(
+        initial_query=initial_query,
+        session_manager=session_manager,
+        **session_kwargs,
+    )
+
+
+async def _handle_edit(
+    event: dict[str, Any],
+    client,
+    ctx: SlackAppContext,
+    repo_manager: Any = None,
+) -> None:
+    """Handle message_changed events where @Strike is mentioned."""
+    message = event.get("message", {})
+    prev = event.get("previous_message", {})
+
+    new_text = message.get("text", "")
+    old_text = prev.get("text", "")
+    original_ts = message.get("ts", "")
+    thread_ts = message.get("thread_ts") or original_ts
+    channel = event.get("channel", "")
+    user_id = message.get("user", "")
+
+    try:
+        edit_ts = float(event.get("event_ts", time.time()))
+        orig_ts_float = float(original_ts) if original_ts else edit_ts
+    except (ValueError, TypeError):
+        return
+
+    if not ctx.bot_user_id or f"<@{ctx.bot_user_id}>" not in new_text:
+        return
+
+    if (edit_ts - orig_ts_float) > 600:
+        return
+
+    clean_new = _MENTION_RE.sub("", new_text).strip()
+    clean_old = _MENTION_RE.sub("", old_text).strip()
+    edit_msg = f"[EDIT] Original: '{clean_old}' → Updated: '{clean_new}'"
+
+    files = _extract_file_metadata(message)
+    if files:
+        annotation = _format_file_annotations(files)
+        if annotation:
+            edit_msg = f"{annotation}\n\n---\n\n{edit_msg}"
+
+    if original_ts != thread_ts:
+        thread_context = await _fetch_thread_context_for_reply(
+            client, channel, thread_ts, original_ts, limit=10
+        )
+        if thread_context:
+            edit_msg = (
+                f"**Thread Context:**\n\n{thread_context}\n\n---\n\n"
+                f"**{edit_msg}**"
+            )
+
+    session_manager = get_session_manager()
+
+    can_code = True
+    if ctx.team_auth and user_id:
+        can_code = ctx.team_auth.is_member(user_id)
+
+    session_kwargs: dict[str, Any] = dict(
+        flags=MessageFlags(),
+        channel=channel,
+        thread_ts=thread_ts,
+        bot_user_id=ctx.bot_user_id,
+        config=ctx.config,
+        client=client,
+        sdk_manager=ctx.sdk_manager,
+        mcp_server=ctx.mcp_server,
+        worktree_root=ctx.worktree_manager.WORKTREE_ROOT if ctx.worktree_manager else None,
+        worktree_manager=ctx.worktree_manager,
+        is_proceed=False,
+        repo_manager=repo_manager or ctx.repo_manager,
+        can_code=can_code,
+        session_store=ctx.session_store,
+    )
+
+    # State 1: Message still queued
+    if await session_manager.update_queued(thread_ts, original_ts, clean_new):
+        return
+
+    # State 2: Agent actively running
+    if await session_manager.is_active(thread_ts):
+        task = session_manager._active_tasks.get(thread_ts)
+        if task and not task.done():
+            task.cancel()
+        await session_manager.enqueue_priority(
+            thread_ts,
+            QueuedMessage(
+                text=edit_msg, user_id=user_id, ts=original_ts, channel=channel
+            ),
+        )
+        asyncio.create_task(
+            _respawn_after_cancel(thread_ts, session_manager, **session_kwargs)
+        )
+        return
+
+    # State 3: Already replied, SDK session still alive
+    if ctx.sdk_manager and ctx.mcp_server and ctx.sdk_manager.get_session(thread_ts):
+        task = asyncio.create_task(
+            run_agent_session(
+                user_query=edit_msg, session_manager=session_manager, **session_kwargs
+            )
+        )
+        session_manager.register_session(thread_ts, task)
+        return
+
+
+# ── Core message handling ────────────────────────────────────────────
+
+async def _handle_query(
+    *,
+    user_query: str,
+    channel: str,
+    ts: str,
+    thread_ts: str,
+    say,
+    client,
+    ctx: SlackAppContext,
+    repo_manager: Any = None,
+    user_id: str | None = None,
+    team_id: str | None = None,
+    files: list[dict] | None = None,
+) -> None:
+    """Shared entry point for handling a user query from any Slack surface."""
+    if not user_query:
+        await say(
+            text="Hey! Ask me a question and I'll search code, docs, and designs for you.",
+            thread_ts=thread_ts,
+        )
+        return
+
+    session_manager = get_session_manager()
+
+    if await session_manager.is_active(thread_ts):
+        await _enqueue_message(
+            session_manager=session_manager,
+            user_query=user_query,
+            channel=channel,
+            ts=ts,
+            thread_ts=thread_ts,
+            user_id=ctx.bot_user_id or "",
+            client=client,
+        )
+        return
+
+    if ctx.sdk_manager is None or ctx.mcp_server is None:
+        log.error("SDK manager not initialized — ignoring query")
+        return
+
+    can_code = True
+    if ctx.team_auth and user_id:
+        can_code = ctx.team_auth.is_member(user_id)
+
+    flags = parse_message_flags(user_query)
+    clean_query = flags.raw_query or user_query
+
+    has_images = False
+    if files:
+        annotation = _format_file_annotations(files)
+        if annotation:
+            clean_query = f"{annotation}\n\n---\n\n{clean_query}"
+            has_images = any(f["mimetype"] in _IMAGE_MIME_TYPES for f in files)
+            if has_images and not flags.model:
+                flags.model = "sonnet"
+
+    if not has_images and not flags.model and ctx.sdk_manager is not None:
+        existing = ctx.sdk_manager.get_session(thread_ts)
+        if existing and existing.model_override:
+            from strike.common.llm_settings import DEFAULT_VISION_MODEL
+            if existing.model_override == DEFAULT_VISION_MODEL:
+                log.info(
+                    "No images in new message — clearing vision model override for %s",
+                    thread_ts,
+                )
+                existing.model_override = None
+
+    jam_match = _JAM_LINK_RE.search(clean_query)
+    if jam_match and not clean_query.startswith("[BUG-FIX AUTOMATION]"):
+        clean_query = _build_jam_bug_query(jam_match.group(0), clean_query)
+        flags.model = "opus"
+
+    if ts != thread_ts:
+        thread_context = await _fetch_thread_context_for_reply(
+            client, channel, thread_ts, ts, limit=10
+        )
+        if thread_context:
+            clean_query = (
+                f"**Thread Context:**\n\n{thread_context}\n\n---\n\n"
+                f"**Your task:** {clean_query}"
+            )
+
+    if flags.plan_mode and not can_code:
+        await client.chat_postMessage(
+            channel=channel,
+            thread_ts=thread_ts,
+            text=(
+                "Plan mode is restricted to the engineering team. "
+                "I'll run your query in read-only mode instead. "
+                "Contact Galen to get added to @dept-engineering for full access."
+            ),
+        )
+        flags.plan_mode = False
+
+    is_proceed = False
+    if flags.exit_plan:
+        session = ctx.sdk_manager.get_session(thread_ts)
+        if session is not None and session.plan_mode:
+            plan_text = await _fetch_plan_by_walking_back(
+                client, channel, thread_ts, ctx.bot_user_id
+            )
+            is_proceed = True
+            await ctx.sdk_manager.cancel(thread_ts)
+
+            if plan_text:
+                clean_query = (
+                    f"## Approved Plan\n\n{plan_text}\n\n---\n\n"
+                    f"Implement this plan now.\n\n{clean_query}"
+                )
+            else:
+                clean_query = (
+                    "Plan approved. Proceed with implementation.\n\n" + clean_query
+                )
+            flags.plan_mode = False
+
+    loop_task = asyncio.create_task(
+        _run_session_loop(
+            initial_query=clean_query,
+            session_manager=session_manager,
+            flags=flags,
+            channel=channel,
+            thread_ts=thread_ts,
+            bot_user_id=ctx.bot_user_id,
+            config=ctx.config,
+            client=client,
+            sdk_manager=ctx.sdk_manager,
+            mcp_server=ctx.mcp_server,
+            worktree_root=ctx.worktree_manager.WORKTREE_ROOT
+            if ctx.worktree_manager
+            else None,
+            worktree_manager=ctx.worktree_manager,
+            is_proceed=is_proceed,
+            repo_manager=repo_manager or ctx.repo_manager,
+            can_code=can_code,
+            session_store=ctx.session_store,
+            recipient_team_id=team_id,
+            recipient_user_id=user_id,
+        )
+    )
+    session_manager.register_session(thread_ts, loop_task)
+
+
+async def _enqueue_message(
+    *,
+    session_manager,
+    user_query: str,
+    channel: str,
+    ts: str,
+    thread_ts: str,
+    user_id: str,
+    client,
+) -> None:
+    queued_msg = QueuedMessage(
+        text=user_query,
+        user_id=user_id,
+        ts=ts,
+        channel=channel,
+    )
+    queue_size = await session_manager.enqueue(thread_ts, queued_msg)
+
+    try:
+        await client.reactions_add(
+            channel=channel, timestamp=ts, name=_HOURGLASS_REACTION
+        )
+    except Exception:
+        log.debug("Failed to add hourglass reaction")
+
+    try:
+        await client.chat_postEphemeral(
+            channel=channel,
+            user=user_id,
+            text=f"Message queued (position: {queue_size})",
+        )
+    except Exception:
+        log.debug("Failed to post ephemeral confirmation")
+
+
+# ── Cancel via emoji reaction ────────────────────────────────────────
+
+async def _handle_cancel_reaction(
+    event: dict[str, Any],
+    client,
+    ctx: SlackAppContext,
+) -> None:
+    """Handle reaction to interrupt an active session."""
+    item = event.get("item", {})
+    channel = item.get("channel", "")
+    message_ts = item.get("ts", "")
+
+    if not message_ts or not channel:
+        return
+
+    if ctx.sdk_manager is None:
+        return
+
+    session_manager = get_session_manager()
+    task = session_manager._active_tasks.get(message_ts)
+
+    if task is None:
+        try:
+            result = await client.conversations_replies(
+                channel=channel, ts=message_ts, limit=1
+            )
+            msgs = result.get("messages", [])
+            if msgs:
+                thread_ts = msgs[0].get("thread_ts", "")
+                if thread_ts:
+                    task = session_manager._active_tasks.get(thread_ts)
+                    if task:
+                        message_ts = thread_ts
+        except Exception:
+            log.debug("Failed to resolve thread_ts for reaction", exc_info=True)
+
+    if task and not task.done():
+        task.cancel()
+    else:
+        return
+
+    registry = QuestionRegistry.get_instance()
+    pq = registry.remove(message_ts)
+    if pq is not None and not pq.event.is_set():
+        pq.skipped = True
+        pq.event.set()
+
+    await client.chat_postMessage(
+        channel=channel,
+        thread_ts=message_ts,
+        text="⏹️ Strike has been interrupted. You can continue the conversation by sending a new message.",
+    )

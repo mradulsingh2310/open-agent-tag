@@ -48,11 +48,14 @@ class TestBlockedInPlanMode:
     def test_bash_blocked(self):
         assert "Bash" in _BLOCKED_IN_PLAN_MODE
 
-    def test_mcp_worktree_blocked(self):
-        assert "mcp__strike__create_worktree" in _BLOCKED_IN_PLAN_MODE
+    def test_call_tool_blocked(self):
+        """call_tool is in blocked set (unwrap logic checks inner tool name)."""
+        assert "mcp__strike__call_tool" in _BLOCKED_IN_PLAN_MODE
 
-    def test_mcp_commit_and_pr_blocked(self):
-        assert "mcp__strike__commit_and_pr" in _BLOCKED_IN_PLAN_MODE
+    def test_worktree_in_call_tool_blocked_set(self):
+        from strike.agents.sdk_hooks import _CALL_TOOL_BLOCKED_IN_PLAN_MODE
+        assert "create_worktree" in _CALL_TOOL_BLOCKED_IN_PLAN_MODE
+        assert "commit_and_pr" in _CALL_TOOL_BLOCKED_IN_PLAN_MODE
 
 
 class TestFormatToolStatus:
@@ -304,7 +307,10 @@ class TestBuildPlanModeGuard:
         guard = build_plan_mode_guard(session_holder)
 
         result = await guard(
-            {"tool_name": "mcp__strike__create_worktree"},
+            {
+                "tool_name": "mcp__strike__call_tool",
+                "tool_input": {"tool_name": "create_worktree", "arguments": {"repo": "test"}},
+            },
             "tool_id_123",
             MagicMock(),
         )
@@ -320,7 +326,10 @@ class TestBuildPlanModeGuard:
         guard = build_plan_mode_guard(session_holder)
 
         result = await guard(
-            {"tool_name": "mcp__strike__commit_and_pr"},
+            {
+                "tool_name": "mcp__strike__call_tool",
+                "tool_input": {"tool_name": "commit_and_pr", "arguments": {}},
+            },
             "tool_id_123",
             MagicMock(),
         )
@@ -926,33 +935,43 @@ class TestHooksIntegration:
 
         guard = build_plan_mode_guard(session_holder)
 
-        tools_to_test = [
-            ("Write", True),
-            ("Edit", True),
-            ("Bash", True),
-            ("mcp__strike__create_worktree", True),
-            ("mcp__strike__commit_and_pr", True),
-            ("Read", False),
-            ("Glob", False),
-            ("Grep", False),
-            ("mcp__strike__search_code", False),
-            ("mcp__strike__read_file", False),
-            ("mcp__strike__list_files", False),
-        ]
-
-        for tool_name, should_block in tools_to_test:
+        # Direct tools that should be blocked
+        direct_blocked = ["Write", "Edit", "Bash"]
+        for tool_name in direct_blocked:
             result = await guard(
                 {"tool_name": tool_name},
                 "tool_id",
                 MagicMock(),
             )
+            assert result["hookSpecificOutput"]["permissionDecision"] == "deny", (
+                f"{tool_name} should be blocked"
+            )
 
-            if should_block:
-                assert result["hookSpecificOutput"]["permissionDecision"] == "deny", (
-                    f"{tool_name} should be blocked"
-                )
-            else:
-                assert result == {}, f"{tool_name} should be allowed"
+        # call_tool wrapping blocked inner tools
+        for inner_name in ["create_worktree", "commit_and_pr"]:
+            result = await guard(
+                {
+                    "tool_name": "mcp__strike__call_tool",
+                    "tool_input": {"tool_name": inner_name, "arguments": {}},
+                },
+                "tool_id",
+                MagicMock(),
+            )
+            assert result["hookSpecificOutput"]["permissionDecision"] == "deny", (
+                f"call_tool({inner_name}) should be blocked"
+            )
+
+        # Tools that should be allowed
+        allowed_tools = [
+            "Read", "Glob", "Grep",
+            "mcp__strike__call_tool",  # with safe inner tool
+        ]
+        for tool_name in allowed_tools:
+            input_data = {"tool_name": tool_name}
+            if tool_name == "mcp__strike__call_tool":
+                input_data["tool_input"] = {"tool_name": "search_code", "arguments": {}}
+            result = await guard(input_data, "tool_id", MagicMock())
+            assert result == {}, f"{tool_name} should be allowed"
 
     @pytest.mark.asyncio
     async def test_status_hook_with_various_tools(self):
@@ -1134,11 +1153,14 @@ class TestBlockedForNonEngineers:
     def test_bash_blocked(self):
         assert "Bash" in _BLOCKED_FOR_NON_ENGINEERS
 
-    def test_mcp_worktree_blocked(self):
-        assert "mcp__strike__create_worktree" in _BLOCKED_FOR_NON_ENGINEERS
+    def test_call_tool_blocked(self):
+        """call_tool is in blocked set (unwrap logic checks inner tool name)."""
+        assert "mcp__strike__call_tool" in _BLOCKED_FOR_NON_ENGINEERS
 
-    def test_mcp_commit_and_pr_blocked(self):
-        assert "mcp__strike__commit_and_pr" in _BLOCKED_FOR_NON_ENGINEERS
+    def test_worktree_in_call_tool_blocked_set(self):
+        from strike.agents.sdk_hooks import _CALL_TOOL_BLOCKED_IN_PLAN_MODE
+        assert "create_worktree" in _CALL_TOOL_BLOCKED_IN_PLAN_MODE
+        assert "commit_and_pr" in _CALL_TOOL_BLOCKED_IN_PLAN_MODE
 
 
 class TestBuildTeamAuthGuard:
@@ -1228,7 +1250,7 @@ class TestBuildTeamAuthGuard:
         assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
 
     @pytest.mark.asyncio
-    async def test_blocks_create_worktree_when_can_code_false(self):
+    async def test_blocks_create_worktree_via_call_tool_when_can_code_false(self):
         session = MagicMock()
         session.can_code = False
         session_holder = [session]
@@ -1236,7 +1258,10 @@ class TestBuildTeamAuthGuard:
         guard = build_team_auth_guard(session_holder)
 
         result = await guard(
-            {"tool_name": "mcp__strike__create_worktree"},
+            {
+                "tool_name": "mcp__strike__call_tool",
+                "tool_input": {"tool_name": "create_worktree", "arguments": {"repo": "test"}},
+            },
             "tool_id_123",
             MagicMock(),
         )
@@ -1244,7 +1269,7 @@ class TestBuildTeamAuthGuard:
         assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
 
     @pytest.mark.asyncio
-    async def test_blocks_commit_and_pr_when_can_code_false(self):
+    async def test_blocks_commit_and_pr_via_call_tool_when_can_code_false(self):
         session = MagicMock()
         session.can_code = False
         session_holder = [session]
@@ -1252,7 +1277,10 @@ class TestBuildTeamAuthGuard:
         guard = build_team_auth_guard(session_holder)
 
         result = await guard(
-            {"tool_name": "mcp__strike__commit_and_pr"},
+            {
+                "tool_name": "mcp__strike__call_tool",
+                "tool_input": {"tool_name": "commit_and_pr", "arguments": {}},
+            },
             "tool_id_123",
             MagicMock(),
         )

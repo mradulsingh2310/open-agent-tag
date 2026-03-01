@@ -13,6 +13,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from strike.common.config import Settings
+from strike.tools.schemas import build_tool_catalog
 
 _PROMPTS_DIR = Path(__file__).parent
 _SECTIONS_DIR = _PROMPTS_DIR / "sections"
@@ -40,6 +41,7 @@ def build_system_prompt(config: Settings) -> str:
         _read("queued_messages.txt"),
         _read("batching.txt"),
         _read("ask_user_question.txt"),
+        build_tool_catalog(),
     ]
 
     return "\n\n".join(sections)

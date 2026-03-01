@@ -7,7 +7,9 @@ from unittest.mock import AsyncMock, patch, MagicMock
 import pytest
 
 from strike.agents.sdk_hooks import format_tool_status as _format_tool_status
-from strike.handlers.slack import _handle_query, _should_handle_dm
+from strike.handlers.slack_helpers import _should_handle_dm
+from strike.handlers.slack_events import _handle_query
+from strike.handlers.slack_context import SlackAppContext
 
 BOT_ID = "U1234BOT"
 
@@ -89,74 +91,83 @@ class TestFormatToolStatus:
     def test_unknown_tool(self):
         assert _format_tool_status("some_new_tool", {}) == "Using some_new_tool..."
 
+    def test_call_tool_unwrap(self):
+        """call_tool should be unwrapped to show the inner tool name."""
+        assert _format_tool_status(
+            "mcp__strike__call_tool",
+            {"tool_name": "search_code", "arguments": {"pattern": "auth", "repo": "backend"}},
+        ) == "Searching for 'auth' in backend..."
+
+
+def _make_ctx(sdk_manager=None, mcp_server=None):
+    """Build a SlackAppContext with mock dependencies."""
+    config = MagicMock()
+    config.sandbox_enabled = False
+    config.sandbox_excluded_commands = []
+    config.claude_model = "claude-sonnet-4-5-20250929"
+    dispatcher = MagicMock()
+
+    return SlackAppContext(
+        bot_user_id=BOT_ID,
+        config=config,
+        dispatcher=dispatcher,
+        sdk_manager=sdk_manager or MagicMock(),
+        mcp_server=mcp_server or MagicMock(),
+    )
+
 
 def _make_mocks():
     """Build mock say/client objects with sensible defaults."""
     say = AsyncMock()
     client = AsyncMock()
     client.chat_postMessage.return_value = {"ts": "msg_ts"}
-    config = MagicMock()
-    config.sandbox_enabled = False
-    config.sandbox_excluded_commands = []
-    config.claude_model = "claude-sonnet-4-5-20250929"
-    dispatcher = MagicMock()
-    return say, client, config, dispatcher
+    return say, client
 
 
 @pytest.mark.asyncio
 class TestHandleQuery:
     async def test_empty_query_sends_help(self):
-        say, client, config, dispatcher = _make_mocks()
+        say, client = _make_mocks()
+        ctx = _make_ctx()
 
         await _handle_query(
             user_query="",
             channel="C123",
             ts="1.0",
             thread_ts="1.0",
-            bot_user_id=BOT_ID,
             say=say,
             client=client,
-            config=config,
-            dispatcher=dispatcher,
+            ctx=ctx,
         )
 
         say.assert_awaited_once()
         assert "Ask me a question" in say.call_args.kwargs["text"]
         client.chat_postMessage.assert_not_awaited()
 
-    @patch("strike.handlers.slack._run_session_loop", new_callable=AsyncMock)
-    @patch("strike.handlers.slack._sdk_manager")
-    @patch("strike.handlers.slack._mcp_server")
-    async def test_normal_query(self, mock_mcp, mock_sdk, mock_run_loop):
-        say, client, config, dispatcher = _make_mocks()
-
+    @patch("strike.handlers.slack_events._run_session_loop", new_callable=AsyncMock)
+    async def test_normal_query(self, mock_run_loop):
+        say, client = _make_mocks()
+        mock_sdk = MagicMock()
         mock_sdk.get_session.return_value = None
+        ctx = _make_ctx(sdk_manager=mock_sdk)
 
         await _handle_query(
             user_query="what repos?",
             channel="C123",
             ts="1.0",
             thread_ts="1.0",
-            bot_user_id=BOT_ID,
             say=say,
             client=client,
-            config=config,
-            dispatcher=dispatcher,
+            ctx=ctx,
         )
 
-        # _handle_query creates an asyncio.Task wrapping _run_session_loop;
-        # give it a tick to start.
         import asyncio
         await asyncio.sleep(0)
         mock_run_loop.assert_called_once()
 
-    @patch("strike.handlers.slack._run_session_loop", new_callable=AsyncMock)
-    @patch("strike.handlers.slack._sdk_manager")
-    @patch("strike.handlers.slack._mcp_server")
-    async def test_thread_followup_builds_context(
-        self, mock_mcp, mock_sdk, mock_run_loop
-    ):
-        say, client, config, dispatcher = _make_mocks()
+    @patch("strike.handlers.slack_events._run_session_loop", new_callable=AsyncMock)
+    async def test_thread_followup_builds_context(self, mock_run_loop):
+        say, client = _make_mocks()
         client.conversations_replies.return_value = {
             "messages": [
                 {"text": "first question", "user": "U_USER"},
@@ -165,18 +176,18 @@ class TestHandleQuery:
             ]
         }
 
+        mock_sdk = MagicMock()
         mock_sdk.get_session.return_value = None
+        ctx = _make_ctx(sdk_manager=mock_sdk)
 
         await _handle_query(
             user_query="follow up",
             channel="C123",
             ts="3.0",
             thread_ts="1.0",
-            bot_user_id=BOT_ID,
             say=say,
             client=client,
-            config=config,
-            dispatcher=dispatcher,
+            ctx=ctx,
         )
 
         import asyncio
@@ -185,25 +196,20 @@ class TestHandleQuery:
         call_kwargs = mock_run_loop.call_args.kwargs
         assert call_kwargs["thread_ts"] == "1.0"
 
-    @patch("strike.handlers.slack.run_agent_session", new_callable=AsyncMock)
-    @patch("strike.handlers.slack._sdk_manager")
-    @patch("strike.handlers.slack._mcp_server")
-    async def test_agent_exception_shows_error(
-        self, mock_mcp, mock_sdk, mock_run_agent
-    ):
+    @patch("strike.handlers.slack_events.run_agent_session", new_callable=AsyncMock)
+    async def test_agent_exception_shows_error(self, mock_run_agent):
         mock_run_agent.side_effect = RuntimeError("boom")
-        say, client, config, dispatcher = _make_mocks()
-
+        say, client = _make_mocks()
+        mock_sdk = MagicMock()
         mock_sdk.get_session.return_value = None
+        ctx = _make_ctx(sdk_manager=mock_sdk)
 
         await _handle_query(
             user_query="cause an error",
             channel="C123",
             ts="1.0",
             thread_ts="1.0",
-            bot_user_id=BOT_ID,
             say=say,
             client=client,
-            config=config,
-            dispatcher=dispatcher,
+            ctx=ctx,
         )

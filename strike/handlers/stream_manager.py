@@ -187,8 +187,12 @@ class StreamSession:
                 chunks=[chunk],
             )
             log.info("Appended task_update: %s status=%s", task_id, status)
-        except Exception:
-            log.warning("append_task failed", exc_info=True)
+        except Exception as exc:
+            exc_str = str(exc)
+            if "message_not_in_streaming_state" in exc_str:
+                log.debug("append_task skipped — stream already stopped: %s", exc)
+            else:
+                log.warning("append_task failed", exc_info=True)
 
     def _record_task(
         self,
@@ -225,11 +229,14 @@ class StreamSession:
                 continue
             tasks: list[dict[str, Any]] = []
             for t in section["tasks"]:
+                # Coerce any still-in-progress tasks to complete — stream is ending cleanly.
+                # PostToolUse "complete" updates may arrive after stop() due to async scheduling.
+                status = "complete" if t["status"] == "in_progress" else t["status"]
                 card: dict[str, Any] = {
                     "type": "task_card",
                     "task_id": t["task_id"],
                     "title": t["title"],
-                    "status": t["status"],
+                    "status": status,
                 }
                 if t.get("output"):
                     card["output"] = _rich_text(t["output"])

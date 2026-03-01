@@ -862,7 +862,8 @@ class TestFetchChangelogPrDiff:
 
 class TestMCPToolSets:
     def test_tool_sets_none_registers_all(self):
-        from strike.tools.mcp_server import create_strike_mcp_server, _TOOL_GROUPS
+        from strike.tools.mcp_server import create_strike_mcp_server
+        from strike.tools.schemas import _TOOL_GROUPS
 
         dispatcher = MagicMock()
         server = create_strike_mcp_server(dispatcher, tool_sets=None)
@@ -889,17 +890,17 @@ class TestMCPToolSets:
 
     def test_tool_groups_are_complete(self):
         """Verify all expected tool groups exist."""
-        from strike.tools.mcp_server import _TOOL_GROUPS
+        from strike.tools.schemas import _TOOL_GROUPS
 
-        expected_groups = {"code", "confluence", "figma", "memory", "github", "slack", "changelog", "jam", "grafana", "lucid"}
+        expected_groups = {"code", "confluence", "figma", "memory", "github", "slack", "changelog", "jam", "grafana", "lucid", "worktree"}
         assert set(_TOOL_GROUPS.keys()) == expected_groups
 
     def test_code_group_has_3_tools(self):
-        from strike.tools.mcp_server import _TOOL_GROUPS
+        from strike.tools.schemas import _TOOL_GROUPS
 
         assert _TOOL_GROUPS["code"] == {"search_code", "read_file", "list_files"}
 
     def test_changelog_group_has_fetch_tool(self):
-        from strike.tools.mcp_server import _TOOL_GROUPS
+        from strike.tools.schemas import _TOOL_GROUPS
 
         assert _TOOL_GROUPS["changelog"] == {"fetch_changelog_pr_diff"}

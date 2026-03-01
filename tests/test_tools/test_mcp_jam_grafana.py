@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from strike.tools.mcp_server import _TOOL_GROUPS, _TOOL_SCHEMAS, _validate_tool_args
+from strike.tools.schemas import _TOOL_GROUPS, _TOOL_SCHEMAS, _validate_tool_args
 
 
 class TestJamToolGroup:
