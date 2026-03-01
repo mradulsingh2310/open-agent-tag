@@ -138,6 +138,9 @@ class Settings:
     grafana_url: str = ""
     grafana_token: str = ""
 
+    # Lucid Charts
+    lucid_api_key: str = ""
+
     # Bug automation
     bug_report_channel_id: str = ""
 
@@ -259,5 +262,6 @@ def load_config() -> Settings:
         jam_api_key=os.getenv("JAM_API_KEY", ""),
         grafana_url=os.getenv("GRAFANA_URL", ""),
         grafana_token=os.getenv("GRAFANA_TOKEN", ""),
+        lucid_api_key=os.getenv("LUCID_API_KEY", ""),
         bug_report_channel_id=os.getenv("BUG_REPORT_CHANNEL_ID", ""),
     )

@@ -436,7 +436,7 @@ class TestHandleEditWithThreadContext:
                 "text": "<@U1234BOT> help",
                 "ts": "2.0",
             },
-            "event_ts": "1234567890.000001",
+            "event_ts": "3.0",  # Within 10-min window of ts=2.0
         }
 
         await _handle_edit(
@@ -480,7 +480,7 @@ class TestHandleEditWithThreadContext:
                 "text": "<@U1234BOT> help",
                 "ts": "1.0",
             },
-            "event_ts": "1234567890.000001",
+            "event_ts": "2.0",  # Within 10-min window of ts=1.0
         }
 
         await _handle_edit(
@@ -492,7 +492,7 @@ class TestHandleEditWithThreadContext:
             repo_manager=None,
         )
 
-        # Should NOT call conversations_replies (parent message)
+        # Should NOT call conversations_replies (parent message, ts == thread_ts)
         client.conversations_replies.assert_not_called()
 
 

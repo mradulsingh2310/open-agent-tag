@@ -16,6 +16,13 @@ _BATCHING = (_SECTIONS_DIR / "batching.txt").read_text()
 # ---------------------------------------------------------------------------
 # Shared prompt fragment appended to every sub-agent
 # ---------------------------------------------------------------------------
+_TRUNCATION_GUIDANCE = (
+    "\n\n## Handling Large Results\n"
+    "- If any tool result shows [OUTPUT PERSISTED TO DISK...], ALWAYS use process_large_result "
+    "with the result_id and a focused query before responding. Never give partial answers from "
+    "a truncated preview.\n"
+)
+
 _BATCH_SUFFIX = f"""
 
 ## CRITICAL: Batch Tool Calls
@@ -54,6 +61,7 @@ CODE_EXPLORER = AgentDefinition(
         "directory browsing → PR fallback\n"
         "- Use Bash ONLY for read-only operations (ls, git log, git diff, find)\n"
         "- For clear communication, avoid using emojis"
+        + _TRUNCATION_GUIDANCE
         + _BATCH_SUFFIX
     ),
     tools=[
@@ -64,6 +72,7 @@ CODE_EXPLORER = AgentDefinition(
         "mcp__strike__list_files",
         "mcp__strike__memory_search",
         "mcp__strike__memory_store",
+        "mcp__strike__process_large_result",
     ],
     model="haiku",
 )
@@ -102,6 +111,7 @@ SLACK_INVESTIGATOR = AgentDefinition(
         "- When a user pastes a Slack permalink, use resolve_slack_link\n"
         "- Optionally follow up with read_slack_thread for full context\n\n"
         "- For clear communication, avoid using emojis"
+        + _TRUNCATION_GUIDANCE
         + _BATCH_SUFFIX
     ),
     tools=[
@@ -113,6 +123,7 @@ SLACK_INVESTIGATOR = AgentDefinition(
         "mcp__strike__fetch_slack_image",
         "mcp__strike__memory_search",
         "mcp__strike__memory_store",
+        "mcp__strike__process_large_result",
     ],
     model="haiku",
 )
@@ -143,6 +154,7 @@ CONFLUENCE_NAVIGATOR = AgentDefinition(
         "- Check memory first for previously found pages\n"
         "- Store useful page/concept mappings via memory_store\n"
         "- For clear communication, avoid using emojis"
+        + _TRUNCATION_GUIDANCE
         + _BATCH_SUFFIX
     ),
     tools=[
@@ -153,6 +165,7 @@ CONFLUENCE_NAVIGATOR = AgentDefinition(
         "mcp__strike__fetch_confluence_image",
         "mcp__strike__memory_search",
         "mcp__strike__memory_store",
+        "mcp__strike__process_large_result",
     ],
     model="haiku",
 )
@@ -184,6 +197,7 @@ PR_ANALYST = AgentDefinition(
         "- Cite PRs using Slack link format: <https://github.com/org/repo/pull/123|PR #123>\n"
         "- Check memory first for previously analyzed PRs\n"
         "- For clear communication, avoid using emojis"
+        + _TRUNCATION_GUIDANCE
         + _BATCH_SUFFIX
     ),
     tools=[
@@ -194,6 +208,7 @@ PR_ANALYST = AgentDefinition(
         "mcp__strike__read_pr_file",
         "mcp__strike__memory_search",
         "mcp__strike__memory_store",
+        "mcp__strike__process_large_result",
     ],
     model="haiku",
 )
@@ -220,6 +235,7 @@ FIGMA_INSPECTOR = AgentDefinition(
         "- Check memory first for previously discovered file/node mappings\n"
         "- Store useful mappings via memory_store\n"
         "- For clear communication, avoid using emojis"
+        + _TRUNCATION_GUIDANCE
         + _BATCH_SUFFIX
     ),
     tools=[
@@ -228,6 +244,7 @@ FIGMA_INSPECTOR = AgentDefinition(
         "mcp__strike__read_figma_file",
         "mcp__strike__memory_search",
         "mcp__strike__memory_store",
+        "mcp__strike__process_large_result",
     ],
     model="haiku",
 )
@@ -274,6 +291,7 @@ BUG_DETECTIVE = AgentDefinition(
         "- Affected files and line numbers\n"
         "- Suggested fix approach\n\n"
         "- For clear communication, avoid using emojis"
+        + _TRUNCATION_GUIDANCE
         + _BATCH_SUFFIX
     ),
     tools=[
@@ -291,6 +309,7 @@ BUG_DETECTIVE = AgentDefinition(
         "mcp__strike__read_file",
         "mcp__strike__memory_search",
         "mcp__strike__memory_store",
+        "mcp__strike__process_large_result",
     ],
     model="sonnet",
 )
@@ -311,6 +330,7 @@ CODING_AGENT = AgentDefinition(
     prompt=(
         _CODING_AGENT_PROMPT + "\n\n" + _GIT_WORKFLOW_PROMPT
         + "\n\n- For clear communication, avoid using emojis"
+        + _TRUNCATION_GUIDANCE
         + _BATCH_SUFFIX
     ),
     tools=[
@@ -323,6 +343,7 @@ CODING_AGENT = AgentDefinition(
         "mcp__strike__commit_and_pr",
         "mcp__strike__memory_search",
         "mcp__strike__memory_store",
+        "mcp__strike__process_large_result",
     ],
     model="sonnet",
 )
@@ -378,6 +399,7 @@ PLANNING_AGENT = AgentDefinition(
         "REMEMBER: You can ONLY explore and plan. You CANNOT and MUST NOT write, "
         "edit, or modify any files.\n\n"
         "- For clear communication, avoid using emojis"
+        + _TRUNCATION_GUIDANCE
         + _BATCH_SUFFIX
     ),
     tools=[
@@ -391,6 +413,7 @@ PLANNING_AGENT = AgentDefinition(
         "mcp__strike__get_pr_diff",
         "mcp__strike__memory_search",
         "mcp__strike__memory_store",
+        "mcp__strike__process_large_result",
     ],
     model="sonnet",
 )
@@ -424,6 +447,7 @@ OBSERVABILITY_AGENT = AgentDefinition(
         "- Check memory first for known query patterns\n"
         "- Store useful query patterns via memory_store\n"
         "- For clear communication, avoid using emojis"
+        + _TRUNCATION_GUIDANCE
         + _BATCH_SUFFIX
     ),
     tools=[
@@ -432,8 +456,53 @@ OBSERVABILITY_AGENT = AgentDefinition(
         "mcp__strike__search_grafana_dashboards",
         "mcp__strike__memory_search",
         "mcp__strike__memory_store",
+        "mcp__strike__process_large_result",
     ],
     model="haiku",
+)
+
+# ---------------------------------------------------------------------------
+# 10. lucid-explorer (sonnet) — Lucid Charts search & visual analysis
+# ---------------------------------------------------------------------------
+
+LUCID_EXPLORER = AgentDefinition(
+    description=(
+        "Search and analyze Lucid Charts documents — architecture diagrams, "
+        "flowcharts, system designs, and product workflows. Use for questions "
+        "about system architecture, finding diagrams, understanding visual "
+        "designs, or when a Lucid link is shared."
+    ),
+    prompt=(
+        "You are a Lucid Charts specialist for Strike.\n\n"
+        "Your job is to search, read, and visually analyze Lucid documents "
+        "(architecture diagrams, flowcharts, system designs, product workflows).\n\n"
+        "## Workflow\n"
+        "1. search_lucid_documents — find relevant diagrams by keyword\n"
+        "2. get_lucid_document — get document metadata (title, owner, dates)\n"
+        "3. get_lucid_document_pages — list all pages/tabs in a document\n"
+        "4. export_lucid_diagram — export a page as PNG for visual analysis\n\n"
+        "## Guidelines\n"
+        "- When searching, try multiple keyword variations\n"
+        "- Export and analyze diagrams visually when the user asks about architecture or flows\n"
+        "- Describe what you see in diagrams: components, connections, data flows\n"
+        "- Cite document titles and edit URLs in your response\n"
+        "- Check memory first for previously found documents\n"
+        "- Store useful document/concept mappings via memory_store\n"
+        "- For clear communication, avoid using emojis"
+        + _TRUNCATION_GUIDANCE
+        + _BATCH_SUFFIX
+    ),
+    tools=[
+        "Skill",
+        "mcp__strike__search_lucid_documents",
+        "mcp__strike__get_lucid_document",
+        "mcp__strike__get_lucid_document_pages",
+        "mcp__strike__export_lucid_diagram",
+        "mcp__strike__memory_search",
+        "mcp__strike__memory_store",
+        "mcp__strike__process_large_result",
+    ],
+    model="sonnet",
 )
 
 # ---------------------------------------------------------------------------
@@ -450,4 +519,5 @@ ALL_SUB_AGENTS: dict[str, AgentDefinition] = {
     "coding-agent": CODING_AGENT,
     "planning-agent": PLANNING_AGENT,
     "observability-agent": OBSERVABILITY_AGENT,
+    "lucid-explorer": LUCID_EXPLORER,
 }

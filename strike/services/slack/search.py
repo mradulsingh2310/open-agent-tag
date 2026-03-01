@@ -14,9 +14,6 @@ log = logging.getLogger("strike.slack_context.search")
 
 # Matches: <@U123> or legacy <@U123|username>
 _USER_MENTION_RE = re.compile(r"<@(U[A-Z0-9]+)(?:\|[^>]+)?>")
-_MAX_MESSAGE_CHARS = 2000
-
-
 class SlackSearchMixin:
     """Mixin providing Slack search via the user token."""
 
@@ -64,9 +61,6 @@ class SlackSearchMixin:
         text = msg.get("text", "")
         # Resolve user mentions
         text = await self._resolve_mentions(text)
-        # Truncate
-        if len(text) > _MAX_MESSAGE_CHARS:
-            text = text[:_MAX_MESSAGE_CHARS] + "..."
 
         channel_name = msg.get("channel", {}).get("name", "unknown")
         user_id = msg.get("user", "") or msg.get("username", "unknown")

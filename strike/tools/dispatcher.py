@@ -10,10 +10,6 @@ from typing import Any
 from strike.common.retry import retry
 from strike.infra.telemetry import get_instruments
 
-MAX_PATCH_CHARS = 8000
-MAX_DIFF_TOTAL_CHARS = 60000
-
-
 def _filter_diff_files(
     files: list[dict],
     app_paths: list[str],
@@ -55,6 +51,7 @@ class ToolDispatcher:
         slack_context_client=None,
         jam_client=None,
         grafana_client=None,
+        lucid_client=None,
     ):
         self._repo_manager = repo_manager
         self._confluence = confluence_client
@@ -64,6 +61,7 @@ class ToolDispatcher:
         self._slack = slack_context_client
         self._jam = jam_client
         self._grafana = grafana_client
+        self._lucid = lucid_client
 
     @retry(max_retries=3, soft_fail=True)
     async def dispatch(
@@ -269,22 +267,13 @@ class ToolDispatcher:
             return f"No relevant files for this app in PR #{pr_number}."
 
         lines: list[str] = []
-        total_chars = 0
         for f in files:
             patch = f.get("patch", "(binary or too large)")
-            if len(patch) > MAX_PATCH_CHARS:
-                patch = patch[:MAX_PATCH_CHARS] + "\n... (patch truncated)"
             entry = (
                 f"--- {f['filename']} ({f['status']}, "
                 f"+{f.get('additions', 0)}/−{f.get('deletions', 0)})\n"
                 f"{patch}"
             )
-            total_chars += len(entry)
-            if total_chars > MAX_DIFF_TOTAL_CHARS:
-                lines.append(
-                    f"\n... ({len(files) - len(lines)} more files omitted, total diff too large)"
-                )
-                break
             lines.append(entry)
 
         return "\n\n".join(lines)
@@ -352,3 +341,32 @@ class ToolDispatcher:
         if not self._grafana:
             return self._GRAFANA_UNAVAILABLE
         return await self._grafana.search_dashboards(query=inp["query"])
+
+    # ── Lucid Charts tools ───────────────────────────────────────────
+
+    _LUCID_UNAVAILABLE = (
+        "Lucid tools not available — LUCID_API_KEY not configured."
+    )
+
+    async def _handle_search_lucid_documents(self, inp: dict) -> str:
+        if not self._lucid:
+            return self._LUCID_UNAVAILABLE
+        return await self._lucid.search_documents(keywords=inp.get("keywords"))
+
+    async def _handle_get_lucid_document(self, inp: dict) -> str:
+        if not self._lucid:
+            return self._LUCID_UNAVAILABLE
+        return await self._lucid.get_document(document_id=inp["document_id"])
+
+    async def _handle_get_lucid_document_pages(self, inp: dict) -> str:
+        if not self._lucid:
+            return self._LUCID_UNAVAILABLE
+        return await self._lucid.get_document_pages(document_id=inp["document_id"])
+
+    async def _handle_export_lucid_diagram(self, inp: dict) -> list[dict]:
+        if not self._lucid:
+            return [{"type": "text", "text": self._LUCID_UNAVAILABLE}]
+        return await self._lucid.export_document_image(
+            document_id=inp["document_id"],
+            page_id=inp.get("page_id", "0_0"),
+        )

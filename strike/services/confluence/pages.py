@@ -11,7 +11,6 @@ from strike.common.retry import retry
 
 log = logging.getLogger("strike.confluence.pages")
 
-MAX_PAGE_CHARS = 6000
 MAX_IMAGES_PER_PAGE = 10
 
 
@@ -95,10 +94,6 @@ class ConfluencePagesMixin:
 
         # Convert HTML to readable text
         text = _html_to_text(html_body)
-
-        # Truncate if too long
-        if len(text) > MAX_PAGE_CHARS:
-            text = text[:MAX_PAGE_CHARS] + "\n\n... (page truncated)"
 
         page_url = f"{self._base_url}/spaces/{space_key}/pages/{page_id}"
         return f"## {title}\nSpace: {space_key} | URL: {page_url}\n\n{text}"

@@ -16,27 +16,20 @@ from claude_agent_sdk import create_sdk_mcp_server, tool
 
 from strike.common.context import current_thread_ts, current_slack_context
 from strike.tools.dispatcher import ToolDispatcher
+from strike.tools.truncation import process_tool_result, load_result
 from strike.services.worktree import WorktreeManager
 from strike.services.git_ops import GitOpsService
 from strike.services.rlm_reader import RLMReader
 
-# ── Result truncation ────────────────────────────────────────────────
 
-_MAX_RESULT_CHARS = 300_000  # ~300KB, well under 1MB buffer
-
-
-def _truncate(text: str) -> str:
-    if len(text) <= _MAX_RESULT_CHARS:
-        return text
-    return (
-        text[:_MAX_RESULT_CHARS]
-        + f"\n\n... [TRUNCATED — {len(text):,} chars total. "
-        f"Use process_large_result to explore full output with a focused query.]"
-    )
+def _tool_result(tool_name: str, text: str) -> dict[str, Any]:
+    """Route tool output through the truncation layer (per-tool limits + disk persistence)."""
+    return process_tool_result(tool_name, text)
 
 
 def _text_result(text: str) -> dict[str, Any]:
-    return {"content": [{"type": "text", "text": _truncate(text)}]}
+    """Plain text result — for errors, confirmations, and other non-tool outputs (never truncated)."""
+    return {"content": [{"type": "text", "text": text}]}
 
 
 # ── Tool group definitions ───────────────────────────────────────────
@@ -65,6 +58,10 @@ _TOOL_GROUPS: dict[str, set[str]] = {
     },
     "grafana": {
         "query_grafana_logs", "search_grafana_dashboards",
+    },
+    "lucid": {
+        "search_lucid_documents", "get_lucid_document",
+        "get_lucid_document_pages", "export_lucid_diagram",
     },
 }
 
@@ -183,6 +180,22 @@ _TOOL_SCHEMAS: dict[str, dict] = {
     "search_grafana_dashboards": _schema(
         ("query", "string", "Search term to find Grafana dashboards."),
     ),
+    # Lucid Charts tools
+    "search_lucid_documents": _schema(
+        ("keywords", "string", "Optional search keywords to filter documents."),
+        required=[],
+    ),
+    "get_lucid_document": _schema(
+        ("document_id", "string", "Lucid document ID (from URL or search results)."),
+    ),
+    "get_lucid_document_pages": _schema(
+        ("document_id", "string", "Lucid document ID."),
+    ),
+    "export_lucid_diagram": _schema(
+        ("document_id", "string", "Lucid document ID."),
+        ("page_id", "string", "Page ID to export (default: '0_0')."),
+        required=["document_id"],
+    ),
 }
 
 # ── Validation helpers ──────────────────────────────────────────────
@@ -262,7 +275,7 @@ def create_strike_mcp_server(
     )
     async def search_code(args: dict[str, Any]) -> dict[str, Any]:
         result = await dispatcher.dispatch("search_code", args)
-        return _text_result(result)
+        return _tool_result("search_code", result)
 
     tool_registry["search_code"] = search_code
 
@@ -273,7 +286,7 @@ def create_strike_mcp_server(
     )
     async def read_file(args: dict[str, Any]) -> dict[str, Any]:
         result = await dispatcher.dispatch("read_file", args)
-        return _text_result(result)
+        return _tool_result("read_file", result)
 
     tool_registry["read_file"] = read_file
 
@@ -284,7 +297,7 @@ def create_strike_mcp_server(
     )
     async def list_files(args: dict[str, Any]) -> dict[str, Any]:
         result = await dispatcher.dispatch("list_files", args)
-        return _text_result(result)
+        return _tool_result("list_files", result)
 
     tool_registry["list_files"] = list_files
 
@@ -297,7 +310,7 @@ def create_strike_mcp_server(
     )
     async def search_confluence(args: dict[str, Any]) -> dict[str, Any]:
         result = await dispatcher.dispatch("search_confluence", args)
-        return _text_result(result)
+        return _tool_result("search_confluence", result)
 
     tool_registry["search_confluence"] = search_confluence
 
@@ -308,7 +321,7 @@ def create_strike_mcp_server(
     )
     async def read_confluence_page(args: dict[str, Any]) -> dict[str, Any]:
         result = await dispatcher.dispatch("read_confluence_page", args)
-        return _text_result(result)
+        return _tool_result("read_confluence_page", result)
 
     tool_registry["read_confluence_page"] = read_confluence_page
 
@@ -323,7 +336,7 @@ def create_strike_mcp_server(
     )
     async def list_confluence_images(args: dict[str, Any]) -> dict[str, Any]:
         result = await dispatcher.dispatch("list_confluence_images", args)
-        return _text_result(result)
+        return _tool_result("list_confluence_images", result)
 
     tool_registry["list_confluence_images"] = list_confluence_images
 
@@ -355,7 +368,7 @@ def create_strike_mcp_server(
     )
     async def browse_figma_files(args: dict[str, Any]) -> dict[str, Any]:
         result = await dispatcher.dispatch("browse_figma_files", args)
-        return _text_result(result)
+        return _tool_result("browse_figma_files", result)
 
     tool_registry["browse_figma_files"] = browse_figma_files
 
@@ -370,7 +383,7 @@ def create_strike_mcp_server(
     )
     async def read_figma_file(args: dict[str, Any]) -> dict[str, Any]:
         result = await dispatcher.dispatch("read_figma_file", args)
-        return _text_result(result)
+        return _tool_result("read_figma_file", result)
 
     tool_registry["read_figma_file"] = read_figma_file
 
@@ -383,7 +396,7 @@ def create_strike_mcp_server(
     )
     async def memory_search(args: dict[str, Any]) -> dict[str, Any]:
         result = await dispatcher.dispatch("memory_search", args)
-        return _text_result(result)
+        return _tool_result("memory_search", result)
 
     tool_registry["memory_search"] = memory_search
 
@@ -394,7 +407,7 @@ def create_strike_mcp_server(
     )
     async def memory_store(args: dict[str, Any]) -> dict[str, Any]:
         result = await dispatcher.dispatch("memory_store", args)
-        return _text_result(result)
+        return _tool_result("memory_store", result)
 
     tool_registry["memory_store"] = memory_store
 
@@ -411,7 +424,7 @@ def create_strike_mcp_server(
     )
     async def list_pull_requests(args: dict[str, Any]) -> dict[str, Any]:
         result = await dispatcher.dispatch("list_pull_requests", args)
-        return _text_result(result)
+        return _tool_result("list_pull_requests", result)
 
     tool_registry["list_pull_requests"] = list_pull_requests
 
@@ -422,7 +435,7 @@ def create_strike_mcp_server(
     )
     async def get_pull_request(args: dict[str, Any]) -> dict[str, Any]:
         result = await dispatcher.dispatch("get_pull_request", args)
-        return _text_result(result)
+        return _tool_result("get_pull_request", result)
 
     tool_registry["get_pull_request"] = get_pull_request
 
@@ -433,7 +446,7 @@ def create_strike_mcp_server(
     )
     async def get_pr_diff(args: dict[str, Any]) -> dict[str, Any]:
         result = await dispatcher.dispatch("get_pr_diff", args)
-        return _text_result(result)
+        return _tool_result("get_pr_diff", result)
 
     tool_registry["get_pr_diff"] = get_pr_diff
 
@@ -444,7 +457,7 @@ def create_strike_mcp_server(
     )
     async def read_pr_file(args: dict[str, Any]) -> dict[str, Any]:
         result = await dispatcher.dispatch("read_pr_file", args)
-        return _text_result(result)
+        return _tool_result("read_pr_file", result)
 
     tool_registry["read_pr_file"] = read_pr_file
 
@@ -460,7 +473,7 @@ def create_strike_mcp_server(
     )
     async def search_slack(args: dict[str, Any]) -> dict[str, Any]:
         result = await dispatcher.dispatch("search_slack", args)
-        return _text_result(result)
+        return _tool_result("search_slack", result)
 
     tool_registry["search_slack"] = search_slack
 
@@ -474,7 +487,7 @@ def create_strike_mcp_server(
     )
     async def read_slack_thread(args: dict[str, Any]) -> dict[str, Any]:
         result = await dispatcher.dispatch("read_slack_thread", args)
-        return _text_result(result)
+        return _tool_result("read_slack_thread", result)
 
     tool_registry["read_slack_thread"] = read_slack_thread
 
@@ -485,7 +498,7 @@ def create_strike_mcp_server(
     )
     async def resolve_slack_link(args: dict[str, Any]) -> dict[str, Any]:
         result = await dispatcher.dispatch("resolve_slack_link", args)
-        return _text_result(result)
+        return _tool_result("resolve_slack_link", result)
 
     tool_registry["resolve_slack_link"] = resolve_slack_link
 
@@ -496,7 +509,7 @@ def create_strike_mcp_server(
     )
     async def list_slack_channels(args: dict[str, Any]) -> dict[str, Any]:
         result = await dispatcher.dispatch("list_slack_channels", args)
-        return _text_result(result)
+        return _tool_result("list_slack_channels", result)
 
     tool_registry["list_slack_channels"] = list_slack_channels
 
@@ -520,7 +533,7 @@ def create_strike_mcp_server(
     )
     async def fetch_slack_file(args: dict[str, Any]) -> dict[str, Any]:
         result = await dispatcher.dispatch("fetch_slack_file", args)
-        return _text_result(result)
+        return _tool_result("fetch_slack_file", result)
 
     tool_registry["fetch_slack_file"] = fetch_slack_file
 
@@ -537,7 +550,7 @@ def create_strike_mcp_server(
     )
     async def fetch_changelog_pr_diff(args: dict[str, Any]) -> dict[str, Any]:
         result = await dispatcher.dispatch("fetch_changelog_pr_diff", args)
-        return _text_result(result)
+        return _tool_result("fetch_changelog_pr_diff", result)
 
     tool_registry["fetch_changelog_pr_diff"] = fetch_changelog_pr_diff
 
@@ -550,7 +563,7 @@ def create_strike_mcp_server(
     )
     async def get_jam_details(args: dict[str, Any]) -> dict[str, Any]:
         result = await dispatcher.dispatch("get_jam_details", args)
-        return _text_result(result)
+        return _tool_result("get_jam_details", result)
 
     tool_registry["get_jam_details"] = get_jam_details
 
@@ -561,7 +574,7 @@ def create_strike_mcp_server(
     )
     async def get_jam_console_logs(args: dict[str, Any]) -> dict[str, Any]:
         result = await dispatcher.dispatch("get_jam_console_logs", args)
-        return _text_result(result)
+        return _tool_result("get_jam_console_logs", result)
 
     tool_registry["get_jam_console_logs"] = get_jam_console_logs
 
@@ -572,7 +585,7 @@ def create_strike_mcp_server(
     )
     async def get_jam_network_requests(args: dict[str, Any]) -> dict[str, Any]:
         result = await dispatcher.dispatch("get_jam_network_requests", args)
-        return _text_result(result)
+        return _tool_result("get_jam_network_requests", result)
 
     tool_registry["get_jam_network_requests"] = get_jam_network_requests
 
@@ -596,7 +609,7 @@ def create_strike_mcp_server(
     )
     async def get_jam_user_events(args: dict[str, Any]) -> dict[str, Any]:
         result = await dispatcher.dispatch("get_jam_user_events", args)
-        return _text_result(result)
+        return _tool_result("get_jam_user_events", result)
 
     tool_registry["get_jam_user_events"] = get_jam_user_events
 
@@ -607,7 +620,7 @@ def create_strike_mcp_server(
     )
     async def get_jam_video_transcript(args: dict[str, Any]) -> dict[str, Any]:
         result = await dispatcher.dispatch("get_jam_video_transcript", args)
-        return _text_result(result)
+        return _tool_result("get_jam_video_transcript", result)
 
     tool_registry["get_jam_video_transcript"] = get_jam_video_transcript
 
@@ -618,7 +631,7 @@ def create_strike_mcp_server(
     )
     async def analyze_jam_video(args: dict[str, Any]) -> dict[str, Any]:
         result = await dispatcher.dispatch("analyze_jam_video", args)
-        return _text_result(result)
+        return _tool_result("analyze_jam_video", result)
 
     tool_registry["analyze_jam_video"] = analyze_jam_video
 
@@ -634,7 +647,7 @@ def create_strike_mcp_server(
     )
     async def query_grafana_logs(args: dict[str, Any]) -> dict[str, Any]:
         result = await dispatcher.dispatch("query_grafana_logs", args)
-        return _text_result(result)
+        return _tool_result("query_grafana_logs", result)
 
     tool_registry["query_grafana_logs"] = query_grafana_logs
 
@@ -645,9 +658,57 @@ def create_strike_mcp_server(
     )
     async def search_grafana_dashboards(args: dict[str, Any]) -> dict[str, Any]:
         result = await dispatcher.dispatch("search_grafana_dashboards", args)
-        return _text_result(result)
+        return _tool_result("search_grafana_dashboards", result)
 
     tool_registry["search_grafana_dashboards"] = search_grafana_dashboards
+
+    # ── Lucid Charts tools ──────────────────────────────────────────
+
+    @tool(
+        "search_lucid_documents",
+        "Search Lucid Charts documents by keyword. Returns titles, IDs, and edit URLs.",
+        _TOOL_SCHEMAS["search_lucid_documents"],
+    )
+    async def search_lucid_documents(args: dict[str, Any]) -> dict[str, Any]:
+        result = await dispatcher.dispatch("search_lucid_documents", args)
+        return _tool_result("search_lucid_documents", result)
+
+    tool_registry["search_lucid_documents"] = search_lucid_documents
+
+    @tool(
+        "get_lucid_document",
+        "Get metadata for a Lucid document — title, owner, page count, dates, and URLs.",
+        _TOOL_SCHEMAS["get_lucid_document"],
+    )
+    async def get_lucid_document(args: dict[str, Any]) -> dict[str, Any]:
+        result = await dispatcher.dispatch("get_lucid_document", args)
+        return _tool_result("get_lucid_document", result)
+
+    tool_registry["get_lucid_document"] = get_lucid_document
+
+    @tool(
+        "get_lucid_document_pages",
+        "List all pages in a Lucid document with their IDs and titles.",
+        _TOOL_SCHEMAS["get_lucid_document_pages"],
+    )
+    async def get_lucid_document_pages(args: dict[str, Any]) -> dict[str, Any]:
+        result = await dispatcher.dispatch("get_lucid_document_pages", args)
+        return _tool_result("get_lucid_document_pages", result)
+
+    tool_registry["get_lucid_document_pages"] = get_lucid_document_pages
+
+    @tool(
+        "export_lucid_diagram",
+        "Export a Lucid diagram page as PNG for visual analysis of architecture diagrams and flowcharts.",
+        _TOOL_SCHEMAS["export_lucid_diagram"],
+    )
+    async def export_lucid_diagram(args: dict[str, Any]) -> dict[str, Any]:
+        result = await dispatcher.dispatch("export_lucid_diagram", args)
+        if isinstance(result, list):
+            return {"content": result}
+        return {"content": [{"type": "text", "text": result}]}
+
+    tool_registry["export_lucid_diagram"] = export_lucid_diagram
 
     # ── Worktree & Git tools ─────────────────────────────────────────
 
@@ -710,21 +771,19 @@ def create_strike_mcp_server(
     @tool(
         "process_large_result",
         (
-            "Re-run a tool call and use RLM to extract focused answers from "
-            "large results. Use when a previous tool returned truncated output."
+            "Extract focused answers from large tool outputs that were persisted to disk. "
+            "Use when a tool returned a truncated preview with a result_id."
         ),
         _schema(
-            ("tool_name", "string", "Name of the tool to re-run (e.g. 'search_code')."),
-            ("tool_args", "object", "Original arguments to pass to the tool."),
+            ("result_id", "string", "The result_id from a truncated tool output."),
             ("query", "string", "What to extract from the full output."),
         ),
     )
     async def process_large_result(args: dict[str, Any]) -> dict[str, Any]:
-        error = _validate_tool_args(args["tool_name"], args["tool_args"])
-        if error:
-            return _text_result(f"Validation error: {error}")
-        raw = await dispatcher.dispatch(args["tool_name"], args["tool_args"])
-        answer = await _rlm_reader.process(raw, args["query"])
+        text = load_result(args["result_id"])
+        if not text:
+            return _text_result(f"Result '{args['result_id']}' not found on disk.")
+        answer = await _rlm_reader.process(text, args["query"])
         return _text_result(answer)
 
     # ── Ask-user-question tool (always active) ─────────────────────

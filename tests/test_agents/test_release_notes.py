@@ -891,7 +891,7 @@ class TestMCPToolSets:
         """Verify all expected tool groups exist."""
         from strike.tools.mcp_server import _TOOL_GROUPS
 
-        expected_groups = {"code", "confluence", "figma", "memory", "github", "slack", "changelog", "jam", "grafana"}
+        expected_groups = {"code", "confluence", "figma", "memory", "github", "slack", "changelog", "jam", "grafana", "lucid"}
         assert set(_TOOL_GROUPS.keys()) == expected_groups
 
     def test_code_group_has_3_tools(self):

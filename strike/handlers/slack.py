@@ -270,10 +270,10 @@ async def _fetch_thread_context_for_reply(
             if text == "Do you want to implement this plan?":
                 continue
             # Skip bot metadata messages
-            if text.startswith(":mag: Bug detected via Jam.dev"):
+            if text.startswith(":mag: Bug detected"):
                 continue
 
-            user_id = msg.get("user", "unknown")
+            user_id = msg.get("user") or "unknown"
             # Resolve user mention for display
             user_display = f"<@{user_id}>" if user_id != "unknown" else "unknown"
             entry = f"{user_display}: {text}"
@@ -769,6 +769,12 @@ async def start_slack(
             url=config.grafana_url, token=config.grafana_token
         )
 
+    lucid_client = None
+    if config.lucid_api_key:
+        from strike.services.lucid.client import LucidClient
+
+        lucid_client = LucidClient(api_key=config.lucid_api_key)
+
     # Build the tool dispatcher (still used by MCP server internally)
     dispatcher = ToolDispatcher(
         repo_manager=repo_manager,
@@ -779,6 +785,7 @@ async def start_slack(
         slack_context_client=slack_context_client,
         jam_client=jam_client,
         grafana_client=grafana_client,
+        lucid_client=lucid_client,
     )
 
     # Create the MCP server wrapping all tools

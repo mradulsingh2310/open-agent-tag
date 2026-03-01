@@ -9,8 +9,6 @@ from typing import Any
 
 log = logging.getLogger("strike.github.prs")
 
-MAX_PATCH_CHARS = 8_000
-MAX_DIFF_TOTAL_CHARS = 24_000
 MAX_FILE_LINES = 500
 
 
@@ -78,8 +76,6 @@ class GitHubPRsMixin:
             return self._format_error(status, data, headers)
 
         body = (data.get("body") or "(no description)")
-        if len(body) > 2000:
-            body = body[:2000] + "\n... (description truncated)"
 
         labels = ", ".join(l["name"] for l in data.get("labels", [])) or "none"
 
@@ -113,22 +109,12 @@ class GitHubPRsMixin:
             return f"No changed files{suffix} in PR #{pr_number}."
 
         lines = []
-        total_chars = 0
         for f in files:
             patch = f.get("patch", "(binary or too large)")
-            if len(patch) > MAX_PATCH_CHARS:
-                patch = patch[:MAX_PATCH_CHARS] + "\n... (patch truncated)"
-
             entry = (
                 f"--- {f['filename']} ({f['status']}, +{f.get('additions', 0)}/−{f.get('deletions', 0)})\n"
                 f"{patch}"
             )
-            total_chars += len(entry)
-            if total_chars > MAX_DIFF_TOTAL_CHARS:
-                lines.append(
-                    f"\n... ({len(files) - len(lines)} more files omitted, total diff too large)"
-                )
-                break
             lines.append(entry)
 
         return "\n\n".join(lines)

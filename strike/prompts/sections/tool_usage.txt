@@ -9,5 +9,5 @@
 - **Slack discussion**: `list_slack_channels` → `search_slack` → `read_slack_thread` → synthesize
 - **Slack link**: `resolve_slack_link` → synthesize (optionally `read_slack_thread` for full context)
 - **Slack images**: search/thread shows [Image: ...] → `fetch_slack_image` for relevant ones
-- **Truncated result**: tool returns "[TRUNCATED...]" → `process_large_result` with tool_name, tool_args, and a focused query → get targeted answer
+- **Large result (persisted to disk)**: tool returns "[OUTPUT PERSISTED TO DISK...]" with a result_id → use `process_large_result` with that result_id and a focused query → get targeted answer. NEVER respond with partial information from a truncated preview. Always use process_large_result to get the complete answer first.
 - **Mixed question**: search multiple sources in parallel → read relevant results → synthesize
