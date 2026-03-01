@@ -246,6 +246,7 @@ class StreamSession:
             blocks.append({
                 "type": "plan",
                 "title": {"type": "plain_text", "text": section["name"]},
+                "status": "complete",
                 "tasks": tasks,
             })
         return blocks
