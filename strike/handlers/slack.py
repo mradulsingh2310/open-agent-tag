@@ -144,7 +144,11 @@ def _should_handle_dm(event: dict[str, Any], bot_user_id: str) -> bool:
     """
     if event.get("channel_type", "") not in ("im", "mpim"):
         return False
-    if event.get("bot_id") or event.get("subtype"):
+    if event.get("bot_id"):
+        return False
+    # Allow file_share subtype so images/files in DMs are handled
+    subtype = event.get("subtype", "")
+    if subtype and subtype != "file_share":
         return False
     if f"<@{bot_user_id}>" in event.get("text", ""):
         return False

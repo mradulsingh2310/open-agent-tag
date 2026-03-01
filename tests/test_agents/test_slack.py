@@ -45,6 +45,16 @@ class TestShouldHandleDM:
         }
         assert _should_handle_dm(event, BOT_ID) is False
 
+    def test_file_share_subtype_allowed(self):
+        """file_share subtype (image/file uploads) should be handled in DMs."""
+        event = {
+            "channel_type": "im",
+            "text": "",
+            "subtype": "file_share",
+            "files": [{"id": "F123", "name": "image.png"}],
+        }
+        assert _should_handle_dm(event, BOT_ID) is True
+
     def test_missing_channel_type(self):
         event = {"text": f"<@{BOT_ID}> hello"}
         assert _should_handle_dm(event, BOT_ID) is False
