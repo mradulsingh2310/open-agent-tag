@@ -603,7 +603,12 @@ def build_stream_task_complete_hook(
         subagent = current_subagent.get(None)
         title = format_tool_status(tool_name, tool_input, prefix=subagent or "")
         status = "complete"
-        if tool_response is not None and str(tool_response).startswith("Error:"):
+        is_error = input_data.get("is_error", False)
+        if is_error:
+            status = "error"
+        elif isinstance(tool_response, str) and (
+            tool_response.startswith("Error:") or tool_response.startswith("Error ")
+        ):
             status = "error"
 
         output = ""
@@ -745,8 +750,6 @@ def build_hooks(
 
     if lsp_enabled:
         pre_tool_hooks.append(build_lsp_enforcement_hook())
-
-    pre_tool_hooks.append(build_plan_phase_hook())
 
     if pre_tool_hooks:
         hooks["PreToolUse"] = [HookMatcher(hooks=pre_tool_hooks)]

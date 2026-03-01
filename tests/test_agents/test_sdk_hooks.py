@@ -500,7 +500,7 @@ class TestBuildHooks:
         result = build_hooks()
         assert "PreToolUse" in result
         assert len(result["PreToolUse"]) == 1
-        assert len(result["PreToolUse"][0].hooks) == 3  # aws_safety + runtime_exec + plan_phase
+        assert len(result["PreToolUse"][0].hooks) == 2  # aws_safety + runtime_exec
 
     def test_creates_pre_tool_hook_with_status(self):
         set_status = AsyncMock()
@@ -509,8 +509,8 @@ class TestBuildHooks:
         assert "PreToolUse" in result
         assert len(result["PreToolUse"]) == 1
         assert (
-            len(result["PreToolUse"][0].hooks) == 4
-        )  # status + aws_safety + runtime_exec + plan_phase
+            len(result["PreToolUse"][0].hooks) == 3
+        )  # status + aws_safety + runtime_exec
 
     def test_creates_pre_tool_hook_with_session_holder(self):
         session_holder = [None]
@@ -519,8 +519,8 @@ class TestBuildHooks:
         assert "PreToolUse" in result
         assert len(result["PreToolUse"]) == 1
         assert (
-            len(result["PreToolUse"][0].hooks) == 5
-        )  # touch + plan_guard + aws_safety + runtime_exec + plan_phase
+            len(result["PreToolUse"][0].hooks) == 4
+        )  # touch + plan_guard + aws_safety + runtime_exec
 
     def test_creates_all_hooks(self):
         set_status = AsyncMock()
@@ -530,8 +530,8 @@ class TestBuildHooks:
         assert "PreToolUse" in result
         assert len(result["PreToolUse"]) == 1
         assert (
-            len(result["PreToolUse"][0].hooks) == 6
-        )  # touch + status + plan_guard + aws_safety + runtime_exec + plan_phase
+            len(result["PreToolUse"][0].hooks) == 5
+        )  # touch + status + plan_guard + aws_safety + runtime_exec
 
     def test_hooks_are_hook_matchers(self):
         set_status = AsyncMock()
@@ -915,8 +915,8 @@ class TestHooksIntegration:
         assert "PreToolUse" in hooks
         assert len(hooks["PreToolUse"]) == 1
         assert (
-            len(hooks["PreToolUse"][0].hooks) == 6
-        )  # touch + status + plan_guard + aws_safety + runtime_exec + plan_phase
+            len(hooks["PreToolUse"][0].hooks) == 5
+        )  # touch + status + plan_guard + aws_safety + runtime_exec
 
     @pytest.mark.asyncio
     async def test_multiple_tool_calls_in_plan_mode(self):
@@ -1086,13 +1086,13 @@ class TestBuildHooksWithLsp:
     def test_lsp_enabled_adds_enforcement_hook(self):
         result = build_hooks(lsp_enabled=True)
         assert "PreToolUse" in result
-        # aws_safety + runtime_exec + lsp_enforcement + plan_phase = 4
-        assert len(result["PreToolUse"][0].hooks) == 4
+        # aws_safety + runtime_exec + lsp_enforcement = 3
+        assert len(result["PreToolUse"][0].hooks) == 3
 
     def test_lsp_disabled_by_default(self):
         result = build_hooks()
-        # aws_safety + runtime_exec + plan_phase = 3
-        assert len(result["PreToolUse"][0].hooks) == 3
+        # aws_safety + runtime_exec = 2
+        assert len(result["PreToolUse"][0].hooks) == 2
 
     def test_lsp_with_all_hooks(self):
         set_status = AsyncMock()
@@ -1102,8 +1102,8 @@ class TestBuildHooksWithLsp:
             session_holder=session_holder,
             lsp_enabled=True,
         )
-        # touch + status + plan_guard + aws_safety + runtime_exec + lsp_enforcement + plan_phase = 7
-        assert len(result["PreToolUse"][0].hooks) == 7
+        # touch + status + plan_guard + aws_safety + runtime_exec + lsp_enforcement = 6
+        assert len(result["PreToolUse"][0].hooks) == 6
 
 
 class TestLspConstants:
@@ -1371,18 +1371,18 @@ class TestBuildHooksWithCanCode:
         result = build_hooks(session_holder=session_holder, can_code=True)
 
         assert "PreToolUse" in result
-        # touch + plan_guard + aws_safety + runtime_exec + plan_phase = 5 (no team auth guard)
+        # touch + plan_guard + aws_safety + runtime_exec = 4 (no team auth guard)
         hooks_count = len(result["PreToolUse"][0].hooks)
-        assert hooks_count == 5
+        assert hooks_count == 4
 
     def test_can_code_false_adds_team_guard(self):
         session_holder = [None]
         result = build_hooks(session_holder=session_holder, can_code=False)
 
         assert "PreToolUse" in result
-        # touch + plan_guard + team_auth + aws_safety + runtime_exec + plan_phase = 6
+        # touch + plan_guard + team_auth + aws_safety + runtime_exec = 5
         hooks_count = len(result["PreToolUse"][0].hooks)
-        assert hooks_count == 6
+        assert hooks_count == 5
 
     def test_can_code_defaults_to_true(self):
         session_holder = [None]
@@ -1391,7 +1391,7 @@ class TestBuildHooksWithCanCode:
         assert "PreToolUse" in result
         # Default can_code=True, so no team auth guard
         hooks_count = len(result["PreToolUse"][0].hooks)
-        assert hooks_count == 5
+        assert hooks_count == 4
 
     def test_stream_task_complete_hook_always_registered(self):
         """The stream task complete hook is always in PostToolUse hooks."""
@@ -1475,6 +1475,85 @@ class TestStreamTaskCompleteHook:
                 {},
             )
             stream.append_task.assert_awaited_once()
+            call_kwargs = stream.append_task.call_args.kwargs
+            assert call_kwargs["status"] == "error"
+        finally:
+            current_stream.reset(token)
+
+    @pytest.mark.asyncio
+    async def test_dict_response_not_marked_as_error(self):
+        """Dict/object tool responses should never be string-matched for error detection."""
+        from strike.handlers.stream_manager import StreamSession, current_stream
+
+        stream = MagicMock(spec=StreamSession)
+        stream.is_active = True
+        stream.append_task = AsyncMock()
+        token = current_stream.set(stream)
+
+        try:
+            hook = build_stream_task_complete_hook()
+            await hook(
+                {
+                    "tool_name": "Read",
+                    "tool_input": {},
+                    "tool_response": {"content": "Error: some detail in a dict"},
+                },
+                "tool_dict",
+                {},
+            )
+            call_kwargs = stream.append_task.call_args.kwargs
+            assert call_kwargs["status"] == "complete"
+        finally:
+            current_stream.reset(token)
+
+    @pytest.mark.asyncio
+    async def test_is_error_flag_marks_error(self):
+        """When input_data contains is_error=True, status should be error."""
+        from strike.handlers.stream_manager import StreamSession, current_stream
+
+        stream = MagicMock(spec=StreamSession)
+        stream.is_active = True
+        stream.append_task = AsyncMock()
+        token = current_stream.set(stream)
+
+        try:
+            hook = build_stream_task_complete_hook()
+            await hook(
+                {
+                    "tool_name": "Bash",
+                    "tool_input": {"command": "ls"},
+                    "tool_response": "some output",
+                    "is_error": True,
+                },
+                "tool_flag",
+                {},
+            )
+            call_kwargs = stream.append_task.call_args.kwargs
+            assert call_kwargs["status"] == "error"
+        finally:
+            current_stream.reset(token)
+
+    @pytest.mark.asyncio
+    async def test_error_space_prefix_marks_error(self):
+        """String responses starting with 'Error ' should be marked as error."""
+        from strike.handlers.stream_manager import StreamSession, current_stream
+
+        stream = MagicMock(spec=StreamSession)
+        stream.is_active = True
+        stream.append_task = AsyncMock()
+        token = current_stream.set(stream)
+
+        try:
+            hook = build_stream_task_complete_hook()
+            await hook(
+                {
+                    "tool_name": "Read",
+                    "tool_input": {},
+                    "tool_response": "Error reading file: permission denied",
+                },
+                "tool_err2",
+                {},
+            )
             call_kwargs = stream.append_task.call_args.kwargs
             assert call_kwargs["status"] == "error"
         finally:

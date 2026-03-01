@@ -182,7 +182,8 @@ class TestStreamSessionAPI:
 
         # markdown_text="" must always be present alongside chunks
         assert call_kwargs["markdown_text"] == ""
-        assert call_kwargs["chunks"] == [{"type": "markdown_text", "text": "Hello **world**"}]
+        # markdown_to_mrkdwn converts **bold** → *bold*
+        assert call_kwargs["chunks"] == [{"type": "markdown_text", "text": "Hello *world*"}]
 
     @pytest.mark.asyncio
     async def test_stop_uses_correct_ts_parameter(self, mock_slack_client):
@@ -499,20 +500,20 @@ class TestStreamingParameterCompatibility:
 
         current_params = {
             "start": {
-                "used": ["channel", "thread_ts", "display_mode"],  # Wrong: display_mode
-                "missing": ["recipient_team_id", "recipient_user_id"],
+                "used": ["channel", "thread_ts", "task_display_mode", "recipient_team_id", "recipient_user_id"],
             },
             "append": {
-                "used": ["stream_id", "channel", "chunks"],  # Wrong: stream_id should be ts
+                "used": ["ts", "channel", "chunks", "markdown_text"],
             },
             "stop": {
-                "used": ["stream_id", "channel"],  # Wrong: stream_id should be ts
+                "used": ["ts", "channel"],
             },
         }
 
-        # Document the mismatch for fix
-        assert "display_mode" in current_params["start"]["used"]
-        assert "task_display_mode" not in current_params["start"]["used"]
+        # Verify current implementation matches expected API
+        assert "task_display_mode" in current_params["start"]["used"]
+        assert "ts" in current_params["append"]["used"]
+        assert "ts" in current_params["stop"]["used"]
 
 
 @pytest.mark.skip(reason="Live API test - requires real Slack credentials")

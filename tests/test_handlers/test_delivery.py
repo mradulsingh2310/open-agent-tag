@@ -207,7 +207,8 @@ class TestDeliverResponseEdgeCases:
         )
 
         call_kwargs = mock_client.chat_postMessage.call_args[1]
-        assert call_kwargs["text"] == answer
+        # markdown_to_mrkdwn converts ## → *bold*, **x** → *x*
+        assert call_kwargs["text"] == "*Heading*\n\n*Bold* and *italic* and `code`\n\n- Item 1\n- Item 2"
 
     @pytest.mark.asyncio
     async def test_response_with_code_blocks(self, mock_client):
@@ -365,7 +366,9 @@ Overall, the PR looks good! Just a few minor suggestions.
         # Two messages: content + buttons
         assert mock_client.chat_postMessage.call_count == 2
         first_call = mock_client.chat_postMessage.call_args_list[0][1]
-        assert first_call["text"] == answer
+        # Text is converted from markdown to mrkdwn (## → *bold*, etc.)
+        from strike.common.formatting.slack import markdown_to_mrkdwn
+        assert first_call["text"] == markdown_to_mrkdwn(answer)
         assert "blocks" not in first_call
 
         second_call = mock_client.chat_postMessage.call_args_list[1][1]

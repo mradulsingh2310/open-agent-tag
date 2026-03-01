@@ -5,6 +5,8 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
+from strike.common.formatting.slack import markdown_to_mrkdwn
+
 if TYPE_CHECKING:
     from strike.common.config import Settings
     from strike.common.cost import CostTracker
@@ -32,6 +34,8 @@ async def deliver_response(
     If *extra_blocks* is provided (e.g. plan-mode buttons), they are sent
     as a separate message after the response.
     """
+    # Convert standard Markdown → Slack mrkdwn before sending
+    answer = markdown_to_mrkdwn(answer)
     length = len(answer)
 
     if length <= _SHORT_LIMIT:

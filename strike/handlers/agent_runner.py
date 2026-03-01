@@ -199,6 +199,8 @@ async def _process_responses(
 
     last_model = "unknown"
     last_text: str | None = None
+    current_section: str | None = None  # Track which subagent section we're in
+    first_section = True  # Skip header for very first section (main agent start)
 
     async for msg in session.client.receive_response():
         if isinstance(msg, AssistantMessage):
@@ -207,6 +209,16 @@ async def _process_responses(
             parent_id = getattr(msg, "parent_tool_use_id", None)
             subagent_name = subagent_map.get(parent_id, "") if parent_id else ""
             subagent_token = current_subagent.set(subagent_name or None)
+
+            # Emit subagent section header when context changes
+            if stream and subagent_name != current_section:
+                if first_section:
+                    first_section = False
+                elif subagent_name:
+                    await stream.append_text(f"**🤖 {subagent_name}**")
+                else:
+                    await stream.append_text("**🔄 Main agent**")
+                current_section = subagent_name
 
             message_parts: list[str] = []
             for block in msg.content:
@@ -262,7 +274,6 @@ async def _process_responses(
 
         elif isinstance(msg, ResultMessage):
             if stream:
-                await stream.update_plan_title("Complete")
                 await stream.stop()
                 current_stream.set(None)
 
@@ -446,12 +457,12 @@ async def run_agent_session(
                     recipient_team_id=recipient_team_id,
                     recipient_user_id=recipient_user_id,
                 )
-                started = await stream.start("plan")
+                started = await stream.start("timeline")
                 if not started:
                     stream = None
             if stream:
                 current_stream.set(stream)
-                await stream.update_plan_title("Analyzing request...")
+                await stream.append_text("Analyzing request...")
 
             try:
                 last_text = await _process_responses(
@@ -461,7 +472,6 @@ async def run_agent_session(
             finally:
                 # Ensure stream is stopped on any exception
                 if stream and stream.is_active:
-                    await stream.update_plan_title("Complete")
                     await stream.stop()
                 current_stream.set(None)
 

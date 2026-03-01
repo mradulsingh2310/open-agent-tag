@@ -107,10 +107,17 @@ class StreamSession:
             log.warning("update_plan_title failed", exc_info=True)
 
     async def append_text(self, text: str) -> None:
-        """Append a markdown text chunk to the stream."""
+        """Append a markdown text chunk to the stream.
+
+        Converts standard Markdown to Slack mrkdwn before sending (tables
+        become code blocks, **bold** becomes *bold*, etc.).
+        """
         if not self.is_active:
             return
         try:
+            from strike.common.formatting.slack import markdown_to_mrkdwn
+
+            text = markdown_to_mrkdwn(text)
             await self._client.chat_appendStream(
                 ts=self._stream_id,
                 channel=self._channel,
@@ -155,6 +162,7 @@ class StreamSession:
                 chunk["output"] = output
             if sources:
                 chunk["sources"] = sources
+            log.debug("Task chunk to send: %s", chunk)
             # Slack SDK requires markdown_text even when sending chunks
             await self._client.chat_appendStream(
                 ts=self._stream_id,
