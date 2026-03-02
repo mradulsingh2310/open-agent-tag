@@ -67,7 +67,7 @@ repos:
     description: "This repo is responsible for all the synthetic data generation for our main software. The data is processed via our backend Zeus and viewed at several places like Athena and Apollo."
     changelog:
       enabled: false
-  -name: PRD Samothraki
+  - name: PRD Samothraki
     url: https://github.com/dealmeridian/prd-samothraki.git
     branch: main
     description: "This is the repo for our prd repo, it is an experimental repo and currently contains in depth PRD for 3 modules accounts payable (invoice module), policies module, and vendor module."
