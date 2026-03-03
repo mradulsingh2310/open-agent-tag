@@ -10,7 +10,11 @@ import logging
 import time
 from typing import Any
 
+from claude_agent_sdk.types import AssistantMessage, ResultMessage, TextBlock
+
 from strike.common.flags import MessageFlags, parse_message_flags
+from strike.common.formatting.hud import format_context_hud, _format_tokens
+from strike.common.llm_settings import get_context_window_size
 from strike.common.models import QueuedMessage
 from strike.common.session import get_session_manager
 from strike.handlers.agent_runner import run_agent_session
@@ -193,6 +197,88 @@ async def _handle_edit(
         return
 
 
+# ── /compact handler ─────────────────────────────────────────────────
+
+async def _handle_compact(
+    *,
+    channel: str,
+    thread_ts: str,
+    client,
+    ctx: SlackAppContext,
+) -> None:
+    """Send /compact to the SDK session and report token savings."""
+    if ctx.sdk_manager is None:
+        await client.chat_postMessage(
+            channel=channel, thread_ts=thread_ts,
+            text="No active conversation to compact. Start a conversation first.",
+        )
+        return
+
+    session = ctx.sdk_manager.get_session(thread_ts)
+    if session is None:
+        await client.chat_postMessage(
+            channel=channel, thread_ts=thread_ts,
+            text="No active conversation to compact. Start a conversation first.",
+        )
+        return
+
+    pre_tokens = session.total_input_tokens
+
+    await client.chat_postMessage(
+        channel=channel, thread_ts=thread_ts,
+        text="Compacting conversation...",
+    )
+
+    try:
+        await session.client.query("/compact")
+
+        last_model = session.model_override or "unknown"
+        async for msg in session.client.receive_response():
+            if isinstance(msg, ResultMessage):
+                sdk_sid = getattr(msg, "session_id", None)
+                if sdk_sid:
+                    session.sdk_session_id = sdk_sid
+
+                usage = getattr(msg, "usage", None)
+                turn_cost = msg.total_cost_usd or 0.0
+                if usage:
+                    session.record_usage(
+                        input_tokens=usage.get("input_tokens", 0),
+                        output_tokens=usage.get("output_tokens", 0),
+                        model=last_model,
+                        cost_usd=turn_cost,
+                    )
+
+        post_tokens = session.total_input_tokens
+        ctx_window = get_context_window_size(last_model)
+        hud_text = format_context_hud(
+            input_tokens=post_tokens,
+            context_window_size=ctx_window,
+            total_cost_usd=session.total_cost_usd,
+            turn_count=session.round_count,
+        )
+
+        if pre_tokens > 0 and post_tokens < pre_tokens:
+            pct_saved = round((pre_tokens - post_tokens) / pre_tokens * 100)
+            result_text = (
+                f"Compacted conversation — saved {pct_saved}% "
+                f"({_format_tokens(pre_tokens)} → {_format_tokens(post_tokens)}).\n{hud_text}"
+            )
+        else:
+            result_text = f"Conversation compacted.\n{hud_text}"
+
+        await client.chat_postMessage(
+            channel=channel, thread_ts=thread_ts,
+            text=result_text,
+        )
+    except Exception:
+        log.exception("Error during /compact for thread %s", thread_ts)
+        await client.chat_postMessage(
+            channel=channel, thread_ts=thread_ts,
+            text="Failed to compact conversation. Try again later.",
+        )
+
+
 # ── Core message handling ────────────────────────────────────────────
 
 async def _handle_query(
@@ -218,6 +304,19 @@ async def _handle_query(
         return
 
     session_manager = get_session_manager()
+
+    # /compact — lightweight SDK command, bypass full agent pipeline
+    if user_query.strip() == "/compact":
+        if await session_manager.is_active(thread_ts):
+            await client.chat_postMessage(
+                channel=channel, thread_ts=thread_ts,
+                text="A query is still running. Wait for it to finish before compacting.",
+            )
+            return
+        await _handle_compact(
+            channel=channel, thread_ts=thread_ts, client=client, ctx=ctx,
+        )
+        return
 
     if await session_manager.is_active(thread_ts):
         await _enqueue_message(

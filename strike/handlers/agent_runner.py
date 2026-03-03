@@ -273,11 +273,6 @@ async def _process_responses(
                     last_text = "\n".join(message_parts)
 
         elif isinstance(msg, ResultMessage):
-            if stream:
-                await stream.update_plan_title("Complete")
-                await stream.stop()
-                current_stream.set(None)
-
             sdk_sid = getattr(msg, "session_id", None)
             if sdk_sid:
                 session.sdk_session_id = sdk_sid
@@ -298,19 +293,25 @@ async def _process_responses(
                     turn_cost,
                 )
 
-            # Post context HUD as a small standalone message
-            try:
-                hud_text = format_context_hud(
-                    input_tokens=session.total_input_tokens,
-                    context_window_size=get_context_window_size(last_model),
-                    total_cost_usd=session.total_cost_usd,
-                    turn_count=session.round_count,
-                )
-                await client.chat_postMessage(
-                    channel=channel, thread_ts=thread_ts, text=hud_text,
-                )
-            except Exception:
-                log.debug("Failed to post context HUD", exc_info=True)
+            # Build context HUD line to append as footer
+            hud_text = format_context_hud(
+                input_tokens=session.total_input_tokens,
+                context_window_size=get_context_window_size(last_model),
+                total_cost_usd=session.total_cost_usd,
+                turn_count=session.round_count,
+            )
+
+            if stream:
+                await stream.append_text(f"\n\n{hud_text}")
+                await stream.update_plan_title("Complete")
+                await stream.stop()
+                current_stream.set(None)
+            else:
+                # Append to last_text so it's delivered as part of the response
+                if last_text:
+                    last_text = f"{last_text}\n\n{hud_text}"
+                else:
+                    last_text = hud_text
 
             if session.plan_mode:
                 await client.chat_postMessage(
