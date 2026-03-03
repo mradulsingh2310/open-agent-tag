@@ -35,6 +35,7 @@ class SDKSession:
     sdk_session_id: str | None = None
     total_input_tokens: int = 0
     total_output_tokens: int = 0
+    total_cost_usd: float = 0.0
     round_count: int = 0
     cost_tracker: CostTracker | None = None
     model_pricing: dict[str, dict[str, float]] = field(default_factory=dict)
@@ -46,11 +47,13 @@ class SDKSession:
         self.last_activity = time.time()
 
     def record_usage(
-        self, input_tokens: int, output_tokens: int, model: str = "unknown"
+        self, input_tokens: int, output_tokens: int, model: str = "unknown",
+        cost_usd: float = 0.0,
     ) -> None:
-        """Accumulate token usage and record cost if tracker available."""
+        """Accumulate token usage, cost, and record if tracker available."""
         self.total_input_tokens += input_tokens
         self.total_output_tokens += output_tokens
+        self.total_cost_usd += cost_usd
         self.round_count += 1
 
         if self.cost_tracker:
@@ -153,6 +156,7 @@ class SDKSessionManager:
             session.loaded_claude_mds = old_session.loaded_claude_mds
             session.total_input_tokens = old_session.total_input_tokens
             session.total_output_tokens = old_session.total_output_tokens
+            session.total_cost_usd = old_session.total_cost_usd
             session.round_count = old_session.round_count
             session.model_pricing = old_session.model_pricing
 

@@ -25,6 +25,19 @@ MODEL_ALIASES: dict[str, str] = {
     "kimi-k2.5": "moonshotai/kimi-k2.5",
 }
 
+# ── Context window sizes (tokens) ────────────────────────────────────
+MODEL_CONTEXT_WINDOWS: dict[str, int] = {
+    "claude-opus-4-6": 200_000,
+    "claude-sonnet-4-6": 200_000,
+    "claude-haiku-4-5-20251001": 200_000,
+}
+DEFAULT_CONTEXT_WINDOW = 200_000
+
+
+def get_context_window_size(model: str) -> int:
+    """Return the context window size for *model*, falling back to default."""
+    return MODEL_CONTEXT_WINDOWS.get(model, DEFAULT_CONTEXT_WINDOW)
+
 
 def is_anthropic_model(model: str) -> bool:
     """Check if a model is a native Anthropic model."""

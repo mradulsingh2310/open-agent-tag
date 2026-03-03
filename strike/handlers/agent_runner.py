@@ -25,7 +25,8 @@ from strike.common.config import Settings
 from strike.common.context import current_thread_ts, current_slack_context, SlackContext
 from strike.common.cost import CostTracker
 from strike.common.flags import MessageFlags
-from strike.common.llm_settings import MODEL_ALIASES, build_model_env
+from strike.common.formatting.hud import format_context_hud
+from strike.common.llm_settings import MODEL_ALIASES, build_model_env, get_context_window_size
 from strike.handlers.delivery import deliver_response
 from strike.handlers.plan_buttons import build_plan_buttons
 from strike.handlers.stream_manager import StreamSession, current_stream
@@ -282,18 +283,34 @@ async def _process_responses(
                 session.sdk_session_id = sdk_sid
 
             usage = getattr(msg, "usage", None)
+            turn_cost = msg.total_cost_usd or 0.0
             if usage:
                 session.record_usage(
                     input_tokens=usage.get("input_tokens", 0),
                     output_tokens=usage.get("output_tokens", 0),
                     model=last_model,
+                    cost_usd=turn_cost,
                 )
                 log.info(
                     "ResultMessage: %d in + %d out tokens, cost=$%.4f",
                     usage.get("input_tokens", 0),
                     usage.get("output_tokens", 0),
-                    msg.total_cost_usd or 0.0,
+                    turn_cost,
                 )
+
+            # Post context HUD as a small standalone message
+            try:
+                hud_text = format_context_hud(
+                    input_tokens=session.total_input_tokens,
+                    context_window_size=get_context_window_size(last_model),
+                    total_cost_usd=session.total_cost_usd,
+                    turn_count=session.round_count,
+                )
+                await client.chat_postMessage(
+                    channel=channel, thread_ts=thread_ts, text=hud_text,
+                )
+            except Exception:
+                log.debug("Failed to post context HUD", exc_info=True)
 
             if session.plan_mode:
                 await client.chat_postMessage(
