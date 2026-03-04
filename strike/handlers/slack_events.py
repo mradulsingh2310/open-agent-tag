@@ -306,7 +306,7 @@ async def _handle_query(
     session_manager = get_session_manager()
 
     # /compact — lightweight SDK command, bypass full agent pipeline
-    if user_query.strip() == "/compact":
+    if user_query.strip().lower() in ("/compact", "compact"):
         if await session_manager.is_active(thread_ts):
             await client.chat_postMessage(
                 channel=channel, thread_ts=thread_ts,

@@ -53,8 +53,6 @@ def _should_handle_dm(event: dict[str, Any], bot_user_id: str) -> bool:
     subtype = event.get("subtype")
     if event.get("bot_id") or (subtype and subtype != "file_share"):
         return False
-    if f"<@{bot_user_id}>" in event.get("text", ""):
-        return False
     return True
 
 
