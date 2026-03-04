@@ -14,7 +14,7 @@ from typing import Any
 log = logging.getLogger("strike.question_registry")
 
 _DEFAULT_TIMEOUT = 600  # 10 minutes
-_REMINDER_DELAY = 420   # 7 minutes
+_REMINDER_DELAY = 420  # 7 minutes
 
 
 @dataclass

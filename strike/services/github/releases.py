@@ -15,10 +15,13 @@ class GitHubReleasesMixin:
         """List tags for a repo, most recent first."""
         owner, slug = self._resolve(repo)
         status, data, headers = await self._api_get(
-            f"/repos/{owner}/{slug}/tags", per_page=str(per_page),
+            f"/repos/{owner}/{slug}/tags",
+            per_page=str(per_page),
         )
         if status != 200:
-            log.error("Failed to list tags for %s: %s", repo, self._format_error(status, data, headers))
+            log.error(
+                "Failed to list tags for %s: %s", repo, self._format_error(status, data, headers)
+            )
             return []
         return data
 
@@ -40,7 +43,12 @@ class GitHubReleasesMixin:
             f"/repos/{owner}/{slug}/compare/{base}...{head}",
         )
         if status != 200:
-            log.error("Failed to compare %s...%s: %s", base, head, self._format_error(status, data, headers))
+            log.error(
+                "Failed to compare %s...%s: %s",
+                base,
+                head,
+                self._format_error(status, data, headers),
+            )
             return None
         return data
 
@@ -48,7 +56,8 @@ class GitHubReleasesMixin:
         """Read a file's content at a specific ref (tag/SHA). Returns decoded text or None."""
         owner, slug = self._resolve(repo)
         status, data, headers = await self._api_get(
-            f"/repos/{owner}/{slug}/contents/{path}", ref=ref,
+            f"/repos/{owner}/{slug}/contents/{path}",
+            ref=ref,
         )
         if status != 200:
             return None

@@ -150,9 +150,7 @@ class TestSetupMlflowTracingErrors:
             importlib.reload(strike.infra.tracing)
             from strike.infra.tracing import setup_mlflow_tracing
 
-            with patch(
-                "builtins.__import__", side_effect=ImportError("mlflow not installed")
-            ):
+            with patch("builtins.__import__", side_effect=ImportError("mlflow not installed")):
                 result = setup_mlflow_tracing()
 
             assert result is False
@@ -170,9 +168,7 @@ class TestSetupMlflowTracingErrors:
 
     def test_handles_auth_error(self, mock_env):
         mock_mlflow = MagicMock()
-        mock_mlflow.set_tracking_uri.side_effect = PermissionError(
-            "Authentication failed"
-        )
+        mock_mlflow.set_tracking_uri.side_effect = PermissionError("Authentication failed")
 
         with patch.dict("sys.modules", {"mlflow": mock_mlflow}):
             from strike.infra.tracing import setup_mlflow_tracing
@@ -233,9 +229,7 @@ class TestMlflowTracingIntegration:
     """Integration tests for MLflow tracing scenarios."""
 
     def test_full_initialization_flow(self, monkeypatch):
-        monkeypatch.setenv(
-            "DATABRICKS_HOST", "https://my-workspace.cloud.databricks.com"
-        )
+        monkeypatch.setenv("DATABRICKS_HOST", "https://my-workspace.cloud.databricks.com")
         monkeypatch.setenv("DATABRICKS_CLIENT_ID", "my-service-principal")
         monkeypatch.setenv("DATABRICKS_CLIENT_SECRET", "my-oauth-secret")
 
@@ -304,9 +298,7 @@ class TestMlflowTracingEnvironmentVariations:
             assert result is True
 
     def test_azure_databricks_host(self, monkeypatch):
-        monkeypatch.setenv(
-            "DATABRICKS_HOST", "https://adb-123456789.1.azuredatabricks.net"
-        )
+        monkeypatch.setenv("DATABRICKS_HOST", "https://adb-123456789.1.azuredatabricks.net")
         monkeypatch.setenv("DATABRICKS_CLIENT_ID", "client_id")
         monkeypatch.setenv("DATABRICKS_CLIENT_SECRET", "secret")
 
@@ -377,9 +369,7 @@ class TestMlflowAutologSetup:
         mock_anthropic = MagicMock()
         mock_mlflow.anthropic = mock_anthropic
 
-        with patch.dict(
-            "sys.modules", {"mlflow": mock_mlflow, "mlflow.anthropic": mock_anthropic}
-        ):
+        with patch.dict("sys.modules", {"mlflow": mock_mlflow, "mlflow.anthropic": mock_anthropic}):
             from strike.infra.tracing import setup_mlflow_tracing
 
             setup_mlflow_tracing()

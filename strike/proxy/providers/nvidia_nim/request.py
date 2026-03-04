@@ -9,15 +9,12 @@ from strike.proxy.providers.common.message_converter import AnthropicToOpenAICon
 logger = logging.getLogger(__name__)
 
 
-
 def _set_if_not_none(body: dict[str, Any], key: str, value: Any) -> None:
     if value is not None:
         body[key] = value
 
 
-def _set_extra(
-    extra_body: dict[str, Any], key: str, value: Any, ignore_value: Any = None
-) -> None:
+def _set_extra(extra_body: dict[str, Any], key: str, value: Any, ignore_value: Any = None) -> None:
     if key in extra_body:
         return
     if value is None:
@@ -109,9 +106,7 @@ def build_request_body(request_data: Any, nim: NimSettings) -> dict:
     top_k = req_top_k if req_top_k is not None else nim.top_k
     _set_extra(extra_body, "top_k", top_k, ignore_value=-1)
     _set_extra(extra_body, "min_p", nim.min_p, ignore_value=0.0)
-    _set_extra(
-        extra_body, "repetition_penalty", nim.repetition_penalty, ignore_value=1.0
-    )
+    _set_extra(extra_body, "repetition_penalty", nim.repetition_penalty, ignore_value=1.0)
     _set_extra(extra_body, "min_tokens", nim.min_tokens, ignore_value=0)
     _set_extra(extra_body, "chat_template", nim.chat_template)
     _set_extra(extra_body, "request_id", nim.request_id)

@@ -12,7 +12,9 @@ class TestSubagentDetection:
     """Tests for subagent_type extraction from Task ToolUseBlock."""
 
     def test_format_task_tool_with_subagent_type(self):
-        title = format_tool_status("Task", {"subagent_type": "bug-detective", "description": "investigate"})
+        title = format_tool_status(
+            "Task", {"subagent_type": "bug-detective", "description": "investigate"}
+        )
         assert title == "Delegating to bug-detective..."
 
     def test_format_task_tool_without_subagent_type(self):
@@ -36,7 +38,9 @@ class TestSubagentMap:
         subagent_map = {"toolu_abc123": "bug-detective"}
         parent_id = "toolu_abc123"
         prefix = subagent_map.get(parent_id, "")
-        title = format_tool_status("mcp__strike__search_code", {"pattern": "auth", "repo": "zeus"}, prefix=prefix)
+        title = format_tool_status(
+            "mcp__strike__search_code", {"pattern": "auth", "repo": "zeus"}, prefix=prefix
+        )
         assert title == "bug-detective: Searching for 'auth' in zeus..."
 
     def test_no_prefix_without_parent_tool_use_id(self):
@@ -44,7 +48,9 @@ class TestSubagentMap:
         subagent_map = {"toolu_abc123": "bug-detective"}
         parent_id = None
         prefix = subagent_map.get(parent_id, "") if parent_id else ""
-        title = format_tool_status("mcp__strike__search_code", {"pattern": "auth", "repo": "zeus"}, prefix=prefix)
+        title = format_tool_status(
+            "mcp__strike__search_code", {"pattern": "auth", "repo": "zeus"}, prefix=prefix
+        )
         assert title == "Searching for 'auth' in zeus..."
 
 

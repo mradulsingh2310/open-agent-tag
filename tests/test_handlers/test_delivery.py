@@ -85,9 +85,7 @@ class TestDeliverResponse:
         fake_response.content = [MagicMock(text="This is an LLM summary.")]
         fake_response.usage = MagicMock(input_tokens=100, output_tokens=20)
 
-        with patch(
-            "strike.common.cost.TrackedAnthropic"
-        ) as MockLLM:
+        with patch("strike.common.cost.TrackedAnthropic") as MockLLM:
             instance = MockLLM.return_value
             instance.messages = MagicMock()
             instance.messages.create = AsyncMock(return_value=fake_response)
@@ -120,9 +118,7 @@ class TestDeliverResponse:
 
         answer = "First line\nSecond line\n" + "x" * 50_000
 
-        with patch(
-            "strike.common.cost.TrackedAnthropic"
-        ) as MockLLM:
+        with patch("strike.common.cost.TrackedAnthropic") as MockLLM:
             instance = MockLLM.return_value
             instance.messages = MagicMock()
             instance.messages.create = AsyncMock(side_effect=RuntimeError("API error"))
@@ -208,13 +204,14 @@ class TestDeliverResponseEdgeCases:
 
         call_kwargs = mock_client.chat_postMessage.call_args[1]
         # markdown_to_mrkdwn converts ## → *bold*, **x** → *x*
-        assert call_kwargs["text"] == "*Heading*\n\n*Bold* and *italic* and `code`\n\n- Item 1\n- Item 2"
+        assert (
+            call_kwargs["text"]
+            == "*Heading*\n\n*Bold* and *italic* and `code`\n\n- Item 1\n- Item 2"
+        )
 
     @pytest.mark.asyncio
     async def test_response_with_code_blocks(self, mock_client):
-        answer = (
-            "Here's some code:\n```python\ndef hello():\n    print('hello')\n```\nDone."
-        )
+        answer = "Here's some code:\n```python\ndef hello():\n    print('hello')\n```\nDone."
 
         await deliver_response(
             mock_client,
@@ -368,6 +365,7 @@ Overall, the PR looks good! Just a few minor suggestions.
         first_call = mock_client.chat_postMessage.call_args_list[0][1]
         # Text is converted from markdown to mrkdwn (## → *bold*, etc.)
         from strike.common.formatting.slack import markdown_to_mrkdwn
+
         assert first_call["text"] == markdown_to_mrkdwn(answer)
         assert "blocks" not in first_call
 

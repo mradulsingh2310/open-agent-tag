@@ -125,6 +125,7 @@ class TestEmitMetrics:
             }
 
             import time
+
             start = time.monotonic()
             AgentBase.emit_metrics(tracker, start, 3)
 
@@ -150,6 +151,7 @@ class TestEmitMetrics:
             }
 
             import time
+
             start = time.monotonic()
             AgentBase.emit_metrics(tracker, start, 1)  # Should not raise
 

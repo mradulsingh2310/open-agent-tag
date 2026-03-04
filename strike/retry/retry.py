@@ -50,7 +50,11 @@ def retry(
                             delay = _pick_delay(exc, attempt, backoff_base)
                             log.warning(
                                 "Retry %d/%d for %s after %s — sleeping %.1fs",
-                                attempt + 1, max_retries, fn.__name__, exc, delay,
+                                attempt + 1,
+                                max_retries,
+                                fn.__name__,
+                                exc,
+                                delay,
                             )
                             await asyncio.sleep(delay)
                 raise last_exc  # type: ignore[misc]
@@ -72,7 +76,11 @@ def retry(
                             delay = _pick_delay(exc, attempt, backoff_base)
                             log.warning(
                                 "Retry %d/%d for %s after %s — sleeping %.1fs",
-                                attempt + 1, max_retries, fn.__name__, exc, delay,
+                                attempt + 1,
+                                max_retries,
+                                fn.__name__,
+                                exc,
+                                delay,
                             )
                             time.sleep(delay)
                 raise last_exc  # type: ignore[misc]

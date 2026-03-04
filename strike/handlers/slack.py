@@ -67,6 +67,7 @@ log = logging.getLogger("strike.slack")
 
 # ── Boot ─────────────────────────────────────────────────────────────
 
+
 async def start_slack(
     config: Settings,
     *,
@@ -89,18 +90,19 @@ async def start_slack(
     jam_client = None
     if config.jam_api_key:
         from strike.services.jam.client import JamClient
+
         jam_client = JamClient(api_key=config.jam_api_key)
 
     grafana_client = None
     if config.grafana_url and config.grafana_token:
         from strike.services.grafana.client import GrafanaClient
-        grafana_client = GrafanaClient(
-            url=config.grafana_url, token=config.grafana_token
-        )
+
+        grafana_client = GrafanaClient(url=config.grafana_url, token=config.grafana_token)
 
     lucid_client = None
     if config.lucid_api_key:
         from strike.services.lucid.client import LucidClient
+
         lucid_client = LucidClient(api_key=config.lucid_api_key)
 
     dispatcher = ToolDispatcher(
@@ -123,6 +125,7 @@ async def start_slack(
 
     # Initialize persistent session store
     from pathlib import Path
+
     db_path = config.session_db_path or str(Path.home() / ".strike" / "sessions.db")
     session_store = SessionStore(db_path)
     await session_store.init()
@@ -133,6 +136,7 @@ async def start_slack(
     team_auth: TeamAuth | None = None
     if config.allowed_coding_usergroup_id:
         from slack_sdk.web.async_client import AsyncWebClient
+
         team_client = AsyncWebClient(token=config.slack_bot_token)
         team_auth = TeamAuth(
             client=team_client,

@@ -26,7 +26,9 @@ def format_context_hud(
     Returns something like:
         Context ████████░░ 75% (150k/200k) · $0.42 · 12 turns
     """
-    pct = min(100, round(input_tokens / context_window_size * 100)) if context_window_size > 0 else 0
+    pct = (
+        min(100, round(input_tokens / context_window_size * 100)) if context_window_size > 0 else 0
+    )
     filled = round(pct / 100 * bar_width)
     bar = "\u2588" * filled + "\u2591" * (bar_width - filled)
 

@@ -163,7 +163,9 @@ def load_config() -> Settings:
         model_pricing=yaml_settings.get("model_pricing", {}),
         webhook_secret=os.getenv("STRIKE_WEBHOOK_SECRET", ""),
         changelog_model=yaml_settings.get("changelog_model", DEFAULT_CHANGELOG_MODEL),
-        changelog_triage_model=yaml_settings.get("changelog_triage_model", DEFAULT_CHANGELOG_TRIAGE_MODEL),
+        changelog_triage_model=yaml_settings.get(
+            "changelog_triage_model", DEFAULT_CHANGELOG_TRIAGE_MODEL
+        ),
         changelog_max_tool_rounds=yaml_settings.get("changelog_max_tool_rounds", 15),
         confluence_changelog_parent_id=yaml_settings.get("confluence_changelog_parent_id", ""),
     )

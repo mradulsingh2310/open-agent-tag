@@ -11,6 +11,7 @@ from typing import Any
 
 # ── Schema helpers ───────────────────────────────────────────────────
 
+
 def _schema(*props: tuple[str, str, str], required: list[str] | None = None) -> dict:
     """Build a JSON Schema object from (name, type, description) tuples.
 
@@ -37,31 +38,46 @@ _PAGE_ID = ("page_id", "string", "Confluence page ID.")
 _TOOL_GROUPS: dict[str, set[str]] = {
     "code": {"search_code", "read_file", "list_files"},
     "confluence": {
-        "search_confluence", "read_confluence_page",
-        "list_confluence_images", "fetch_confluence_image",
+        "search_confluence",
+        "read_confluence_page",
+        "list_confluence_images",
+        "fetch_confluence_image",
     },
     "figma": {"browse_figma_files", "read_figma_file"},
     "memory": {"memory_search", "memory_store"},
     "github": {
-        "list_pull_requests", "get_pull_request",
-        "get_pr_diff", "read_pr_file",
+        "list_pull_requests",
+        "get_pull_request",
+        "get_pr_diff",
+        "read_pr_file",
     },
     "slack": {
-        "search_slack", "read_slack_thread", "resolve_slack_link",
-        "list_slack_channels", "fetch_slack_image", "fetch_slack_file",
+        "search_slack",
+        "read_slack_thread",
+        "resolve_slack_link",
+        "list_slack_channels",
+        "fetch_slack_image",
+        "fetch_slack_file",
     },
     "changelog": {"fetch_changelog_pr_diff"},
     "jam": {
-        "get_jam_details", "get_jam_console_logs", "get_jam_network_requests",
-        "get_jam_screenshot", "get_jam_user_events", "get_jam_video_transcript",
+        "get_jam_details",
+        "get_jam_console_logs",
+        "get_jam_network_requests",
+        "get_jam_screenshot",
+        "get_jam_user_events",
+        "get_jam_video_transcript",
         "analyze_jam_video",
     },
     "grafana": {
-        "query_grafana_logs", "search_grafana_dashboards",
+        "query_grafana_logs",
+        "search_grafana_dashboards",
     },
     "lucid": {
-        "search_lucid_documents", "get_lucid_document",
-        "get_lucid_document_pages", "export_lucid_diagram",
+        "search_lucid_documents",
+        "get_lucid_document",
+        "get_lucid_document_pages",
+        "export_lucid_diagram",
     },
     "worktree": {"create_worktree", "commit_and_pr"},
 }
@@ -153,7 +169,7 @@ _TOOL_SCHEMAS: dict[str, dict] = {
     ),
     # Grafana tools
     "query_grafana_logs": _schema(
-        ("query", "string", "LogQL query string, e.g. '{app=\"zeus\"} |= \"error\"'."),
+        ("query", "string", 'LogQL query string, e.g. \'{app="zeus"} |= "error"\'.'),
         required=["query"],
     ),
     "search_grafana_dashboards": _schema(
@@ -280,6 +296,7 @@ def _validate_tool_args(tool_name: str, tool_args: dict) -> str | None:
 
 
 # ── Catalog builder ─────────────────────────────────────────────────
+
 
 def build_tool_catalog(active: set[str] | None = None) -> str:
     """Build a compact text catalog of available tools for the system prompt.

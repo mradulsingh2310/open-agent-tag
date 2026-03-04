@@ -109,8 +109,12 @@ class TestToolLimitsConfig:
 
     def test_expected_tools_have_limits(self):
         expected = [
-            "search_code", "read_file", "read_confluence_page",
-            "get_pr_diff", "search_slack", "query_grafana_logs",
+            "search_code",
+            "read_file",
+            "read_confluence_page",
+            "get_pr_diff",
+            "search_slack",
+            "query_grafana_logs",
         ]
         for name in expected:
             assert name in TOOL_LIMITS, f"{name} missing from TOOL_LIMITS"

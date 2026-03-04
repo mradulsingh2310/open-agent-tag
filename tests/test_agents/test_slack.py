@@ -64,9 +64,9 @@ class TestShouldHandleDM:
 
 class TestFormatToolStatus:
     def test_search_code_with_repo(self):
-        assert _format_tool_status(
-            "search_code", {"pattern": "auth", "repo": "backend"}
-        ) == ("Searching for 'auth' in backend...")
+        assert _format_tool_status("search_code", {"pattern": "auth", "repo": "backend"}) == (
+            "Searching for 'auth' in backend..."
+        )
 
     def test_search_code_without_repo(self):
         assert _format_tool_status("search_code", {"pattern": "auth"}) == (
@@ -74,9 +74,9 @@ class TestFormatToolStatus:
         )
 
     def test_read_file(self):
-        assert _format_tool_status(
-            "read_file", {"repo": "api", "path": "src/main.py"}
-        ) == ("Reading api/src/main.py...")
+        assert _format_tool_status("read_file", {"repo": "api", "path": "src/main.py"}) == (
+            "Reading api/src/main.py..."
+        )
 
     def test_search_confluence(self):
         assert _format_tool_status("search_confluence", {"query": "onboarding"}) == (
@@ -93,10 +93,13 @@ class TestFormatToolStatus:
 
     def test_call_tool_unwrap(self):
         """call_tool should be unwrapped to show the inner tool name."""
-        assert _format_tool_status(
-            "mcp__strike__call_tool",
-            {"tool_name": "search_code", "arguments": {"pattern": "auth", "repo": "backend"}},
-        ) == "Searching for 'auth' in backend..."
+        assert (
+            _format_tool_status(
+                "mcp__strike__call_tool",
+                {"tool_name": "search_code", "arguments": {"pattern": "auth", "repo": "backend"}},
+            )
+            == "Searching for 'auth' in backend..."
+        )
 
 
 def _make_ctx(sdk_manager=None, mcp_server=None):
@@ -162,6 +165,7 @@ class TestHandleQuery:
         )
 
         import asyncio
+
         await asyncio.sleep(0)
         mock_run_loop.assert_called_once()
 
@@ -191,6 +195,7 @@ class TestHandleQuery:
         )
 
         import asyncio
+
         await asyncio.sleep(0)
         mock_run_loop.assert_called_once()
         call_kwargs = mock_run_loop.call_args.kwargs

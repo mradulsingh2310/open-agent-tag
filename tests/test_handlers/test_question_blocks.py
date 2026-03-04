@@ -49,7 +49,6 @@ PRIVATE_META = {"thread_ts": "123.456", "channel": "C123", "message_ts": "789.01
 
 
 class TestBuildQuestionPreviewBlocks:
-
     def test_returns_list(self):
         result = build_question_preview_blocks(SINGLE_QUESTION, "123.456")
         assert isinstance(result, list)
@@ -92,7 +91,6 @@ class TestBuildQuestionPreviewBlocks:
 
 
 class TestBuildQuestionModal:
-
     def test_returns_modal_type(self):
         modal = build_question_modal(SINGLE_QUESTION, PRIVATE_META)
         assert modal["type"] == "modal"
@@ -116,7 +114,8 @@ class TestBuildQuestionModal:
     def test_radio_buttons_for_single_select(self):
         modal = build_question_modal(SINGLE_QUESTION, PRIVATE_META)
         input_blocks = [
-            b for b in modal["blocks"]
+            b
+            for b in modal["blocks"]
             if b["type"] == "input" and b.get("block_id", "").startswith("question_block_")
         ]
         assert len(input_blocks) == 1
@@ -127,7 +126,8 @@ class TestBuildQuestionModal:
     def test_checkboxes_for_multi_select(self):
         modal = build_question_modal(MULTI_QUESTION, PRIVATE_META)
         input_blocks = [
-            b for b in modal["blocks"]
+            b
+            for b in modal["blocks"]
             if b["type"] == "input" and b.get("block_id", "").startswith("question_block_")
         ]
         element = input_blocks[0]["element"]
@@ -136,7 +136,8 @@ class TestBuildQuestionModal:
     def test_mrkdwn_option_text(self):
         modal = build_question_modal(SINGLE_QUESTION, PRIVATE_META)
         input_blocks = [
-            b for b in modal["blocks"]
+            b
+            for b in modal["blocks"]
             if b["type"] == "input" and b.get("block_id", "").startswith("question_block_")
         ]
         option = input_blocks[0]["element"]["options"][0]
@@ -146,7 +147,8 @@ class TestBuildQuestionModal:
     def test_option_descriptions_mrkdwn(self):
         modal = build_question_modal(SINGLE_QUESTION, PRIVATE_META)
         input_blocks = [
-            b for b in modal["blocks"]
+            b
+            for b in modal["blocks"]
             if b["type"] == "input" and b.get("block_id", "").startswith("question_block_")
         ]
         option = input_blocks[0]["element"]["options"][0]
@@ -156,7 +158,8 @@ class TestBuildQuestionModal:
     def test_other_option_appended(self):
         modal = build_question_modal(SINGLE_QUESTION, PRIVATE_META)
         input_blocks = [
-            b for b in modal["blocks"]
+            b
+            for b in modal["blocks"]
             if b["type"] == "input" and b.get("block_id", "").startswith("question_block_")
         ]
         options = input_blocks[0]["element"]["options"]
@@ -165,7 +168,8 @@ class TestBuildQuestionModal:
     def test_custom_text_input_present(self):
         modal = build_question_modal(SINGLE_QUESTION, PRIVATE_META)
         other_inputs = [
-            b for b in modal["blocks"]
+            b
+            for b in modal["blocks"]
             if b["type"] == "input" and b.get("block_id", "").startswith("question_other_block_")
         ]
         assert len(other_inputs) == 1
@@ -206,7 +210,6 @@ class TestBuildQuestionModal:
 
 
 class TestBuildAnsweredBlocks:
-
     def test_returns_list(self):
         result = build_answered_blocks(SINGLE_QUESTION, {"0": "PostgreSQL"})
         assert isinstance(result, list)
@@ -218,9 +221,7 @@ class TestBuildAnsweredBlocks:
         assert ":white_check_mark:" in text
 
     def test_multi_answer_joined(self):
-        result = build_answered_blocks(
-            MULTI_QUESTION, {"0": ["Auth", "Caching"]}
-        )
+        result = build_answered_blocks(MULTI_QUESTION, {"0": ["Auth", "Caching"]})
         text = result[0]["text"]["text"]
         assert "Auth, Caching" in text
 

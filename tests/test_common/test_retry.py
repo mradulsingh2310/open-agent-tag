@@ -209,5 +209,5 @@ async def test_async_backoff_delays():
             await always_fail()
 
     assert mock_sleep.await_count == 2
-    mock_sleep.assert_any_await(1.0)   # 2^0
-    mock_sleep.assert_any_await(2.0)   # 2^1
+    mock_sleep.assert_any_await(1.0)  # 2^0
+    mock_sleep.assert_any_await(2.0)  # 2^1

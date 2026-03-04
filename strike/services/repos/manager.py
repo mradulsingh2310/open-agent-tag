@@ -17,9 +17,7 @@ MAX_FILE_LINES = 500
 
 
 class RepoManager:
-    def __init__(
-        self, repos: list[RepoConfig], repos_dir: Path, github_token: str = ""
-    ) -> None:
+    def __init__(self, repos: list[RepoConfig], repos_dir: Path, github_token: str = "") -> None:
         self._repos = {r.name: r for r in repos}
         self._repos_dir = repos_dir
         self._github_token = github_token

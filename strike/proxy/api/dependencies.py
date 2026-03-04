@@ -25,10 +25,7 @@ def get_provider() -> BaseProvider:
         settings = get_settings()
 
         if settings.provider_type == "nvidia_nim":
-            if (
-                not settings.nvidia_nim_api_key
-                or not settings.nvidia_nim_api_key.strip()
-            ):
+            if not settings.nvidia_nim_api_key or not settings.nvidia_nim_api_key.strip():
                 raise HTTPException(
                     status_code=503,
                     detail=(
@@ -51,8 +48,7 @@ def get_provider() -> BaseProvider:
             logger.info("Provider initialized: %s", settings.provider_type)
         else:
             raise ValueError(
-                f"Unsupported provider_type: '{settings.provider_type}'. "
-                f"Supported: 'nvidia_nim'"
+                f"Unsupported provider_type: '{settings.provider_type}'. Supported: 'nvidia_nim'"
             )
     return _provider
 

@@ -18,9 +18,12 @@ class ConfluenceClientBase:
 
     def __init__(self, config: Settings) -> None:
         self._base_url = config.confluence_base_url.rstrip("/")
-        self._auth_header = "Basic " + b64encode(
-            f"{config.confluence_email}:{config.confluence_api_token}".encode()
-        ).decode()
+        self._auth_header = (
+            "Basic "
+            + b64encode(
+                f"{config.confluence_email}:{config.confluence_api_token}".encode()
+            ).decode()
+        )
         self._session: aiohttp.ClientSession | None = None
         self._verified = False
 

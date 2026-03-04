@@ -36,9 +36,7 @@ class TestFetchThreadContextForReply:
             ]
         }
 
-        result = await _fetch_thread_context_for_reply(
-            mock_client, "C123", "1.0", "1.0", limit=10
-        )
+        result = await _fetch_thread_context_for_reply(mock_client, "C123", "1.0", "1.0", limit=10)
 
         assert result is None
         mock_client.conversations_replies.assert_called_once_with(
@@ -55,9 +53,7 @@ class TestFetchThreadContextForReply:
             ]
         }
 
-        result = await _fetch_thread_context_for_reply(
-            mock_client, "C123", "1.0", "2.0", limit=10
-        )
+        result = await _fetch_thread_context_for_reply(mock_client, "C123", "1.0", "2.0", limit=10)
 
         assert result == "<@U1>: Parent message"
 
@@ -73,9 +69,7 @@ class TestFetchThreadContextForReply:
             ]
         }
 
-        result = await _fetch_thread_context_for_reply(
-            mock_client, "C123", "1.0", "4.0", limit=10
-        )
+        result = await _fetch_thread_context_for_reply(mock_client, "C123", "1.0", "4.0", limit=10)
 
         expected = "<@U1>: Message 1\n\n<@U2>: Message 2\n\n<@U1>: Message 3"
         assert result == expected
@@ -93,9 +87,7 @@ class TestFetchThreadContextForReply:
             ]
         }
 
-        result = await _fetch_thread_context_for_reply(
-            mock_client, "C123", "1.0", "5.0", limit=2
-        )
+        result = await _fetch_thread_context_for_reply(mock_client, "C123", "1.0", "5.0", limit=2)
 
         # Should only get last 2 messages before current
         expected = "<@U1>: Recent 1\n\n<@U2>: Recent 2"
@@ -113,9 +105,7 @@ class TestFetchThreadContextForReply:
             ]
         }
 
-        result = await _fetch_thread_context_for_reply(
-            mock_client, "C123", "1.0", "4.0", limit=10
-        )
+        result = await _fetch_thread_context_for_reply(mock_client, "C123", "1.0", "4.0", limit=10)
 
         expected = "<@U1>: Valid message"
         assert result == expected
@@ -132,9 +122,7 @@ class TestFetchThreadContextForReply:
             ]
         }
 
-        result = await _fetch_thread_context_for_reply(
-            mock_client, "C123", "1.0", "4.0", limit=10
-        )
+        result = await _fetch_thread_context_for_reply(mock_client, "C123", "1.0", "4.0", limit=10)
 
         expected = "<@U1>: User question\n\n<@U1234BOT>: Plan content"
         assert result == expected
@@ -145,14 +133,16 @@ class TestFetchThreadContextForReply:
         mock_client.conversations_replies.return_value = {
             "messages": [
                 {"ts": "1.0", "text": "https://jam.dev/s/abc123", "user": "U1"},
-                {"ts": "2.0", "text": ":mag: Bug detected via Jam.dev — investigating...", "bot_id": "B1"},
+                {
+                    "ts": "2.0",
+                    "text": ":mag: Bug detected via Jam.dev — investigating...",
+                    "bot_id": "B1",
+                },
                 {"ts": "3.0", "text": "Current reply", "user": "U1"},
             ]
         }
 
-        result = await _fetch_thread_context_for_reply(
-            mock_client, "C123", "1.0", "3.0", limit=10
-        )
+        result = await _fetch_thread_context_for_reply(mock_client, "C123", "1.0", "3.0", limit=10)
 
         expected = "<@U1>: https://jam.dev/s/abc123"
         assert result == expected
@@ -167,9 +157,7 @@ class TestFetchThreadContextForReply:
             ]
         }
 
-        result = await _fetch_thread_context_for_reply(
-            mock_client, "C123", "1.0", "2.0", limit=10
-        )
+        result = await _fetch_thread_context_for_reply(mock_client, "C123", "1.0", "2.0", limit=10)
 
         assert result == "unknown: Message from unknown"
 
@@ -184,7 +172,11 @@ class TestFetchThreadContextForReply:
         }
 
         result = await _fetch_thread_context_for_reply(
-            mock_client, "C123", "1.0", "999.0", limit=10  # 999.0 not in messages
+            mock_client,
+            "C123",
+            "1.0",
+            "999.0",
+            limit=10,  # 999.0 not in messages
         )
 
         assert result is None
@@ -194,9 +186,7 @@ class TestFetchThreadContextForReply:
         """Return None when API call fails."""
         mock_client.conversations_replies.side_effect = Exception("API Error")
 
-        result = await _fetch_thread_context_for_reply(
-            mock_client, "C123", "1.0", "2.0", limit=10
-        )
+        result = await _fetch_thread_context_for_reply(mock_client, "C123", "1.0", "2.0", limit=10)
 
         assert result is None
 
@@ -205,9 +195,7 @@ class TestFetchThreadContextForReply:
         """Return None when thread has no messages."""
         mock_client.conversations_replies.return_value = {"messages": []}
 
-        result = await _fetch_thread_context_for_reply(
-            mock_client, "C123", "1.0", "2.0", limit=10
-        )
+        result = await _fetch_thread_context_for_reply(mock_client, "C123", "1.0", "2.0", limit=10)
 
         assert result is None
 
@@ -242,9 +230,7 @@ class TestHandleQueryWithThreadContext:
 
     @pytest.mark.asyncio
     @patch("strike.handlers.slack_events._run_session_loop", new_callable=AsyncMock)
-    async def test_parent_message_no_context_fetched(
-        self, mock_run_loop, mock_deps
-    ):
+    async def test_parent_message_no_context_fetched(self, mock_run_loop, mock_deps):
         """When ts == thread_ts (parent message), don't fetch context."""
         say, client, ctx = mock_deps
 
@@ -261,6 +247,7 @@ class TestHandleQueryWithThreadContext:
         client.conversations_replies.assert_not_called()
 
         import asyncio
+
         await asyncio.sleep(0)
         mock_run_loop.assert_called_once()
         call_kwargs = mock_run_loop.call_args.kwargs
@@ -268,9 +255,7 @@ class TestHandleQueryWithThreadContext:
 
     @pytest.mark.asyncio
     @patch("strike.handlers.slack_events._run_session_loop", new_callable=AsyncMock)
-    async def test_reply_fetches_and_includes_context(
-        self, mock_run_loop, mock_deps
-    ):
+    async def test_reply_fetches_and_includes_context(self, mock_run_loop, mock_deps):
         """When ts != thread_ts (reply), fetch context and prepend to query."""
         say, client, ctx = mock_deps
 
@@ -291,11 +276,10 @@ class TestHandleQueryWithThreadContext:
             ctx=ctx,
         )
 
-        client.conversations_replies.assert_called_once_with(
-            channel="C123", ts="1.0", limit=100
-        )
+        client.conversations_replies.assert_called_once_with(channel="C123", ts="1.0", limit=100)
 
         import asyncio
+
         await asyncio.sleep(0)
         mock_run_loop.assert_called_once()
 
@@ -306,9 +290,7 @@ class TestHandleQueryWithThreadContext:
 
     @pytest.mark.asyncio
     @patch("strike.handlers.slack_events._run_session_loop", new_callable=AsyncMock)
-    async def test_reply_with_jam_url_gets_combined_context(
-        self, mock_run_loop, mock_deps
-    ):
+    async def test_reply_with_jam_url_gets_combined_context(self, mock_run_loop, mock_deps):
         """Thread context + Jam URL auto-upgrade should both work together."""
         say, client, ctx = mock_deps
 
@@ -330,6 +312,7 @@ class TestHandleQueryWithThreadContext:
         )
 
         import asyncio
+
         await asyncio.sleep(0)
         mock_run_loop.assert_called_once()
 
@@ -340,9 +323,7 @@ class TestHandleQueryWithThreadContext:
 
     @pytest.mark.asyncio
     @patch("strike.handlers.slack_events._run_session_loop", new_callable=AsyncMock)
-    async def test_context_fetch_failure_graceful(
-        self, mock_run_loop, mock_deps
-    ):
+    async def test_context_fetch_failure_graceful(self, mock_run_loop, mock_deps):
         """If context fetch fails, query should proceed without context."""
         say, client, ctx = mock_deps
 
@@ -359,6 +340,7 @@ class TestHandleQueryWithThreadContext:
         )
 
         import asyncio
+
         await asyncio.sleep(0)
         mock_run_loop.assert_called_once()
 
@@ -391,9 +373,7 @@ class TestHandleEditWithThreadContext:
 
     @pytest.mark.asyncio
     @patch("strike.handlers.slack_events.get_session_manager")
-    async def test_edit_in_thread_fetches_context(
-        self, mock_session_mgr, mock_deps
-    ):
+    async def test_edit_in_thread_fetches_context(self, mock_session_mgr, mock_deps):
         """When editing a message in a thread, fetch context."""
         client, ctx = mock_deps
 
@@ -435,9 +415,7 @@ class TestHandleEditWithThreadContext:
 
     @pytest.mark.asyncio
     @patch("strike.handlers.slack_events.get_session_manager")
-    async def test_edit_parent_message_no_context(
-        self, mock_session_mgr, mock_deps
-    ):
+    async def test_edit_parent_message_no_context(self, mock_session_mgr, mock_deps):
         """When editing parent message (ts == thread_ts), don't fetch context."""
         client, ctx = mock_deps
 
@@ -480,15 +458,10 @@ class TestThreadContextEdgeCases:
         client = AsyncMock()
 
         # Create 20 messages
-        messages = [
-            {"ts": f"{i}.0", "text": f"Message {i}", "user": "U1"}
-            for i in range(1, 21)
-        ]
+        messages = [{"ts": f"{i}.0", "text": f"Message {i}", "user": "U1"} for i in range(1, 21)]
         client.conversations_replies.return_value = {"messages": messages}
 
-        result = await _fetch_thread_context_for_reply(
-            client, "C123", "1.0", "20.0", limit=5
-        )
+        result = await _fetch_thread_context_for_reply(client, "C123", "1.0", "20.0", limit=5)
 
         # Should only get last 5 before current (messages 15-19)
         lines = result.split("\n\n")
@@ -509,8 +482,6 @@ class TestThreadContextEdgeCases:
             ]
         }
 
-        result = await _fetch_thread_context_for_reply(
-            client, "C123", "1.0", "4.0", limit=10
-        )
+        result = await _fetch_thread_context_for_reply(client, "C123", "1.0", "4.0", limit=10)
 
         assert result is None

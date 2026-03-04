@@ -14,9 +14,7 @@ log = logging.getLogger("strike.slack_context.links")
 
 # Matches: https://workspace.slack.com/archives/C01234/p1234567890123456
 # Also with optional query params like ?thread_ts=...
-PERMALINK_RE = re.compile(
-    r"https://[^/]+\.slack\.com/archives/([A-Z0-9]+)/p(\d{10})(\d{6})"
-)
+PERMALINK_RE = re.compile(r"https://[^/]+\.slack\.com/archives/([A-Z0-9]+)/p(\d{10})(\d{6})")
 
 
 def parse_permalink(url: str) -> tuple[str, str, str | None]:

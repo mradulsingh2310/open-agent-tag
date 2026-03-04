@@ -85,9 +85,7 @@ class SlackThreadsMixin:
 
         # Append image indicators
         if image_files:
-            img_lines = "\n".join(
-                f"[Image: {f['name']} (file_id: {f['id']})]" for f in image_files
-            )
+            img_lines = "\n".join(f"[Image: {f['name']} (file_id: {f['id']})]" for f in image_files)
             result += f"\n\nImages in thread:\n{img_lines}"
 
         return result
@@ -116,7 +114,7 @@ class SlackThreadsMixin:
         focus = ""
         if user_query:
             focus = (
-                f"\n\nThe user is asking: \"{user_query}\"\n"
+                f'\n\nThe user is asking: "{user_query}"\n'
                 "Focus the summary on information relevant to this question."
             )
 
@@ -163,8 +161,10 @@ def _extract_image_files(msg: dict) -> list[dict]:
     for f in msg.get("files", []):
         mimetype = f.get("mimetype", "")
         if mimetype.startswith("image/"):
-            results.append({
-                "id": f.get("id", ""),
-                "name": f.get("name", f.get("id", "unknown")),
-            })
+            results.append(
+                {
+                    "id": f.get("id", ""),
+                    "name": f.get("name", f.get("id", "unknown")),
+                }
+            )
     return results

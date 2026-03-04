@@ -42,9 +42,7 @@ class TestTeamAuthInitialize:
                 ]
             }
         )
-        client.usergroups_users_list = AsyncMock(
-            return_value={"users": ["U001", "U002", "U003"]}
-        )
+        client.usergroups_users_list = AsyncMock(return_value={"users": ["U001", "U002", "U003"]})
 
         auth = TeamAuth(client=client, usergroup_name="dept-engineering")
         result = await auth.initialize()
@@ -87,9 +85,7 @@ class TestTeamAuthIsMember:
         client.usergroups_list = AsyncMock(
             return_value={"usergroups": [{"id": "S123", "handle": "dept-engineering"}]}
         )
-        client.usergroups_users_list = AsyncMock(
-            return_value={"users": ["U001", "U002"]}
-        )
+        client.usergroups_users_list = AsyncMock(return_value={"users": ["U001", "U002"]})
 
         auth = TeamAuth(client=client, usergroup_name="dept-engineering")
         await auth.initialize()
@@ -103,9 +99,7 @@ class TestTeamAuthIsMember:
         client.usergroups_list = AsyncMock(
             return_value={"usergroups": [{"id": "S123", "handle": "dept-engineering"}]}
         )
-        client.usergroups_users_list = AsyncMock(
-            return_value={"users": ["U001", "U002"]}
-        )
+        client.usergroups_users_list = AsyncMock(return_value={"users": ["U001", "U002"]})
 
         auth = TeamAuth(client=client, usergroup_name="dept-engineering")
         await auth.initialize()
@@ -163,9 +157,7 @@ class TestTeamAuthProperties:
         client.usergroups_list = AsyncMock(
             return_value={"usergroups": [{"id": "S123", "handle": "dept-engineering"}]}
         )
-        client.usergroups_users_list = AsyncMock(
-            return_value={"users": ["U001", "U002", "U003"]}
-        )
+        client.usergroups_users_list = AsyncMock(return_value={"users": ["U001", "U002", "U003"]})
 
         auth = TeamAuth(client=client, usergroup_name="dept-engineering")
         await auth.initialize()

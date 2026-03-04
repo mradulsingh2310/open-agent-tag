@@ -97,9 +97,7 @@ def get_token_count(
 
     if tools:
         for tool in tools:
-            tool_str = (
-                tool.name + (tool.description or "") + json.dumps(tool.input_schema)
-            )
+            tool_str = tool.name + (tool.description or "") + json.dumps(tool.input_schema)
             total_tokens += len(ENCODER.encode(tool_str))
 
     total_tokens += len(messages) * 4

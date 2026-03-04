@@ -14,9 +14,7 @@ log = logging.getLogger("strike.retry")
 class RateLimitError(Exception):
     """Raised when an HTTP 429 is received. Carries the server's retry-after hint."""
 
-    def __init__(
-        self, message: str = "Rate limited", retry_after: float | None = None
-    ) -> None:
+    def __init__(self, message: str = "Rate limited", retry_after: float | None = None) -> None:
         super().__init__(message)
         self.retry_after = retry_after
 

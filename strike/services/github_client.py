@@ -45,9 +45,7 @@ class GitHubClient:
             try:
                 self._repo_map[r.name] = parse_github_url(r.url)
             except ValueError:
-                log.warning(
-                    "Skipping repo %s — cannot parse GitHub URL: %s", r.name, r.url
-                )
+                log.warning("Skipping repo %s — cannot parse GitHub URL: %s", r.name, r.url)
         self._session: aiohttp.ClientSession | None = None
 
     async def _get_session(self) -> aiohttp.ClientSession:
@@ -74,9 +72,7 @@ class GitHubClient:
             for owner, slug in self._repo_map.values():
                 if f"{owner}/{slug}" == repo_name:
                     return owner, slug
-        raise KeyError(
-            f"Unknown repo '{repo_name}'. Known repos: {', '.join(self._repo_map)}"
-        )
+        raise KeyError(f"Unknown repo '{repo_name}'. Known repos: {', '.join(self._repo_map)}")
 
     # ── API helpers ────────────────────────────────────────────────────
 
@@ -130,8 +126,7 @@ class GitHubClient:
             prs = [
                 p
                 for p in all_prs
-                if kw in (p.get("title") or "").lower()
-                or kw in (p.get("body") or "").lower()
+                if kw in (p.get("title") or "").lower() or kw in (p.get("body") or "").lower()
             ]
             log.info(
                 "Keyword filter '%s' narrowed %d PRs to %d",
@@ -143,9 +138,7 @@ class GitHubClient:
         if not prs:
             if keyword and all_prs:
                 # Tell the agent there ARE open PRs, just not matching this keyword
-                titles = "\n".join(
-                    f"  • PR #{p['number']}: {p['title']}" for p in all_prs[:10]
-                )
+                titles = "\n".join(f"  • PR #{p['number']}: {p['title']}" for p in all_prs[:10])
                 return (
                     f"No open PRs matching '{keyword}' in {repo}, "
                     f"but there are {len(all_prs)} open PRs. "
@@ -167,9 +160,7 @@ class GitHubClient:
     async def get_pr(self, repo: str, pr_number: int) -> str:
         """Get detailed info about a specific PR."""
         owner, slug = self._resolve(repo)
-        status, data, headers = await self._api_get(
-            f"/repos/{owner}/{slug}/pulls/{pr_number}"
-        )
+        status, data, headers = await self._api_get(f"/repos/{owner}/{slug}/pulls/{pr_number}")
         if status != 200:
             return self._format_error(status, data, headers)
 
@@ -187,9 +178,7 @@ class GitHubClient:
             f"*Description:*\n{body}"
         )
 
-    async def get_pr_diff(
-        self, repo: str, pr_number: int, path_filter: str | None = None
-    ) -> str:
+    async def get_pr_diff(self, repo: str, pr_number: int, path_filter: str | None = None) -> str:
         """Get the file-level diff for a PR."""
         owner, slug = self._resolve(repo)
         status, data, headers = await self._api_get(
@@ -234,9 +223,7 @@ class GitHubClient:
         owner, slug = self._resolve(repo)
 
         # First get the PR to find the head SHA
-        status, pr_data, headers = await self._api_get(
-            f"/repos/{owner}/{slug}/pulls/{pr_number}"
-        )
+        status, pr_data, headers = await self._api_get(f"/repos/{owner}/{slug}/pulls/{pr_number}")
         if status != 200:
             return self._format_error(status, pr_data, headers)
 
@@ -264,9 +251,8 @@ class GitHubClient:
             truncated = False
 
         numbered = [f"{i + 1:>4} | {line}" for i, line in enumerate(file_lines)]
-        result = (
-            f"File: {path} (from PR #{pr_number}, ref {head_sha[:8]})\n\n"
-            + "\n".join(numbered)
+        result = f"File: {path} (from PR #{pr_number}, ref {head_sha[:8]})\n\n" + "\n".join(
+            numbered
         )
         if truncated:
             result += f"\n\n... (truncated at {MAX_FILE_LINES} lines)"
@@ -332,10 +318,7 @@ class GitHubClient:
         batch_size = 10
         for i in range(0, len(shas), batch_size):
             batch = shas[i : i + batch_size]
-            tasks = [
-                self._api_get(f"/repos/{owner}/{slug}/commits/{sha}/pulls")
-                for sha in batch
-            ]
+            tasks = [self._api_get(f"/repos/{owner}/{slug}/commits/{sha}/pulls") for sha in batch]
             results = await asyncio.gather(*tasks)
             for status, data, headers in results:
                 if status != 200 or not isinstance(data, list):
@@ -361,9 +344,7 @@ class GitHubClient:
             return []
         return data
 
-    async def get_file_content_at_ref(
-        self, repo: str, path: str, ref: str
-    ) -> str | None:
+    async def get_file_content_at_ref(self, repo: str, path: str, ref: str) -> str | None:
         """Read a file's content at a specific ref (tag/SHA). Returns decoded text or None."""
         owner, slug = self._resolve(repo)
         status, data, headers = await self._api_get(

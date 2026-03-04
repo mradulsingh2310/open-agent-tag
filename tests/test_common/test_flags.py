@@ -287,9 +287,7 @@ class TestMultipleFlags:
     """Tests for multiple flag combinations."""
 
     def test_all_value_flags(self):
-        flags = parse_message_flags(
-            "--model opus --repo zeus --branch main --pr 999 query"
-        )
+        flags = parse_message_flags("--model opus --repo zeus --branch main --pr 999 query")
         assert flags.model == "opus"
         assert flags.repo == "zeus"
         assert flags.branch == "main"
@@ -320,9 +318,7 @@ class TestMultipleFlags:
         assert flags.raw_query == "help me"
 
     def test_flags_scattered_throughout(self):
-        flags = parse_message_flags(
-            "--plan implement --repo zeus auth for --model haiku"
-        )
+        flags = parse_message_flags("--plan implement --repo zeus auth for --model haiku")
         assert flags.plan_mode is True
         assert flags.repo == "zeus"
         assert flags.model == "haiku"

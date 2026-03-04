@@ -39,9 +39,7 @@ class HeuristicToolParser:
 
         # Regex patterns
         self.func_start_pattern = re.compile(r"●\s*<function=([^>]+)>")
-        self.param_pattern = re.compile(
-            r"<parameter=([^>]+)>(.*?)(?:</parameter>|$)", re.DOTALL
-        )
+        self.param_pattern = re.compile(r"<parameter=([^>]+)>(.*?)(?:</parameter>|$)", re.DOTALL)
 
     def _strip_control_tokens(self, text: str) -> str:
         # Remove complete sentinel tokens. If a token is split across chunks it
@@ -212,9 +210,7 @@ class HeuristicToolParser:
         if self.state == ParserState.PARSING_PARAMETERS:
             # Try to extract any partial parameters remaining in buffer
             # Even without </parameter>
-            partial_matches = re.finditer(
-                r"<parameter=([^>]+)>(.*)$", self.buffer, re.DOTALL
-            )
+            partial_matches = re.finditer(r"<parameter=([^>]+)>(.*)$", self.buffer, re.DOTALL)
             for m in partial_matches:
                 key = m.group(1).strip()
                 val = m.group(2).strip()

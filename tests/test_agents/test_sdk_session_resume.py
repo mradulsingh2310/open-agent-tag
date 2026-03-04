@@ -50,9 +50,7 @@ class TestResumeFromDB:
             captured_options.append(opts)
             return opts
 
-        with patch(
-            "strike.agents.sdk_session.ClaudeSDKClient", return_value=mock_client
-        ):
+        with patch("strike.agents.sdk_session.ClaudeSDKClient", return_value=mock_client):
             session = await manager.get_or_create(
                 "thread_resume",
                 MessageFlags(),
@@ -81,9 +79,7 @@ class TestResumeFromDB:
             captured_options.append(opts)
             return opts
 
-        with patch(
-            "strike.agents.sdk_session.ClaudeSDKClient", return_value=mock_client
-        ):
+        with patch("strike.agents.sdk_session.ClaudeSDKClient", return_value=mock_client):
             session = await manager.get_or_create(
                 "thread_fresh",
                 MessageFlags(),
@@ -107,9 +103,7 @@ class TestResumeFromDB:
         manager = SDKSessionManager(session_store=store)
         mock_client = _make_mock_client()
 
-        with patch(
-            "strike.agents.sdk_session.ClaudeSDKClient", return_value=mock_client
-        ):
+        with patch("strike.agents.sdk_session.ClaudeSDKClient", return_value=mock_client):
             session1 = await manager.get_or_create(
                 "thread_hit",
                 MessageFlags(),
@@ -140,9 +134,7 @@ class TestResumeFromDB:
             captured_options.append(opts)
             return opts
 
-        with patch(
-            "strike.agents.sdk_session.ClaudeSDKClient", return_value=mock_client
-        ):
+        with patch("strike.agents.sdk_session.ClaudeSDKClient", return_value=mock_client):
             await manager.get_or_create(
                 "thread_nostore",
                 MessageFlags(),
@@ -245,9 +237,7 @@ class TestEvictDead:
         manager = SDKSessionManager()
         mock_client = _make_mock_client()
 
-        with patch(
-            "strike.agents.sdk_session.ClaudeSDKClient", return_value=mock_client
-        ):
+        with patch("strike.agents.sdk_session.ClaudeSDKClient", return_value=mock_client):
             await manager.get_or_create(
                 "thread_dead",
                 MessageFlags(),

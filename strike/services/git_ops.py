@@ -75,9 +75,7 @@ class GitOpsService:
 
     async def get_branch_name(self, worktree_path: str) -> str:
         """Return the current branch name of the worktree."""
-        return await self._git(
-            "rev-parse", "--abbrev-ref", "HEAD", cwd=worktree_path
-        )
+        return await self._git("rev-parse", "--abbrev-ref", "HEAD", cwd=worktree_path)
 
     async def get_status(self, worktree_path: str) -> str:
         """Return `git status --porcelain` output. Empty string means clean."""
@@ -104,9 +102,7 @@ class GitOpsService:
         log.info("Committed %s in %s", sha[:8], worktree_path)
         return sha
 
-    async def push_branch(
-        self, worktree_path: str, *, force: bool = False
-    ) -> None:
+    async def push_branch(self, worktree_path: str, *, force: bool = False) -> None:
         """Push the current branch to origin."""
         branch = await self.get_branch_name(worktree_path)
         args = ["push", "origin", branch]
@@ -132,10 +128,14 @@ class GitOpsService:
     ) -> str:
         """Create a pull request via `gh pr create`. Returns the PR URL."""
         args = [
-            "pr", "create",
-            "--title", title,
-            "--body", body,
-            "--base", base,
+            "pr",
+            "create",
+            "--title",
+            title,
+            "--body",
+            body,
+            "--base",
+            base,
         ]
         if draft:
             args.append("--draft")

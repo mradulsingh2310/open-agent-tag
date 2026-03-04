@@ -97,20 +97,20 @@ class JamMCPDebugger:
                 self._session_id = resp.headers.get("Mcp-Session-Id")
                 log.info("Extracted Mcp-Session-Id: %s", self._session_id)
 
-                self._history.append({
-                    "step": "initialize",
-                    "request_headers": headers,
-                    "request_payload": payload,
-                    "response_status": status,
-                    "response_headers": response_headers,
-                    "response_body": body[:5000],
-                    "session_id_extracted": self._session_id,
-                })
+                self._history.append(
+                    {
+                        "step": "initialize",
+                        "request_headers": headers,
+                        "request_payload": payload,
+                        "response_status": status,
+                        "response_headers": response_headers,
+                        "response_body": body[:5000],
+                        "session_id_extracted": self._session_id,
+                    }
+                )
 
                 if status != 200:
-                    raise RuntimeError(
-                        f"Initialize failed with status {status}: {body[:500]}"
-                    )
+                    raise RuntimeError(f"Initialize failed with status {status}: {body[:500]}")
 
                 if not self._session_id:
                     raise RuntimeError(
@@ -159,13 +159,15 @@ class JamMCPDebugger:
                 log.info("Response Status: %d", status)
                 log.info("Response Body: %s", body[:2000])
 
-                self._history.append({
-                    "step": "call_without_session",
-                    "request_headers": headers,
-                    "request_payload": payload,
-                    "response_status": status,
-                    "response_body": body[:5000],
-                })
+                self._history.append(
+                    {
+                        "step": "call_without_session",
+                        "request_headers": headers,
+                        "request_payload": payload,
+                        "response_status": status,
+                        "response_body": body[:5000],
+                    }
+                )
 
                 return self._history[-1]
 
@@ -196,8 +198,11 @@ class JamMCPDebugger:
             "Mcp-Session-Id": self._session_id,
         }
 
-        log.info("Request Headers (WITH session ID %s...): %s", 
-                 self._session_id[:20], json.dumps(headers, indent=2))
+        log.info(
+            "Request Headers (WITH session ID %s...): %s",
+            self._session_id[:20],
+            json.dumps(headers, indent=2),
+        )
         log.info("Request Payload: %s", json.dumps(payload, indent=2))
 
         async with aiohttp.ClientSession() as session:
@@ -219,13 +224,15 @@ class JamMCPDebugger:
                 except json.JSONDecodeError:
                     log.warning("Response body is not valid JSON")
 
-                self._history.append({
-                    "step": "call_with_session",
-                    "request_headers": headers,
-                    "request_payload": payload,
-                    "response_status": status,
-                    "response_body": body[:5000],
-                })
+                self._history.append(
+                    {
+                        "step": "call_with_session",
+                        "request_headers": headers,
+                        "request_payload": payload,
+                        "response_status": status,
+                        "response_body": body[:5000],
+                    }
+                )
 
                 return self._history[-1]
 
@@ -266,12 +273,13 @@ class TestJamMCPAuthFlow:
 
         result = await debugger._initialize()
 
-        assert result["response_status"] == 200, \
+        assert result["response_status"] == 200, (
             f"Initialize failed: {result['response_body'][:500]}"
-        assert result["session_id_extracted"] is not None, \
+        )
+        assert result["session_id_extracted"] is not None, (
             f"No Mcp-Session-Id in response headers: {result['response_headers']}"
-        assert len(result["session_id_extracted"]) > 0, \
-            "Mcp-Session-Id is empty"
+        )
+        assert len(result["session_id_extracted"]) > 0, "Mcp-Session-Id is empty"
 
         log.info("SUCCESS: Got session ID: %s...", result["session_id_extracted"][:20])
 
@@ -282,8 +290,7 @@ class TestJamMCPAuthFlow:
         await debugger._initialize()
 
         result = await debugger._call_tool_without_session(
-            "getJamDetails",
-            {"jamId": "test-jam-id"}
+            "getJamDetails", {"jamId": "test-jam-id"}
         )
 
         # This should fail with 400 or 401 and mention Mcp-Session-Id
@@ -291,8 +298,9 @@ class TestJamMCPAuthFlow:
         log.info("Body without session: %s", result["response_body"][:500])
 
         # We expect an error about missing session ID
-        assert result["response_status"] in [400, 401, 403, 500], \
+        assert result["response_status"] in [400, 401, 403, 500], (
             f"Expected auth error, got {result['response_status']}"
+        )
 
     @pytest.mark.asyncio
     async def test_03_call_with_session_succeeds(self, api_key: str, jam_id: str) -> None:
@@ -300,10 +308,7 @@ class TestJamMCPAuthFlow:
         debugger = JamMCPDebugger(api_key)
         await debugger._initialize()
 
-        result = await debugger._call_tool_with_session(
-            "getJamDetails",
-            {"jamId": jam_id}
-        )
+        result = await debugger._call_tool_with_session("getJamDetails", {"jamId": jam_id})
 
         status = result["response_status"]
         body = result["response_body"]
@@ -344,8 +349,9 @@ class TestJamMCPAuthFlow:
             assert len(result) > 0, "Empty result from JamClient"
 
             # Verify we got actual Jam data (JSON response with jamId)
-            assert "jamId" in result or "error" not in result.lower(), \
+            assert "jamId" in result or "error" not in result.lower(), (
                 f"Got error or invalid response: {result[:500]}"
+            )
 
         except RuntimeError as e:
             log.error("JamClient failed: %s", e)
@@ -398,7 +404,11 @@ class TestJamMCPAuthFlow:
                 ) as resp:
                     status = resp.status
                     body = await resp.text()
-                    log.info("  Status: %d - %s", status, "OK" if status == 200 else f"FAIL: {body[:200]}")
+                    log.info(
+                        "  Status: %d - %s",
+                        status,
+                        "OK" if status == 200 else f"FAIL: {body[:200]}",
+                    )
 
 
 class TestJamMCPEdgeCases:
@@ -427,8 +437,7 @@ class TestJamMCPEdgeCases:
         for i in range(3):
             log.info("Making call %d with same session...", i + 1)
             result = await debugger._call_tool_with_session(
-                "getJamDetails",
-                {"jamId": "e4841984-3b55-4d5f-9d03-55009fb1d018"}
+                "getJamDetails", {"jamId": "e4841984-3b55-4d5f-9d03-55009fb1d018"}
             )
             log.info("Call %d status: %d", i + 1, result["response_status"])
 
@@ -471,9 +480,11 @@ if __name__ == "__main__":
             print("SUMMARY")
             print("=" * 60)
             summary = debugger.get_summary()
-            print(f"API Key present: {summary['api_key_present']} (length: {summary['api_key_length']})")
+            print(
+                f"API Key present: {summary['api_key_present']} (length: {summary['api_key_length']})"
+            )
             print(f"Session ID present: {summary['session_id_present']}")
-            if summary['session_id']:
+            if summary["session_id"]:
                 print(f"Session ID: {summary['session_id']}")
 
         except Exception as e:

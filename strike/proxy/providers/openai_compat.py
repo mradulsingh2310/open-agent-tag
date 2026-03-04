@@ -27,7 +27,6 @@ logger = logging.getLogger(__name__)
 _DUMP_DIR = Path(os.getenv("STRIKE_PROXY_DUMP_DIR", "/tmp/strike_proxy_dumps"))
 
 
-
 class OpenAICompatibleProvider(BaseProvider):
     """Base class for providers using OpenAI-compatible chat completions API."""
 
@@ -86,9 +85,7 @@ class OpenAICompatibleProvider(BaseProvider):
                 tool_id = tc.get("id") or f"tool_{uuid.uuid4()}"
                 yield sse.start_tool_block(tc_index, tool_id, name)
                 sse.blocks.tool_started[tc_index] = True
-        elif not sse.blocks.tool_started.get(tc_index) and sse.blocks.tool_names.get(
-            tc_index
-        ):
+        elif not sse.blocks.tool_started.get(tc_index) and sse.blocks.tool_names.get(tc_index):
             tool_id = tc.get("id") or f"tool_{uuid.uuid4()}"
             name = sse.blocks.tool_names[tc_index]
             yield sse.start_tool_block(tc_index, tool_id, name)
@@ -124,9 +121,7 @@ class OpenAICompatibleProvider(BaseProvider):
         request_id: str | None = None,
     ) -> AsyncIterator[str]:
         """Stream response in Anthropic SSE format."""
-        async for event in self._stream_response_impl(
-            request, input_tokens, request_id
-        ):
+        async for event in self._stream_response_impl(request, input_tokens, request_id):
             yield event
 
     async def _stream_response_impl(
@@ -226,9 +221,7 @@ class OpenAICompatibleProvider(BaseProvider):
                                 yield event
                             yield sse.emit_thinking_delta(part.content)
                         else:
-                            filtered_text, detected_tools = heuristic_parser.feed(
-                                part.content
-                            )
+                            filtered_text, detected_tools = heuristic_parser.feed(part.content)
 
                             if filtered_text:
                                 for event in sse.ensure_text_block():
@@ -313,9 +306,7 @@ class OpenAICompatibleProvider(BaseProvider):
                 id=tool_use["id"],
                 name=tool_use["name"],
             )
-            if tool_use.get("name") == "Task" and isinstance(
-                tool_use.get("input"), dict
-            ):
+            if tool_use.get("name") == "Task" and isinstance(tool_use.get("input"), dict):
                 tool_use["input"]["run_in_background"] = False
             yield sse.content_block_delta(
                 block_idx,
@@ -324,11 +315,7 @@ class OpenAICompatibleProvider(BaseProvider):
             )
             yield sse.content_block_stop(block_idx)
 
-        if (
-            not error_occurred
-            and sse.blocks.text_index == -1
-            and not sse.blocks.tool_indices
-        ):
+        if not error_occurred and sse.blocks.text_index == -1 and not sse.blocks.tool_indices:
             for event in sse.ensure_text_block():
                 yield event
             yield sse.emit_text_delta(" ")

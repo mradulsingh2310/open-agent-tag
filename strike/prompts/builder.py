@@ -29,9 +29,7 @@ def build_system_prompt(config: Settings) -> str:
     Args:
         config: Application settings (repos, company name, etc.).
     """
-    repo_lines = "\n".join(
-        f"  - **{r.name}**: {r.description}" for r in config.repos
-    )
+    repo_lines = "\n".join(f"  - **{r.name}**: {r.description}" for r in config.repos)
 
     orchestrator_prompt = (_PROMPTS_DIR / "orchestrator_prompt.txt").read_text()
 

@@ -86,12 +86,8 @@ class ThinkTagParser:
                 potential_tag = self._buffer[last_bracket:]
                 tag_len = len(potential_tag)
                 # Check if could be partial <think> or </think>
-                if (
-                    tag_len < self.OPEN_TAG_LEN
-                    and self.OPEN_TAG.startswith(potential_tag)
-                ) or (
-                    tag_len < self.CLOSE_TAG_LEN
-                    and self.CLOSE_TAG.startswith(potential_tag)
+                if (tag_len < self.OPEN_TAG_LEN and self.OPEN_TAG.startswith(potential_tag)) or (
+                    tag_len < self.CLOSE_TAG_LEN and self.CLOSE_TAG.startswith(potential_tag)
                 ):
                     emit = self._buffer[:last_bracket]
                     self._buffer = self._buffer[last_bracket:]
@@ -122,10 +118,7 @@ class ThinkTagParser:
         if think_end == -1:
             # No closing tag - check for partial at end
             last_bracket = self._buffer.rfind("<")
-            if (
-                last_bracket != -1
-                and len(self._buffer) - last_bracket < self.CLOSE_TAG_LEN
-            ):
+            if last_bracket != -1 and len(self._buffer) - last_bracket < self.CLOSE_TAG_LEN:
                 # Check if the partial string could be the start of </think>
                 potential_tag = self._buffer[last_bracket:]
                 if self.CLOSE_TAG.startswith(potential_tag):
@@ -153,9 +146,7 @@ class ThinkTagParser:
     def flush(self) -> ContentChunk | None:
         """Flush any remaining buffered content."""
         if self._buffer:
-            chunk_type = (
-                ContentType.THINKING if self._in_think_tag else ContentType.TEXT
-            )
+            chunk_type = ContentType.THINKING if self._in_think_tag else ContentType.TEXT
             content = self._buffer
             self._buffer = ""
             return ContentChunk(chunk_type, content)

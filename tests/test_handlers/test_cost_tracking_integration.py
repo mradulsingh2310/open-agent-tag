@@ -241,9 +241,7 @@ class TestSimulatedMessageFlow:
         # log.info("ResultMessage: %d in + %d out tokens, cost=$%.4f", ...)
 
         # AFTER THE BUG: Still no entries in tracker
-        assert len(tracker.entries) == 0, (
-            "BUG: ResultMessage usage was never recorded to tracker"
-        )
+        assert len(tracker.entries) == 0, "BUG: ResultMessage usage was never recorded to tracker"
 
     @pytest.mark.asyncio
     async def test_fixed_flow_record_from_result_message(self):
@@ -316,9 +314,7 @@ class TestSimulatedMessageFlow:
 
         # Verify the cost is recorded
         assert len(tracker.entries) == 1
-        assert tracker.total_cost() == pytest.approx(
-            (57 * 3.0 + 4579 * 15.0) / 1_000_000
-        )
+        assert tracker.total_cost() == pytest.approx((57 * 3.0 + 4579 * 15.0) / 1_000_000)
 
 
 class TestResultMessageUsageExtraction:

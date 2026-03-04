@@ -47,9 +47,7 @@ class GlobalRateLimiter:
         self._lock = asyncio.Lock()
         self._initialized = True
 
-        logger.info(
-            f"GlobalRateLimiter (Provider) initialized ({rate_limit} req / {rate_window}s)"
-        )
+        logger.info(f"GlobalRateLimiter (Provider) initialized ({rate_limit} req / {rate_window}s)")
 
     @classmethod
     def get_instance(
@@ -182,9 +180,7 @@ class GlobalRateLimiter:
             except openai.RateLimitError as e:
                 last_exc = e
                 if attempt >= max_retries:
-                    logger.warning(
-                        f"Rate limit retry exhausted after {max_retries} retries"
-                    )
+                    logger.warning(f"Rate limit retry exhausted after {max_retries} retries")
                     break
 
                 delay = min(base_delay * (2**attempt), max_delay)

@@ -34,9 +34,14 @@ async def _github_webhook(request: web.Request) -> web.Response:
         signature = request.headers.get("X-Hub-Signature-256", "")
         if not signature:
             return web.json_response({"error": "missing signature"}, status=401)
-        expected = "sha256=" + hmac.new(
-            webhook_secret.encode(), body, hashlib.sha256,
-        ).hexdigest()
+        expected = (
+            "sha256="
+            + hmac.new(
+                webhook_secret.encode(),
+                body,
+                hashlib.sha256,
+            ).hexdigest()
+        )
         if not hmac.compare_digest(signature, expected):
             return web.json_response({"error": "invalid signature"}, status=401)
 
@@ -44,6 +49,7 @@ async def _github_webhook(request: web.Request) -> web.Response:
     content_type = request.content_type or ""
     if "form-urlencoded" in content_type:
         from urllib.parse import parse_qs
+
         form = parse_qs(body.decode())
         raw = form.get("payload", [b""])[0]
         if not raw:
@@ -71,7 +77,9 @@ async def _github_webhook(request: web.Request) -> web.Response:
 
     log.info(
         "Received workflow_run event: repo=%s workflow=%s run_id=%s",
-        repo_full_name, workflow_filename, run_id,
+        repo_full_name,
+        workflow_filename,
+        run_id,
     )
 
     # ── Match against repos.yaml config ───────────────────────────
@@ -96,7 +104,9 @@ async def _github_webhook(request: web.Request) -> web.Response:
     release_tag = workflow_run.get("head_branch", "")
     if not release_tag or release_tag == "main":
         log.info("Skipping release notes: head_branch='%s' for run %d", release_tag, run_id)
-        return web.json_response({"status": "ignored", "reason": "no valid release tag in head_branch"})
+        return web.json_response(
+            {"status": "ignored", "reason": "no valid release tag in head_branch"}
+        )
 
     log.info("Triggering release notes: repo=%s app=%s tag=%s", repo_name, app_name, release_tag)
 

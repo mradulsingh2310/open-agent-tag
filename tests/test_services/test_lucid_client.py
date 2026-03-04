@@ -18,6 +18,7 @@ def client():
 
 # ── Helpers ──────────────────────────────────────────────────────────
 
+
 def _mock_json_response(data, status=200):
     """Create a mock aiohttp response returning JSON."""
     mock_resp = AsyncMock()
@@ -56,14 +57,18 @@ def _set_mock_session(client, mock_resp, method="request"):
     """Attach a mock session to the client."""
     mock_session = AsyncMock()
     mock_session.closed = False
-    mock_session.request = MagicMock(return_value=AsyncMock(
-        __aenter__=AsyncMock(return_value=mock_resp),
-        __aexit__=AsyncMock(return_value=False),
-    ))
-    mock_session.get = MagicMock(return_value=AsyncMock(
-        __aenter__=AsyncMock(return_value=mock_resp),
-        __aexit__=AsyncMock(return_value=False),
-    ))
+    mock_session.request = MagicMock(
+        return_value=AsyncMock(
+            __aenter__=AsyncMock(return_value=mock_resp),
+            __aexit__=AsyncMock(return_value=False),
+        )
+    )
+    mock_session.get = MagicMock(
+        return_value=AsyncMock(
+            __aenter__=AsyncMock(return_value=mock_resp),
+            __aexit__=AsyncMock(return_value=False),
+        )
+    )
     client._session = mock_session
     return mock_session
 
@@ -87,22 +92,24 @@ class TestLucidClientInit:
 class TestSearchDocuments:
     @pytest.mark.asyncio
     async def test_returns_formatted_results(self, client):
-        resp = _mock_json_response({
-            "results": [
-                {
-                    "title": "System Architecture",
-                    "documentId": "doc-1",
-                    "product": "lucidchart",
-                    "editUrl": "https://lucid.app/doc-1",
-                },
-                {
-                    "title": "User Flow",
-                    "documentId": "doc-2",
-                    "product": "lucidspark",
-                    "editUrl": "https://lucid.app/doc-2",
-                },
-            ]
-        })
+        resp = _mock_json_response(
+            {
+                "results": [
+                    {
+                        "title": "System Architecture",
+                        "documentId": "doc-1",
+                        "product": "lucidchart",
+                        "editUrl": "https://lucid.app/doc-1",
+                    },
+                    {
+                        "title": "User Flow",
+                        "documentId": "doc-2",
+                        "product": "lucidspark",
+                        "editUrl": "https://lucid.app/doc-2",
+                    },
+                ]
+            }
+        )
         _set_mock_session(client, resp)
 
         result = await client.search_documents(keywords="architecture")
@@ -129,9 +136,13 @@ class TestSearchDocuments:
 
     @pytest.mark.asyncio
     async def test_no_keywords(self, client):
-        resp = _mock_json_response({"results": [
-            {"title": "Doc", "documentId": "d1", "product": "lucidchart", "editUrl": ""},
-        ]})
+        resp = _mock_json_response(
+            {
+                "results": [
+                    {"title": "Doc", "documentId": "d1", "product": "lucidchart", "editUrl": ""},
+                ]
+            }
+        )
         _set_mock_session(client, resp)
 
         result = await client.search_documents()
@@ -144,16 +155,18 @@ class TestSearchDocuments:
 class TestGetDocument:
     @pytest.mark.asyncio
     async def test_returns_formatted_metadata(self, client):
-        resp = _mock_json_response({
-            "title": "Auth Service Architecture",
-            "product": "lucidchart",
-            "pageCount": 3,
-            "owner": {"name": "Alice", "email": "alice@example.com"},
-            "createdDate": "2025-01-15",
-            "lastModifiedDate": "2025-02-20",
-            "editUrl": "https://lucid.app/edit/doc-1",
-            "viewUrl": "https://lucid.app/view/doc-1",
-        })
+        resp = _mock_json_response(
+            {
+                "title": "Auth Service Architecture",
+                "product": "lucidchart",
+                "pageCount": 3,
+                "owner": {"name": "Alice", "email": "alice@example.com"},
+                "createdDate": "2025-01-15",
+                "lastModifiedDate": "2025-02-20",
+                "editUrl": "https://lucid.app/edit/doc-1",
+                "viewUrl": "https://lucid.app/view/doc-1",
+            }
+        )
         _set_mock_session(client, resp)
 
         result = await client.get_document("doc-1")
@@ -177,12 +190,14 @@ class TestGetDocument:
 class TestGetDocumentPages:
     @pytest.mark.asyncio
     async def test_returns_page_list(self, client):
-        resp = _mock_json_response({
-            "pages": [
-                {"id": "0_0", "title": "Overview", "index": 0},
-                {"id": "1_0", "title": "Detail View", "index": 1},
-            ]
-        })
+        resp = _mock_json_response(
+            {
+                "pages": [
+                    {"id": "0_0", "title": "Overview", "index": 0},
+                    {"id": "1_0", "title": "Detail View", "index": 1},
+                ]
+            }
+        )
         _set_mock_session(client, resp)
 
         result = await client.get_document_pages("doc-1")

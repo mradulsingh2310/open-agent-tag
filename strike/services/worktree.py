@@ -101,43 +101,55 @@ class WorktreeManager:
         if from_pr is not None:
             local_ref = f"pr-{from_pr}"
             await self._git(
-                "fetch", "origin", f"pull/{from_pr}/head:{local_ref}",
+                "fetch",
+                "origin",
+                f"pull/{from_pr}/head:{local_ref}",
                 cwd=base,
             )
             rc, out, err = await self._git(
-                "worktree", "add", wt_path, local_ref,
+                "worktree",
+                "add",
+                wt_path,
+                local_ref,
                 cwd=base,
             )
             if rc != 0:
-                raise RuntimeError(
-                    f"Failed to create worktree from PR #{from_pr}: {err}"
-                )
+                raise RuntimeError(f"Failed to create worktree from PR #{from_pr}: {err}")
 
         elif branch is not None:
             await self._git("fetch", "origin", branch, cwd=base)
             rc, out, err = await self._git(
-                "worktree", "add", wt_path, branch,
+                "worktree",
+                "add",
+                wt_path,
+                branch,
                 cwd=base,
             )
             if rc != 0:
-                raise RuntimeError(
-                    f"Failed to create worktree for branch {branch}: {err}"
-                )
+                raise RuntimeError(f"Failed to create worktree for branch {branch}: {err}")
 
         elif new_branch is not None:
             rc, out, err = await self._git(
-                "worktree", "add", "-b", new_branch, wt_path, "origin/main",
+                "worktree",
+                "add",
+                "-b",
+                new_branch,
+                wt_path,
+                "origin/main",
                 cwd=base,
             )
             if rc != 0:
-                raise RuntimeError(
-                    f"Failed to create worktree with new branch {new_branch}: {err}"
-                )
+                raise RuntimeError(f"Failed to create worktree with new branch {new_branch}: {err}")
 
         else:
             auto_branch = f"strike/{task_id[:8]}"
             rc, out, err = await self._git(
-                "worktree", "add", "-b", auto_branch, wt_path, "origin/main",
+                "worktree",
+                "add",
+                "-b",
+                auto_branch,
+                wt_path,
+                "origin/main",
                 cwd=base,
             )
             if rc != 0:
@@ -168,7 +180,12 @@ class WorktreeManager:
         # Create new worktree from that commit
         base = self._base_repo_dir(repo)
         rc, out, err = await self._git(
-            "worktree", "add", "-b", branch, wt_path, source_ref,
+            "worktree",
+            "add",
+            "-b",
+            branch,
+            wt_path,
+            source_ref,
             cwd=base,
         )
         if rc != 0:
@@ -269,10 +286,12 @@ class WorktreeManager:
             for repo in os.listdir(task_dir):
                 repo_path = os.path.join(task_dir, repo)
                 if os.path.isdir(repo_path):
-                    results.append({
-                        "task_id": task_id,
-                        "repo": repo,
-                        "path": repo_path,
-                    })
+                    results.append(
+                        {
+                            "task_id": task_id,
+                            "repo": repo,
+                            "path": repo_path,
+                        }
+                    )
 
         return results

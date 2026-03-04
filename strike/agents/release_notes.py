@@ -33,7 +33,8 @@ async def run_release_notes_agent(
     tracker.set_phase("generation")
 
     mcp_server = create_strike_mcp_server(
-        dispatcher, tool_sets={"changelog", "code"},
+        dispatcher,
+        tool_sets={"changelog", "code"},
     )
 
     env = build_model_env(config.changelog_model, config.proxy_port)

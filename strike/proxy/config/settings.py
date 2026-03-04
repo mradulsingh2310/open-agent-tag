@@ -32,9 +32,7 @@ class Settings(BaseSettings):
 
     # ==================== Messaging Platform Selection ====================
     # Valid: "telegram" | "discord"
-    messaging_platform: str = Field(
-        default="discord", validation_alias="MESSAGING_PLATFORM"
-    )
+    messaging_platform: str = Field(default="discord", validation_alias="MESSAGING_PLATFORM")
 
     # ==================== NVIDIA NIM Config ====================
     nvidia_nim_api_key: str = ""
@@ -54,20 +52,12 @@ class Settings(BaseSettings):
 
     # ==================== Provider Rate Limiting ====================
     provider_rate_limit: int = Field(default=40, validation_alias="PROVIDER_RATE_LIMIT")
-    provider_rate_window: int = Field(
-        default=60, validation_alias="PROVIDER_RATE_WINDOW"
-    )
+    provider_rate_window: int = Field(default=60, validation_alias="PROVIDER_RATE_WINDOW")
 
     # ==================== HTTP Client Timeouts ====================
-    http_read_timeout: float = Field(
-        default=300.0, validation_alias="HTTP_READ_TIMEOUT"
-    )
-    http_write_timeout: float = Field(
-        default=10.0, validation_alias="HTTP_WRITE_TIMEOUT"
-    )
-    http_connect_timeout: float = Field(
-        default=2.0, validation_alias="HTTP_CONNECT_TIMEOUT"
-    )
+    http_read_timeout: float = Field(default=300.0, validation_alias="HTTP_READ_TIMEOUT")
+    http_write_timeout: float = Field(default=10.0, validation_alias="HTTP_WRITE_TIMEOUT")
+    http_connect_timeout: float = Field(default=2.0, validation_alias="HTTP_CONNECT_TIMEOUT")
 
     # ==================== Fast Prefix Detection ====================
     fast_prefix_detection: bool = True
@@ -82,9 +72,7 @@ class Settings(BaseSettings):
     nim: NimSettings = Field(default_factory=NimSettings)
 
     # ==================== Voice Note Transcription ====================
-    voice_note_enabled: bool = Field(
-        default=True, validation_alias="VOICE_NOTE_ENABLED"
-    )
+    voice_note_enabled: bool = Field(default=True, validation_alias="VOICE_NOTE_ENABLED")
     # Hugging Face token for faster model downloads (optional)
     hf_token: str = Field(default="", validation_alias="HF_TOKEN")
     # Hugging Face Whisper model ID (e.g. openai/whisper-large-v3-turbo) or short name
@@ -97,9 +85,7 @@ class Settings(BaseSettings):
     # ==================== Bot Wrapper Config ====================
     telegram_bot_token: str | None = None
     allowed_telegram_user_id: str | None = None
-    discord_bot_token: str | None = Field(
-        default=None, validation_alias="DISCORD_BOT_TOKEN"
-    )
+    discord_bot_token: str | None = Field(default=None, validation_alias="DISCORD_BOT_TOKEN")
     allowed_discord_channels: str | None = Field(
         default=None, validation_alias="ALLOWED_DISCORD_CHANNELS"
     )

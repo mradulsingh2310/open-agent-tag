@@ -86,24 +86,28 @@ class TestQueryLoki:
     async def test_successful_query(self, client):
         mock_resp = AsyncMock()
         mock_resp.status = 200
-        mock_resp.json = AsyncMock(return_value={
-            "status": "success",
-            "data": {
-                "result": [
-                    {
-                        "stream": {"app": "zeus"},
-                        "values": [["1", "error line"]],
-                    }
-                ],
-            },
-        })
+        mock_resp.json = AsyncMock(
+            return_value={
+                "status": "success",
+                "data": {
+                    "result": [
+                        {
+                            "stream": {"app": "zeus"},
+                            "values": [["1", "error line"]],
+                        }
+                    ],
+                },
+            }
+        )
 
         mock_session = AsyncMock()
         mock_session.closed = False
-        mock_session.get = MagicMock(return_value=AsyncMock(
-            __aenter__=AsyncMock(return_value=mock_resp),
-            __aexit__=AsyncMock(return_value=False),
-        ))
+        mock_session.get = MagicMock(
+            return_value=AsyncMock(
+                __aenter__=AsyncMock(return_value=mock_resp),
+                __aexit__=AsyncMock(return_value=False),
+            )
+        )
         client._session = mock_session
 
         result = await client.query_loki('{app="zeus"} |= "error"')
@@ -117,10 +121,12 @@ class TestQueryLoki:
 
         mock_session = AsyncMock()
         mock_session.closed = False
-        mock_session.get = MagicMock(return_value=AsyncMock(
-            __aenter__=AsyncMock(return_value=mock_resp),
-            __aexit__=AsyncMock(return_value=False),
-        ))
+        mock_session.get = MagicMock(
+            return_value=AsyncMock(
+                __aenter__=AsyncMock(return_value=mock_resp),
+                __aexit__=AsyncMock(return_value=False),
+            )
+        )
         client._session = mock_session
 
         result = await client.query_loki("bad query")
@@ -130,23 +136,29 @@ class TestQueryLoki:
     async def test_passes_optional_params(self, client):
         mock_resp = AsyncMock()
         mock_resp.status = 200
-        mock_resp.json = AsyncMock(return_value={
-            "status": "success",
-            "data": {"result": []},
-        })
+        mock_resp.json = AsyncMock(
+            return_value={
+                "status": "success",
+                "data": {"result": []},
+            }
+        )
 
         mock_session = AsyncMock()
         mock_session.closed = False
-        mock_session.get = MagicMock(return_value=AsyncMock(
-            __aenter__=AsyncMock(return_value=mock_resp),
-            __aexit__=AsyncMock(return_value=False),
-        ))
+        mock_session.get = MagicMock(
+            return_value=AsyncMock(
+                __aenter__=AsyncMock(return_value=mock_resp),
+                __aexit__=AsyncMock(return_value=False),
+            )
+        )
         client._session = mock_session
 
         await client.query_loki('{app="zeus"}', start="now-1h", end="now", limit=50)
 
         call_kwargs = mock_session.get.call_args
-        params = call_kwargs[1]["params"] if "params" in call_kwargs[1] else call_kwargs.kwargs["params"]
+        params = (
+            call_kwargs[1]["params"] if "params" in call_kwargs[1] else call_kwargs.kwargs["params"]
+        )
         assert params["start"] == "now-1h"
         assert params["end"] == "now"
         assert params["limit"] == 50
@@ -157,17 +169,21 @@ class TestSearchDashboards:
     async def test_successful_search(self, client):
         mock_resp = AsyncMock()
         mock_resp.status = 200
-        mock_resp.json = AsyncMock(return_value=[
-            {"title": "Zeus Errors", "uid": "abc123", "url": "/d/abc123/zeus-errors"},
-            {"title": "API Latency", "uid": "def456", "url": "/d/def456/api-latency"},
-        ])
+        mock_resp.json = AsyncMock(
+            return_value=[
+                {"title": "Zeus Errors", "uid": "abc123", "url": "/d/abc123/zeus-errors"},
+                {"title": "API Latency", "uid": "def456", "url": "/d/def456/api-latency"},
+            ]
+        )
 
         mock_session = AsyncMock()
         mock_session.closed = False
-        mock_session.get = MagicMock(return_value=AsyncMock(
-            __aenter__=AsyncMock(return_value=mock_resp),
-            __aexit__=AsyncMock(return_value=False),
-        ))
+        mock_session.get = MagicMock(
+            return_value=AsyncMock(
+                __aenter__=AsyncMock(return_value=mock_resp),
+                __aexit__=AsyncMock(return_value=False),
+            )
+        )
         client._session = mock_session
 
         result = await client.search_dashboards("zeus")
@@ -183,10 +199,12 @@ class TestSearchDashboards:
 
         mock_session = AsyncMock()
         mock_session.closed = False
-        mock_session.get = MagicMock(return_value=AsyncMock(
-            __aenter__=AsyncMock(return_value=mock_resp),
-            __aexit__=AsyncMock(return_value=False),
-        ))
+        mock_session.get = MagicMock(
+            return_value=AsyncMock(
+                __aenter__=AsyncMock(return_value=mock_resp),
+                __aexit__=AsyncMock(return_value=False),
+            )
+        )
         client._session = mock_session
 
         result = await client.search_dashboards("nonexistent")
@@ -200,10 +218,12 @@ class TestSearchDashboards:
 
         mock_session = AsyncMock()
         mock_session.closed = False
-        mock_session.get = MagicMock(return_value=AsyncMock(
-            __aenter__=AsyncMock(return_value=mock_resp),
-            __aexit__=AsyncMock(return_value=False),
-        ))
+        mock_session.get = MagicMock(
+            return_value=AsyncMock(
+                __aenter__=AsyncMock(return_value=mock_resp),
+                __aexit__=AsyncMock(return_value=False),
+            )
+        )
         client._session = mock_session
 
         result = await client.search_dashboards("zeus")

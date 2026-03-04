@@ -223,9 +223,7 @@ def load_config() -> Settings:
             "max_image_bytes": slack_ctx_settings.max_image_bytes,
         },
         claude_model=yaml_settings.get("claude_model", DEFAULT_MODEL),
-        claude_vision_model=yaml_settings.get(
-            "claude_vision_model", DEFAULT_VISION_MODEL
-        ),
+        claude_vision_model=yaml_settings.get("claude_vision_model", DEFAULT_VISION_MODEL),
         max_tool_rounds=yaml_settings.get("max_tool_rounds", 30),
         sync_interval_seconds=yaml_settings.get("sync_interval_seconds", 900),
         stale_threshold_seconds=yaml_settings.get("stale_threshold_seconds", 300),
@@ -237,9 +235,7 @@ def load_config() -> Settings:
             "changelog_triage_model", DEFAULT_CHANGELOG_TRIAGE_MODEL
         ),
         changelog_max_tool_rounds=yaml_settings.get("changelog_max_tool_rounds", 15),
-        confluence_changelog_parent_id=yaml_settings.get(
-            "confluence_changelog_parent_id", ""
-        ),
+        confluence_changelog_parent_id=yaml_settings.get("confluence_changelog_parent_id", ""),
         sandbox_enabled=yaml_settings.get("sandbox_enabled", True),
         sandbox_excluded_commands=yaml_settings.get(
             "sandbox_excluded_commands",

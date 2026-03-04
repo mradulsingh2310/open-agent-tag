@@ -138,7 +138,11 @@ class CostTracker:
             own_cost += cost
             log.info(
                 "  %-20s %d calls | %d in + %d out tokens | $%.4f",
-                phase, calls, inp, out, cost,
+                phase,
+                calls,
+                inp,
+                out,
+                cost,
             )
 
         children_cost = 0.0
@@ -148,7 +152,10 @@ class CostTracker:
             children_cost += child_total
             log.info(
                 "  %-20s (child: %s) | %d tokens | $%.4f",
-                "nested_agent", child.name, child_tokens, child_total,
+                "nested_agent",
+                child.name,
+                child_tokens,
+                child_total,
             )
 
         log.info("-" * 60)
@@ -157,7 +164,11 @@ class CostTracker:
         grand_total = own_cost + children_cost
         log.info(
             "  TOTAL: %d in + %d out tokens | $%.4f (own: $%.4f + children: $%.4f)",
-            total_in, total_out, grand_total, own_cost, children_cost,
+            total_in,
+            total_out,
+            grand_total,
+            own_cost,
+            children_cost,
         )
         log.info(sep)
 
@@ -211,7 +222,9 @@ class TrackedAnthropic:
         self._tracker = tracker
         self._model_pricing = model_pricing
         self.messages = TrackedMessages(
-            self._inner.messages, tracker, model_pricing,
+            self._inner.messages,
+            tracker,
+            model_pricing,
         )
 
     @property

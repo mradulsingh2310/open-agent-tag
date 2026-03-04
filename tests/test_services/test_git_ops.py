@@ -105,9 +105,7 @@ class TestGitOpsServiceGh:
 
     @pytest.mark.asyncio
     async def test_gh_sets_gh_token_env(self, service_with_token, tmp_path):
-        with patch.object(
-            service_with_token, "_run", new_callable=AsyncMock
-        ) as mock_run:
+        with patch.object(service_with_token, "_run", new_callable=AsyncMock) as mock_run:
             mock_run.return_value = "output"
             result = await service_with_token._gh("pr", "list", cwd=str(tmp_path))
 
@@ -117,9 +115,7 @@ class TestGitOpsServiceGh:
 
     @pytest.mark.asyncio
     async def test_gh_without_token(self, service_without_token, tmp_path):
-        with patch.object(
-            service_without_token, "_run", new_callable=AsyncMock
-        ) as mock_run:
+        with patch.object(service_without_token, "_run", new_callable=AsyncMock) as mock_run:
             mock_run.return_value = "output"
             result = await service_without_token._gh("pr", "list", cwd=str(tmp_path))
 
@@ -141,9 +137,7 @@ class TestGitOpsServiceReadOperations:
 
             result = await service.get_branch_name(str(tmp_path))
 
-            mock_git.assert_called_once_with(
-                "rev-parse", "--abbrev-ref", "HEAD", cwd=str(tmp_path)
-            )
+            mock_git.assert_called_once_with("rev-parse", "--abbrev-ref", "HEAD", cwd=str(tmp_path))
             assert result == "feature/auth"
 
     @pytest.mark.asyncio
@@ -213,9 +207,7 @@ class TestGitOpsServiceCommit:
             mock_git.side_effect = ["", "abc123def456"]
 
             with patch.object(service, "stage_all", new_callable=AsyncMock):
-                result = await service.commit_changes(
-                    str(tmp_path), "feat: add feature"
-                )
+                result = await service.commit_changes(str(tmp_path), "feat: add feature")
 
             assert result == "abc123def456"
 
@@ -239,9 +231,7 @@ class TestGitOpsServicePush:
 
     @pytest.mark.asyncio
     async def test_push_branch(self, service, tmp_path):
-        with patch.object(
-            service, "get_branch_name", new_callable=AsyncMock
-        ) as mock_branch:
+        with patch.object(service, "get_branch_name", new_callable=AsyncMock) as mock_branch:
             with patch.object(service, "_git", new_callable=AsyncMock) as mock_git:
                 mock_branch.return_value = "feature/auth"
                 mock_git.return_value = ""
@@ -254,9 +244,7 @@ class TestGitOpsServicePush:
 
     @pytest.mark.asyncio
     async def test_push_branch_force(self, service, tmp_path):
-        with patch.object(
-            service, "get_branch_name", new_callable=AsyncMock
-        ) as mock_branch:
+        with patch.object(service, "get_branch_name", new_callable=AsyncMock) as mock_branch:
             with patch.object(service, "_git", new_callable=AsyncMock) as mock_git:
                 mock_branch.return_value = "feature/auth"
                 mock_git.return_value = ""
@@ -269,12 +257,8 @@ class TestGitOpsServicePush:
 
     @pytest.mark.asyncio
     async def test_commit_and_push(self, service, tmp_path):
-        with patch.object(
-            service, "commit_changes", new_callable=AsyncMock
-        ) as mock_commit:
-            with patch.object(
-                service, "push_branch", new_callable=AsyncMock
-            ) as mock_push:
+        with patch.object(service, "commit_changes", new_callable=AsyncMock) as mock_commit:
+            with patch.object(service, "push_branch", new_callable=AsyncMock) as mock_push:
                 mock_commit.return_value = "abc123"
 
                 result = await service.commit_and_push(str(tmp_path), "test commit")
@@ -344,9 +328,7 @@ class TestGitOpsServicePR:
 
     @pytest.mark.asyncio
     async def test_commit_push_pr(self, service, tmp_path):
-        with patch.object(
-            service, "commit_and_push", new_callable=AsyncMock
-        ) as mock_cp:
+        with patch.object(service, "commit_and_push", new_callable=AsyncMock) as mock_cp:
             with patch.object(service, "create_pr", new_callable=AsyncMock) as mock_pr:
                 mock_cp.return_value = "abc123"
                 mock_pr.return_value = "https://github.com/org/repo/pull/142"
@@ -384,9 +366,7 @@ class TestGitOpsServiceErrorHandling:
         service._github_token = "test"
 
         with patch.object(service, "_run", new_callable=AsyncMock) as mock_run:
-            mock_run.side_effect = GitOpsError(
-                "gh pr create", "authentication failed", 1
-            )
+            mock_run.side_effect = GitOpsError("gh pr create", "authentication failed", 1)
 
             with pytest.raises(GitOpsError):
                 await service.create_pr(str(tmp_path), title="t", body="b")
@@ -480,7 +460,9 @@ class TestGitOpsServiceEdgeCases:
             with patch.object(service, "_git", new_callable=AsyncMock) as mock_git:
                 mock_git.side_effect = ["", "abc123"]
 
-                multiline_msg = "feat: add feature\n\nThis is a detailed description\nspanning multiple lines"
+                multiline_msg = (
+                    "feat: add feature\n\nThis is a detailed description\nspanning multiple lines"
+                )
                 result = await service.commit_changes(str(tmp_path), multiline_msg)
 
                 assert result == "abc123"

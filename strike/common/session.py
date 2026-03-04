@@ -42,9 +42,7 @@ class AgentSessionManager:
         async with self._lock:
             return self._message_queues.pop(thread_ts, [])
 
-    async def save_checkpoint(
-        self, thread_ts: str, checkpoint: AgentCheckpoint
-    ) -> None:
+    async def save_checkpoint(self, thread_ts: str, checkpoint: AgentCheckpoint) -> None:
         async with self._lock:
             self._checkpoints[thread_ts] = checkpoint
 

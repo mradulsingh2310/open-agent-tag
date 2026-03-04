@@ -61,9 +61,10 @@ class TestLucidToolValidation:
         assert "Missing required" in result
 
     def test_export_lucid_diagram_valid_with_page(self):
-        assert _validate_tool_args("export_lucid_diagram", {
-            "document_id": "doc-1", "page_id": "1_0"
-        }) is None
+        assert (
+            _validate_tool_args("export_lucid_diagram", {"document_id": "doc-1", "page_id": "1_0"})
+            is None
+        )
 
     def test_export_lucid_diagram_valid_without_page(self):
         # page_id is optional
@@ -147,12 +148,11 @@ class TestDispatcherLucid:
         image_blocks = [{"type": "image", "source": {"type": "base64", "data": "abc"}}]
         mock_lucid.export_document_image = AsyncMock(return_value=image_blocks)
         d = self._make_dispatcher(lucid_client=mock_lucid)
-        result = await d._handle_export_lucid_diagram({
-            "document_id": "doc-1", "page_id": "1_0"
-        })
+        result = await d._handle_export_lucid_diagram({"document_id": "doc-1", "page_id": "1_0"})
         assert result == image_blocks
         mock_lucid.export_document_image.assert_called_once_with(
-            document_id="doc-1", page_id="1_0",
+            document_id="doc-1",
+            page_id="1_0",
         )
 
     @pytest.mark.asyncio
@@ -162,5 +162,6 @@ class TestDispatcherLucid:
         d = self._make_dispatcher(lucid_client=mock_lucid)
         await d._handle_export_lucid_diagram({"document_id": "doc-1"})
         mock_lucid.export_document_image.assert_called_once_with(
-            document_id="doc-1", page_id="0_0",
+            document_id="doc-1",
+            page_id="0_0",
         )

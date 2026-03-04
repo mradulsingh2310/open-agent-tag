@@ -38,8 +38,12 @@ def _make_repos() -> list[RepoConfig]:
             changelog=ChangelogConfig(
                 enabled=True,
                 apps=[
-                    ChangelogAppConfig(name="Athena", staging_workflow="athena-promote-staging.yaml"),
-                    ChangelogAppConfig(name="Apollo", staging_workflow="apollo-promote-staging.yaml"),
+                    ChangelogAppConfig(
+                        name="Athena", staging_workflow="athena-promote-staging.yaml"
+                    ),
+                    ChangelogAppConfig(
+                        name="Apollo", staging_workflow="apollo-promote-staging.yaml"
+                    ),
                 ],
             ),
         ),

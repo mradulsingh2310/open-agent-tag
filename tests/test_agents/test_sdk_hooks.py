@@ -54,6 +54,7 @@ class TestBlockedInPlanMode:
 
     def test_worktree_in_call_tool_blocked_set(self):
         from strike.agents.sdk_hooks import _CALL_TOOL_BLOCKED_IN_PLAN_MODE
+
         assert "create_worktree" in _CALL_TOOL_BLOCKED_IN_PLAN_MODE
         assert "commit_and_pr" in _CALL_TOOL_BLOCKED_IN_PLAN_MODE
 
@@ -62,9 +63,7 @@ class TestFormatToolStatus:
     """Tests for format_tool_status function."""
 
     def test_search_code_with_repo(self):
-        result = format_tool_status(
-            "search_code", {"pattern": "def foo", "repo": "zeus"}
-        )
+        result = format_tool_status("search_code", {"pattern": "def foo", "repo": "zeus"})
         assert "Searching" in result
         assert "def foo" in result
         assert "zeus" in result
@@ -75,9 +74,7 @@ class TestFormatToolStatus:
         assert "def foo" in result
 
     def test_read_file(self):
-        result = format_tool_status(
-            "read_file", {"repo": "zeus", "path": "src/main.py"}
-        )
+        result = format_tool_status("read_file", {"repo": "zeus", "path": "src/main.py"})
         assert "Reading" in result
         assert "zeus" in result
         assert "src/main.py" in result
@@ -132,9 +129,7 @@ class TestFormatToolStatus:
         assert "zeus" in result
 
     def test_get_pull_request(self):
-        result = format_tool_status(
-            "get_pull_request", {"repo": "zeus", "pr_number": 142}
-        )
+        result = format_tool_status("get_pull_request", {"repo": "zeus", "pr_number": 142})
         assert "Reading PR" in result
         assert "142" in result
 
@@ -144,9 +139,7 @@ class TestFormatToolStatus:
         assert "142" in result
 
     def test_read_pr_file(self):
-        result = format_tool_status(
-            "read_pr_file", {"pr_number": 142, "path": "src/main.py"}
-        )
+        result = format_tool_status("read_pr_file", {"pr_number": 142, "path": "src/main.py"})
         assert "Reading" in result
         assert "src/main.py" in result
         assert "142" in result
@@ -165,9 +158,7 @@ class TestFormatToolStatus:
         assert "Using unknown_tool" in result
 
     def test_mcp_prefix_stripped(self):
-        result = format_tool_status(
-            "mcp__strike__search_code", {"pattern": "test", "repo": "zeus"}
-        )
+        result = format_tool_status("mcp__strike__search_code", {"pattern": "test", "repo": "zeus"})
         assert "Searching" in result
         assert "mcp__strike__" not in result
 
@@ -176,13 +167,13 @@ class TestFormatToolStatus:
         assert "Searching" in result
 
     def test_missing_required_field_falls_back(self):
-        result = format_tool_status(
-            "read_pr_file", {"pr_number": 142, "path": "file.py"}
-        )
+        result = format_tool_status("read_pr_file", {"pr_number": 142, "path": "file.py"})
         assert "Reading" in result
 
     def test_task_tool_with_subagent_type(self):
-        result = format_tool_status("Task", {"description": "Search code", "subagent_type": "code-explorer"})
+        result = format_tool_status(
+            "Task", {"description": "Search code", "subagent_type": "code-explorer"}
+        )
         assert result == "Delegating to code-explorer..."
 
     def test_task_tool_without_subagent_type(self):
@@ -261,10 +252,7 @@ class TestBuildPlanModeGuard:
         )
 
         assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
-        assert (
-            "Plan mode is active"
-            in result["hookSpecificOutput"]["permissionDecisionReason"]
-        )
+        assert "Plan mode is active" in result["hookSpecificOutput"]["permissionDecisionReason"]
 
     @pytest.mark.asyncio
     async def test_blocks_edit_in_plan_mode(self):
@@ -517,9 +505,7 @@ class TestBuildHooks:
 
         assert "PreToolUse" in result
         assert len(result["PreToolUse"]) == 1
-        assert (
-            len(result["PreToolUse"][0].hooks) == 3
-        )  # status + aws_safety + runtime_exec
+        assert len(result["PreToolUse"][0].hooks) == 3  # status + aws_safety + runtime_exec
 
     def test_creates_pre_tool_hook_with_session_holder(self):
         session_holder = [None]
@@ -901,9 +887,7 @@ class TestToolStatusMap:
                         "pr_number": 1,
                     }
                 )
-                assert isinstance(result, str), (
-                    f"{tool_name} formatter returned {type(result)}"
-                )
+                assert isinstance(result, str), f"{tool_name} formatter returned {type(result)}"
             except (KeyError, TypeError):
                 pass
 
@@ -963,7 +947,9 @@ class TestHooksIntegration:
 
         # Tools that should be allowed
         allowed_tools = [
-            "Read", "Glob", "Grep",
+            "Read",
+            "Glob",
+            "Grep",
             "mcp__strike__call_tool",  # with safe inner tool
         ]
         for tool_name in allowed_tools:
@@ -1159,6 +1145,7 @@ class TestBlockedForNonEngineers:
 
     def test_worktree_in_call_tool_blocked_set(self):
         from strike.agents.sdk_hooks import _CALL_TOOL_BLOCKED_IN_PLAN_MODE
+
         assert "create_worktree" in _CALL_TOOL_BLOCKED_IN_PLAN_MODE
         assert "commit_and_pr" in _CALL_TOOL_BLOCKED_IN_PLAN_MODE
 
@@ -1211,10 +1198,7 @@ class TestBuildTeamAuthGuard:
         )
 
         assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
-        assert (
-            "engineering team"
-            in result["hookSpecificOutput"]["permissionDecisionReason"]
-        )
+        assert "engineering team" in result["hookSpecificOutput"]["permissionDecisionReason"]
         assert "Galen" in result["hookSpecificOutput"]["permissionDecisionReason"]
 
     @pytest.mark.asyncio
@@ -1622,7 +1606,11 @@ class TestStreamTaskCompleteHookSubagent:
 
         hook = build_stream_task_complete_hook()
         await hook(
-            {"tool_name": "mcp__strike__search_code", "tool_input": {"pattern": "auth", "repo": "zeus"}, "tool_response": "results"},
+            {
+                "tool_name": "mcp__strike__search_code",
+                "tool_input": {"pattern": "auth", "repo": "zeus"},
+                "tool_response": "results",
+            },
             "tool_123",
             {"signal": None},
         )
@@ -1646,7 +1634,11 @@ class TestStreamTaskCompleteHookSubagent:
 
         hook = build_stream_task_complete_hook()
         await hook(
-            {"tool_name": "mcp__strike__search_code", "tool_input": {"pattern": "auth", "repo": "zeus"}, "tool_response": "results"},
+            {
+                "tool_name": "mcp__strike__search_code",
+                "tool_input": {"pattern": "auth", "repo": "zeus"},
+                "tool_response": "results",
+            },
             "tool_123",
             {"signal": None},
         )
@@ -1662,21 +1654,27 @@ class TestFormatToolOutput:
 
     def test_search_code_counts_matches(self):
         response = "src/auth.py:10: def login()\nsrc/auth.py:20: def logout()"
-        result = format_tool_output("mcp__strike__search_code", {"pattern": "auth", "repo": "zeus"}, response)
+        result = format_tool_output(
+            "mcp__strike__search_code", {"pattern": "auth", "repo": "zeus"}, response
+        )
         assert "Found 2 matches" in result
         assert "'auth'" in result
         assert "zeus" in result
 
     def test_read_file_counts_lines(self):
         response = "line1\nline2\nline3\n"
-        result = format_tool_output("mcp__strike__read_file", {"repo": "zeus", "path": "main.py"}, response)
+        result = format_tool_output(
+            "mcp__strike__read_file", {"repo": "zeus", "path": "main.py"}, response
+        )
         assert "Read" in result
         assert "lines" in result
         assert "zeus/main.py" in result
 
     def test_list_files_counts_files(self):
         response = "file1.py\nfile2.py\n\nfile3.py"
-        result = format_tool_output("mcp__strike__list_files", {"repo": "zeus", "path": "src"}, response)
+        result = format_tool_output(
+            "mcp__strike__list_files", {"repo": "zeus", "path": "src"}, response
+        )
         assert "Listed 3 files" in result
 
     def test_commit_and_pr_extracts_number(self):
@@ -1690,7 +1688,9 @@ class TestFormatToolOutput:
         assert result == "Created pull request"
 
     def test_search_confluence(self):
-        result = format_tool_output("mcp__strike__search_confluence", {"query": "auth docs"}, "results")
+        result = format_tool_output(
+            "mcp__strike__search_confluence", {"query": "auth docs"}, "results"
+        )
         assert result == "Found results for 'auth docs'"
 
     def test_fallback_truncates_at_200(self):
@@ -1708,7 +1708,9 @@ class TestBuildToolSources:
     """Tests for build_tool_sources()."""
 
     def test_returns_empty_when_no_repo_manager(self):
-        result = build_tool_sources("mcp__strike__read_file", {"repo": "zeus", "path": "a.py"}, None)
+        result = build_tool_sources(
+            "mcp__strike__read_file", {"repo": "zeus", "path": "a.py"}, None
+        )
         assert result == []
 
     def test_returns_empty_for_non_file_tools(self):
@@ -1737,7 +1739,9 @@ class TestBuildToolSources:
     def test_returns_empty_when_github_url_empty(self):
         repo_manager = MagicMock()
         repo_manager.github_url.return_value = ""
-        result = build_tool_sources("mcp__strike__read_file", {"repo": "unknown", "path": "a.py"}, repo_manager)
+        result = build_tool_sources(
+            "mcp__strike__read_file", {"repo": "unknown", "path": "a.py"}, repo_manager
+        )
         assert result == []
 
     def test_passes_line_numbers(self):

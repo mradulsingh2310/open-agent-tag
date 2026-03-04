@@ -20,15 +20,23 @@ PRICING = {
 class TestCostEntry:
     def test_total_tokens(self):
         e = CostEntry(
-            phase="test", model="m", input_tokens=100, output_tokens=50,
-            input_cost_usd=0.01, output_cost_usd=0.02,
+            phase="test",
+            model="m",
+            input_tokens=100,
+            output_tokens=50,
+            input_cost_usd=0.01,
+            output_cost_usd=0.02,
         )
         assert e.total_tokens == 150
 
     def test_total_cost(self):
         e = CostEntry(
-            phase="test", model="m", input_tokens=100, output_tokens=50,
-            input_cost_usd=0.01, output_cost_usd=0.02,
+            phase="test",
+            model="m",
+            input_tokens=100,
+            output_tokens=50,
+            input_cost_usd=0.01,
+            output_cost_usd=0.02,
         )
         assert e.total_cost_usd == pytest.approx(0.03)
 
@@ -45,9 +53,7 @@ class TestCostTracker:
 
         assert tracker.total_input_tokens() == 1500
         assert tracker.total_output_tokens() == 300
-        assert tracker.total_cost() == pytest.approx(
-            (1500 * 1.0 + 300 * 5.0) / 1_000_000
-        )
+        assert tracker.total_cost() == pytest.approx((1500 * 1.0 + 300 * 5.0) / 1_000_000)
 
     def test_entries_by_phase(self):
         tracker = CostTracker("test")
@@ -167,13 +173,17 @@ class TestTrackedAnthropic:
     def test_tracker_property(self):
         tracker = CostTracker("test")
         client = TrackedAnthropic(
-            api_key="test-key", tracker=tracker, model_pricing=PRICING,
+            api_key="test-key",
+            tracker=tracker,
+            model_pricing=PRICING,
         )
         assert client.tracker is tracker
 
     def test_messages_is_tracked(self):
         tracker = CostTracker("test")
         client = TrackedAnthropic(
-            api_key="test-key", tracker=tracker, model_pricing=PRICING,
+            api_key="test-key",
+            tracker=tracker,
+            model_pricing=PRICING,
         )
         assert isinstance(client.messages, TrackedMessages)

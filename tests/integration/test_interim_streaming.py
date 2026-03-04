@@ -178,7 +178,9 @@ class TestStreamSessionAPI:
         # Slack SDK API uses 'ts', not 'stream_id'
         assert "ts" in call_kwargs, "chat_appendStream should use 'ts' parameter"
         assert call_kwargs["ts"] == "1700000002.987654"
-        assert "stream_id" not in call_kwargs, "chat_appendStream should not use 'stream_id' parameter"
+        assert "stream_id" not in call_kwargs, (
+            "chat_appendStream should not use 'stream_id' parameter"
+        )
 
         # markdown_text="" must always be present alongside chunks
         assert call_kwargs["markdown_text"] == ""
@@ -212,7 +214,9 @@ class TestStreamSessionAPI:
         # Slack SDK API uses 'ts', not 'stream_id'
         assert "ts" in call_kwargs, "chat_stopStream should use 'ts' parameter"
         assert call_kwargs["ts"] == "1700000002.987654"
-        assert "stream_id" not in call_kwargs, "chat_stopStream should not use 'stream_id' parameter"
+        assert "stream_id" not in call_kwargs, (
+            "chat_stopStream should not use 'stream_id' parameter"
+        )
 
     @pytest.mark.asyncio
     async def test_append_task_chunk_format(self, mock_slack_client):
@@ -246,7 +250,9 @@ class TestStreamSessionAPI:
         # Verify 'ts' parameter is used, not 'stream_id'
         assert "ts" in call_kwargs, "chat_appendStream should use 'ts' parameter"
         assert call_kwargs["ts"] == "1700000002.987654"
-        assert "stream_id" not in call_kwargs, "chat_appendStream should not use 'stream_id' parameter"
+        assert "stream_id" not in call_kwargs, (
+            "chat_appendStream should not use 'stream_id' parameter"
+        )
 
         # Verify chunk format
         chunks = call_kwargs.get("chunks", [])
@@ -348,15 +354,15 @@ class TestAgentRunnerInterimIntegration:
         assert hasattr(slack_client, "chat_stopStream"), "Missing chat_stopStream method"
 
         # Check they are async (callable)
-        assert asyncio.iscoroutinefunction(
-            slack_client.chat_startStream
-        ), "chat_startStream should be async"
-        assert asyncio.iscoroutinefunction(
-            slack_client.chat_appendStream
-        ), "chat_appendStream should be async"
-        assert asyncio.iscoroutinefunction(
-            slack_client.chat_stopStream
-        ), "chat_stopStream should be async"
+        assert asyncio.iscoroutinefunction(slack_client.chat_startStream), (
+            "chat_startStream should be async"
+        )
+        assert asyncio.iscoroutinefunction(slack_client.chat_appendStream), (
+            "chat_appendStream should be async"
+        )
+        assert asyncio.iscoroutinefunction(slack_client.chat_stopStream), (
+            "chat_stopStream should be async"
+        )
 
 
 class TestSubagentSpawnCards:
@@ -500,7 +506,13 @@ class TestStreamingParameterCompatibility:
 
         current_params = {
             "start": {
-                "used": ["channel", "thread_ts", "task_display_mode", "recipient_team_id", "recipient_user_id"],
+                "used": [
+                    "channel",
+                    "thread_ts",
+                    "task_display_mode",
+                    "recipient_team_id",
+                    "recipient_user_id",
+                ],
             },
             "append": {
                 "used": ["ts", "channel", "chunks", "markdown_text"],

@@ -234,11 +234,14 @@ async def _process_responses(
                         subagent_map[block.id] = agent_type
                         if stream:
                             await stream.append_subagent_spawn(
-                                task_id=block.id, agent_type=agent_type,
+                                task_id=block.id,
+                                agent_type=agent_type,
                             )
                     elif stream:
                         title = format_tool_status(
-                            block.name, block.input, prefix=subagent_name,
+                            block.name,
+                            block.input,
+                            prefix=subagent_name,
                         )
                         await stream.append_task(
                             task_id=block.id,
@@ -247,7 +250,9 @@ async def _process_responses(
                         )
                     else:
                         title = format_tool_status(
-                            block.name, block.input, prefix=subagent_name,
+                            block.name,
+                            block.input,
+                            prefix=subagent_name,
                         )
                         try:
                             await _set_status(client, channel, thread_ts, title)
@@ -487,8 +492,16 @@ async def run_agent_session(
 
             try:
                 last_text = await _process_responses(
-                    session, stream, subagent_map, flags, config,
-                    client, channel, thread_ts, tracker, deliver_interim,
+                    session,
+                    stream,
+                    subagent_map,
+                    flags,
+                    config,
+                    client,
+                    channel,
+                    thread_ts,
+                    tracker,
+                    deliver_interim,
                 )
             finally:
                 # Ensure stream is stopped on any exception
@@ -533,7 +546,9 @@ async def run_agent_session(
         except CLIJSONDecodeError as exc:
             log.warning(
                 "Buffer size exceeded for thread %s (attempt %d): %s",
-                thread_ts, attempt, exc,
+                thread_ts,
+                attempt,
+                exc,
             )
             # Tell the agent to retry with smaller output
             try:
@@ -543,13 +558,25 @@ async def run_agent_session(
                     "result, summarize the key findings instead of including the full output."
                 )
                 last_text = await _process_responses(
-                    session, stream, subagent_map, flags, config,
-                    client, channel, thread_ts, tracker, deliver_interim,
+                    session,
+                    stream,
+                    subagent_map,
+                    flags,
+                    config,
+                    client,
+                    channel,
+                    thread_ts,
+                    tracker,
+                    deliver_interim,
                 )
                 if last_text:
                     await deliver_response(
-                        client, channel, thread_ts, last_text,
-                        config=config, cost_tracker=tracker,
+                        client,
+                        channel,
+                        thread_ts,
+                        last_text,
+                        config=config,
+                        cost_tracker=tracker,
                     )
                 continue
             except CLIConnectionError:
@@ -603,9 +630,7 @@ async def run_agent_session(
             delay = _AGENT_BACKOFF_BASE**attempt
             await asyncio.sleep(delay)
         except Exception:
-            log.exception(
-                "Agent failed for query: %s (attempt %d)", user_query, attempt
-            )
+            log.exception("Agent failed for query: %s (attempt %d)", user_query, attempt)
 
             if attempt == _AGENT_MAX_RETRIES:
                 await _set_status(client, channel, thread_ts, "")

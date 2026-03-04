@@ -19,7 +19,6 @@ from .request_utils import get_token_count
 logger = logging.getLogger(__name__)
 
 
-
 router = APIRouter()
 
 
@@ -68,9 +67,7 @@ async def create_message(
         import traceback
 
         logger.error(f"Error: {e!s}\n{traceback.format_exc()}")
-        raise HTTPException(
-            status_code=getattr(e, "status_code", 500), detail=str(e)
-        ) from e
+        raise HTTPException(status_code=getattr(e, "status_code", 500), detail=str(e)) from e
 
 
 @router.post("/v1/messages/count_tokens")
@@ -78,9 +75,7 @@ async def count_tokens(request_data: TokenCountRequest):
     """Count tokens for a request."""
     request_id = f"req_{uuid.uuid4().hex[:12]}"
     try:
-        tokens = get_token_count(
-            request_data.messages, request_data.system, request_data.tools
-        )
+        tokens = get_token_count(request_data.messages, request_data.system, request_data.tools)
         summary = build_request_summary(request_data)
         summary["request_id"] = request_id
         summary["input_tokens"] = tokens

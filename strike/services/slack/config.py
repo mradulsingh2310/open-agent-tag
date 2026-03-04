@@ -51,9 +51,7 @@ def load_slack_config(
     settings = SlackContextSettings(
         max_search_results=raw_settings.get("max_search_results", 20),
         max_thread_messages=raw_settings.get("max_thread_messages", 50),
-        thread_summary_model=raw_settings.get(
-            "thread_summary_model", DEFAULT_THREAD_SUMMARY_MODEL
-        ),
+        thread_summary_model=raw_settings.get("thread_summary_model", DEFAULT_THREAD_SUMMARY_MODEL),
         max_image_bytes=raw_settings.get("max_image_bytes", 5 * 1024 * 1024),
     )
 

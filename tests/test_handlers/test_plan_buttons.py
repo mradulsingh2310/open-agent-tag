@@ -264,14 +264,10 @@ class TestButtonConsistency:
         show_buttons = build_show_plan_buttons()
 
         plan_cancel = next(
-            btn
-            for btn in plan_buttons[1]["elements"]
-            if btn["text"]["text"] == "Cancel"
+            btn for btn in plan_buttons[1]["elements"] if btn["text"]["text"] == "Cancel"
         )
         show_cancel = next(
-            btn
-            for btn in show_buttons[0]["elements"]
-            if btn["text"]["text"] == "Cancel"
+            btn for btn in show_buttons[0]["elements"] if btn["text"]["text"] == "Cancel"
         )
 
         assert plan_cancel["action_id"] == show_cancel["action_id"]

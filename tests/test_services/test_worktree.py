@@ -62,9 +62,7 @@ class TestWorktreeManagerGit:
         test_dir = tmp_path / "test_repo"
         test_dir.mkdir()
 
-        rc, stdout, stderr = await manager._git(
-            "status", "--porcelain", cwd=str(test_dir)
-        )
+        rc, stdout, stderr = await manager._git("status", "--porcelain", cwd=str(test_dir))
 
         assert rc == 0 or rc == 128
 
@@ -551,9 +549,7 @@ class TestWorktreeManagerEdgeCases:
             from_pr=142,
         )
 
-        fetch_call = next(
-            (c for c in calls if "fetch" in c and "pull/142" in str(c)), None
-        )
+        fetch_call = next((c for c in calls if "fetch" in c and "pull/142" in str(c)), None)
         assert fetch_call is not None
 
     @pytest.mark.asyncio

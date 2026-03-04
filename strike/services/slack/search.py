@@ -14,6 +14,8 @@ log = logging.getLogger("strike.slack_context.search")
 
 # Matches: <@U123> or legacy <@U123|username>
 _USER_MENTION_RE = re.compile(r"<@(U[A-Z0-9]+)(?:\|[^>]+)?>")
+
+
 class SlackSearchMixin:
     """Mixin providing Slack search via the user token."""
 

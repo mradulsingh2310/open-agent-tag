@@ -31,6 +31,7 @@ _MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024  # 5 MB
 
 # ── Event dedup ──────────────────────────────────────────────────────
 
+
 def _is_already_processed(event_ts: str) -> bool:
     now = time.time()
     expired = [ts for ts, t in _PROCESSED_EVENTS.items() if now - t > _TTL_SECONDS]
@@ -46,6 +47,7 @@ def _is_already_processed(event_ts: str) -> bool:
 
 # ── DM filter ────────────────────────────────────────────────────────
 
+
 def _should_handle_dm(event: dict[str, Any], bot_user_id: str) -> bool:
     """Return True if this DM should be handled by the message handler."""
     if event.get("channel_type", "") not in ("im", "mpim"):
@@ -57,6 +59,7 @@ def _should_handle_dm(event: dict[str, Any], bot_user_id: str) -> bool:
 
 
 # ── Jam.dev bug-report helpers ──────────────────────────────────────
+
 
 def _should_handle_jam_bug(event: dict[str, Any], config) -> bool:
     """Return True if this message is a Jam bug report in the configured channel."""
@@ -83,18 +86,21 @@ def _build_jam_bug_query(jam_url: str, original_text: str) -> str:
 
 # ── File attachment helpers ──────────────────────────────────────────
 
+
 def _extract_file_metadata(event: dict[str, Any]) -> list[dict]:
     """Pull file metadata from a Slack event's ``files`` array."""
     raw_files = event.get("files", [])
     files = []
     for f in raw_files:
-        files.append({
-            "id": f.get("id", ""),
-            "name": f.get("name", "unknown"),
-            "mimetype": f.get("mimetype", ""),
-            "size": f.get("size", 0),
-            "filetype": f.get("filetype", ""),
-        })
+        files.append(
+            {
+                "id": f.get("id", ""),
+                "name": f.get("name", "unknown"),
+                "mimetype": f.get("mimetype", ""),
+                "size": f.get("size", 0),
+                "filetype": f.get("filetype", ""),
+            }
+        )
     return files
 
 
@@ -125,7 +131,9 @@ def _format_file_annotations(files: list[dict]) -> str:
 
     lines.append("")
     if has_images:
-        lines.append("Use `fetch_slack_image` to view images. Use `fetch_slack_file` to download files to the worktree.")
+        lines.append(
+            "Use `fetch_slack_image` to view images. Use `fetch_slack_file` to download files to the worktree."
+        )
     else:
         lines.append("Use `fetch_slack_file` to download files to the worktree.")
 
@@ -133,6 +141,7 @@ def _format_file_annotations(files: list[dict]) -> str:
 
 
 # ── Plan text helpers ────────────────────────────────────────────────
+
 
 async def _fetch_plan_from_thread(
     client, channel: str, thread_ts: str, button_message_ts: str

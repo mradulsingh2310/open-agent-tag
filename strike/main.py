@@ -32,6 +32,7 @@ async def _start() -> None:
     # Start embedded proxy for non-Anthropic models
     if config.nvidia_api_key:
         from strike.proxy import start_proxy
+
         proxy_task = asyncio.create_task(
             start_proxy(
                 port=config.proxy_port,
@@ -56,9 +57,7 @@ async def _start() -> None:
     await memory.initialize()
     log.info("Memory store ready")
 
-    repo_manager = RepoManager(
-        config.repos, REPOS_DIR, github_token=config.github_token
-    )
+    repo_manager = RepoManager(config.repos, REPOS_DIR, github_token=config.github_token)
     await repo_manager.sync_all()
     log.info("Repos synced")
 

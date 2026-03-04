@@ -288,7 +288,13 @@ class TestAppendTaskWithOutputAndSources:
         client, session = self._make_session()
         await session.start()
 
-        sources = [{"type": "url", "url": "https://github.com/org/repo/blob/main/file.py", "text": "repo/file.py"}]
+        sources = [
+            {
+                "type": "url",
+                "url": "https://github.com/org/repo/blob/main/file.py",
+                "text": "repo/file.py",
+            }
+        ]
         await session.append_task("t1", "Read file", "complete", sources=sources)
 
         chunk = client.chat_appendStream.call_args.kwargs["chunks"][0]
@@ -518,7 +524,10 @@ class TestDetectPhase:
         assert detect_phase("Bash") == "Implementing changes..."
 
     def test_task_tool_includes_agent_type(self):
-        assert detect_phase("Task", {"subagent_type": "bug-detective"}) == "Delegating to bug-detective..."
+        assert (
+            detect_phase("Task", {"subagent_type": "bug-detective"})
+            == "Delegating to bug-detective..."
+        )
         assert detect_phase("Task", {}) == "Delegating to subagent..."
 
     def test_unmapped_tool_returns_none(self):

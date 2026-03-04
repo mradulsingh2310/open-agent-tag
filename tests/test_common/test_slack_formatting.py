@@ -50,12 +50,7 @@ class TestMarkdownToMrkdwn:
     # -- Tables ----------------------------------------------------------------
 
     def test_simple_table(self):
-        md = (
-            "| Name | Age |\n"
-            "| --- | --- |\n"
-            "| Alice | 30 |\n"
-            "| Bob | 25 |"
-        )
+        md = "| Name | Age |\n| --- | --- |\n| Alice | 30 |\n| Bob | 25 |"
         result = markdown_to_mrkdwn(md)
         assert "```" in result
         assert "Alice" in result
@@ -64,24 +59,14 @@ class TestMarkdownToMrkdwn:
         assert "---" not in result
 
     def test_table_with_surrounding_text(self):
-        md = (
-            "Here is a table:\n"
-            "| Col1 | Col2 |\n"
-            "| --- | --- |\n"
-            "| a | b |\n"
-            "And some text after."
-        )
+        md = "Here is a table:\n| Col1 | Col2 |\n| --- | --- |\n| a | b |\nAnd some text after."
         result = markdown_to_mrkdwn(md)
         assert result.startswith("Here is a table:\n")
         assert result.endswith("And some text after.")
         assert "```" in result
 
     def test_table_alignment(self):
-        md = (
-            "| Short | Longer column |\n"
-            "| --- | --- |\n"
-            "| x | y |"
-        )
+        md = "| Short | Longer column |\n| --- | --- |\n| x | y |"
         result = markdown_to_mrkdwn(md)
         # Inside code block, cells should be padded
         lines = [l for l in result.split("\n") if l.strip() and l.strip() != "```"]

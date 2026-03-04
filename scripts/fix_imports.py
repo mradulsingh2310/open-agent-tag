@@ -29,10 +29,7 @@ def _is_future_import(node: ast.stmt) -> bool:
 
 
 def _is_docstring(node: ast.stmt) -> bool:
-    return (
-        isinstance(node, ast.Expr)
-        and isinstance(node.value, (ast.Constant, ast.Str))
-    )
+    return isinstance(node, ast.Expr) and isinstance(node.value, (ast.Constant, ast.Str))
 
 
 def _get_source_segment(lines: list[str], node: ast.stmt) -> list[str]:

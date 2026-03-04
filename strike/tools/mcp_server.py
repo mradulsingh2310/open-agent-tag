@@ -168,7 +168,10 @@ def create_strike_mcp_server(
         {
             "type": "object",
             "properties": {
-                "result_id": {"type": "string", "description": "The result_id from a truncated tool output."},
+                "result_id": {
+                    "type": "string",
+                    "description": "The result_id from a truncated tool output.",
+                },
                 "query": {"type": "string", "description": "What to extract from the full output."},
             },
             "required": ["result_id", "query"],

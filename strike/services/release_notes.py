@@ -65,7 +65,11 @@ def _classify_pr_files(
 
 
 def _build_index_html(
-    existing_html: str, entry_date: str, title: str, url: str, tag: str,
+    existing_html: str,
+    entry_date: str,
+    title: str,
+    url: str,
+    tag: str,
 ) -> str:
     """Build a date-grouped index page in Confluence storage HTML.
 
@@ -129,7 +133,9 @@ class ReleaseNotesGenerator:
         return None
 
     def _resolve_app_config(
-        self, repo_config: RepoConfig, app_name: str | None,
+        self,
+        repo_config: RepoConfig,
+        app_name: str | None,
     ) -> ChangelogAppConfig | ChangelogConfig:
         """Return the app-level config if it exists, else the repo-level changelog config."""
         if app_name and repo_config.changelog:
@@ -139,7 +145,10 @@ class ReleaseNotesGenerator:
         return repo_config.changelog  # type: ignore[return-value]
 
     async def generate_for_deploy(
-        self, repo_name: str, tag: str, app_name: str | None = None,
+        self,
+        repo_name: str,
+        tag: str,
+        app_name: str | None = None,
     ) -> str:
         """Main entry point. Returns Confluence page URL or error message."""
         display_name = app_name or repo_name
@@ -154,7 +163,9 @@ class ReleaseNotesGenerator:
         if not prev_tag:
             log.info("No previous tag found for %s — creating initial release note", tag)
             return await self._publish_to_confluence(
-                display_name, tag, f"<h1>{display_name} {tag} Staging Release</h1><p>Initial release.</p>",
+                display_name,
+                tag,
+                f"<h1>{display_name} {tag} Staging Release</h1><p>Initial release.</p>",
                 release_title="Initial release",
             )
 
@@ -193,8 +204,9 @@ class ReleaseNotesGenerator:
         # Set up cost tracking for this operation
         tracker = CostTracker(f"release_notes:{display_name}:{tag}")
         # Only route through proxy for non-Anthropic models
-        uses_proxy = not is_anthropic_model(self._config.changelog_model) or \
-                     not is_anthropic_model(self._config.changelog_triage_model)
+        uses_proxy = not is_anthropic_model(self._config.changelog_model) or not is_anthropic_model(
+            self._config.changelog_triage_model
+        )
         client = TrackedAnthropic(
             api_key=self._config.anthropic_api_key,
             tracker=tracker,
@@ -220,7 +232,10 @@ class ReleaseNotesGenerator:
 
         # Generate AI title from the notes
         release_title = await self._generate_release_title(
-            final_notes, display_name, client, tracker,
+            final_notes,
+            display_name,
+            client,
+            tracker,
         )
 
         tracker.log_summary()
@@ -249,7 +264,10 @@ class ReleaseNotesGenerator:
         return {a.name: a.paths for a in repo_config.changelog.apps if a.paths}
 
     async def _filter_prs_for_app(
-        self, repo_name: str, app_name: str, prs: list[dict],
+        self,
+        repo_name: str,
+        app_name: str,
+        prs: list[dict],
     ) -> list[dict]:
         """Filter PRs to only those relevant to *app_name* using three-way classification."""
         app_paths = self._get_app_paths(repo_name, app_name)
@@ -264,7 +282,10 @@ class ReleaseNotesGenerator:
             pr_files = await self._github.get_pr_files_list(repo_name, pr["number"])
             filenames = [f["filename"] for f in pr_files]
             touches_this, touches_other, _ = _classify_pr_files(
-                filenames, app_paths, all_app_paths, app_name,
+                filenames,
+                app_paths,
+                all_app_paths,
+                app_name,
             )
             if touches_this:
                 filtered.append(pr)
@@ -277,14 +298,14 @@ class ReleaseNotesGenerator:
     # ── Phase 1: Triage ──────────────────────────────────────────────
 
     async def _triage_prs(
-        self, prs: list[dict], client: TrackedAnthropic, tracker: CostTracker,
+        self,
+        prs: list[dict],
+        client: TrackedAnthropic,
+        tracker: CostTracker,
     ) -> list[dict[str, Any]]:
         """Categorize PRs using Haiku in parallel chunks."""
         tracker.set_phase("triage")
-        chunks = [
-            prs[i : i + _TRIAGE_CHUNK_SIZE]
-            for i in range(0, len(prs), _TRIAGE_CHUNK_SIZE)
-        ]
+        chunks = [prs[i : i + _TRIAGE_CHUNK_SIZE] for i in range(0, len(prs), _TRIAGE_CHUNK_SIZE)]
         results = await asyncio.gather(
             *(self._triage_chunk(chunk, client) for chunk in chunks),
             return_exceptions=True,
@@ -301,14 +322,15 @@ class ReleaseNotesGenerator:
         return all_triage
 
     async def _triage_chunk(
-        self, prs: list[dict], client: TrackedAnthropic,
+        self,
+        prs: list[dict],
+        client: TrackedAnthropic,
     ) -> list[dict[str, Any]]:
         """Send a chunk of PRs to Haiku for categorization."""
         pr_summaries = []
         for pr in prs:
             pr_summaries.append(
-                f"PR #{pr['number']}: {pr.get('title', '')}\n"
-                f"Description: {pr.get('body') or ''}"
+                f"PR #{pr['number']}: {pr.get('title', '')}\nDescription: {pr.get('body') or ''}"
             )
 
         prompt = (
@@ -320,8 +342,7 @@ class ReleaseNotesGenerator:
             "- It seems like a large change\n"
             "- It touches security, auth, payments, or data models\n"
             "- You can't confidently summarize it from the title+description alone\n\n"
-            "Return ONLY the JSON array, no markdown fences.\n\n"
-            + "\n\n---\n\n".join(pr_summaries)
+            "Return ONLY the JSON array, no markdown fences.\n\n" + "\n\n---\n\n".join(pr_summaries)
         )
 
         response = await client.messages.create(
@@ -426,6 +447,7 @@ class ReleaseNotesGenerator:
         monorepo_section = ""
         if app_paths:
             import json as _json
+
             monorepo_section = (
                 "\n\n## Monorepo Context\n"
                 f"Repository: {repo_name}\n"
@@ -446,14 +468,14 @@ class ReleaseNotesGenerator:
             "- Your VERY FIRST character must be `<h1>`. No text, no preamble, no commentary before or after the HTML.\n"
             "- Use <h1> for top-level sections, <h2> for subsections, <h3> for sub-subsections.\n"
             "- Use <ul><li> for lists, <strong> for bold, <em> for italic, <code> for inline code.\n"
-            "- Use <a href=\"\"> for links, <hr /> for dividers, <p> for paragraphs.\n\n"
+            '- Use <a href=""> for links, <hr /> for dividers, <p> for paragraphs.\n\n'
             "Example snippet:\n"
             "<h1>Summary</h1>\n"
             "<p>This release adds <strong>OAuth2 login</strong> and fixes a caching bug.</p>\n"
             "<h1>New Features</h1>\n"
             "<ul>\n"
             "<li><strong>OAuth2 Login</strong> — Users can now sign in via Google. "
-            "(<a href=\"https://github.com/org/repo/pull/42\">#42</a>)</li>\n"
+            '(<a href="https://github.com/org/repo/pull/42">#42</a>)</li>\n'
             "</ul>\n\n"
             "## Document Structure\n"
             "Use these sections (only include sections with content):\n"
@@ -467,7 +489,7 @@ class ReleaseNotesGenerator:
             "- Related PRs: List of PRs included with links\n\n"
             "## Tools\n"
             "You have access to tools:\n"
-            f"- **fetch_changelog_pr_diff(repo=\"{repo_name}\", pr_number=N)**: "
+            f'- **fetch_changelog_pr_diff(repo="{repo_name}", pr_number=N)**: '
             "Get the diff for a merged PR. Use this when the triage flagged "
             "needs_deeper_analysis=true or when the summary is unclear.\n"
             "- **Task tool (explore agent)**: Search the codebase to understand "
@@ -493,9 +515,7 @@ class ReleaseNotesGenerator:
     ) -> str:
         """Build the initial user message with all PR data + triage results."""
         # Build triage lookup
-        triage_by_pr: dict[int, dict] = {
-            t["pr_number"]: t for t in triage_results
-        }
+        triage_by_pr: dict[int, dict] = {t["pr_number"]: t for t in triage_results}
 
         lines = [
             f"Generate release notes for **{display_name} {tag}** staging deployment.\n",
@@ -539,24 +559,30 @@ class ReleaseNotesGenerator:
             response = await client.messages.create(
                 model=self._config.changelog_model,
                 max_tokens=100,
-                messages=[{
-                    "role": "user",
-                    "content": (
-                        "Below are release notes for a staging deployment. "
-                        "Write a concise 5-10 word title that summarizes the main changes. "
-                        "Return ONLY the title text, no quotes or extra formatting.\n\n"
-                        f"{notes_html[:3000]}"
-                    ),
-                }],
+                messages=[
+                    {
+                        "role": "user",
+                        "content": (
+                            "Below are release notes for a staging deployment. "
+                            "Write a concise 5-10 word title that summarizes the main changes. "
+                            "Return ONLY the title text, no quotes or extra formatting.\n\n"
+                            f"{notes_html[:3000]}"
+                        ),
+                    }
+                ],
             )
-            title = response.content[0].text.strip().strip('"\'').replace("\n", " ")
+            title = response.content[0].text.strip().strip("\"'").replace("\n", " ")
             return title[:200]
         except Exception:
             log.exception("Failed to generate release title — using fallback")
             return f"{display_name} release"
 
     async def _publish_to_confluence(
-        self, display_name: str, tag: str, notes_html: str, release_title: str = "",
+        self,
+        display_name: str,
+        tag: str,
+        notes_html: str,
+        release_title: str = "",
     ) -> str:
         """Publish notes to Confluence. Returns page URL or error message."""
         parent_id = self._config.confluence_changelog_parent_id
@@ -575,7 +601,10 @@ class ReleaseNotesGenerator:
         summary_page = await self._confluence.find_page_by_title(space_key, summary_title)
         if not summary_page:
             new_summary = await self._confluence.create_page(
-                space_key, summary_title, "", parent_page_id=parent_id,
+                space_key,
+                summary_title,
+                "",
+                parent_page_id=parent_id,
             )
             if not new_summary:
                 return f"Error: failed to create summary page '{summary_title}'"
@@ -590,7 +619,10 @@ class ReleaseNotesGenerator:
         if existing:
             version = existing.get("version", {}).get("number", 1)
             result = await self._confluence.update_page(
-                existing["id"], release_title, body_html, version + 1,
+                existing["id"],
+                release_title,
+                body_html,
+                version + 1,
             )
             if not result:
                 return f"Error: failed to update existing page '{release_title}'"
@@ -598,7 +630,10 @@ class ReleaseNotesGenerator:
             log.info("Updated existing release page: %s", release_title)
         else:
             result = await self._confluence.create_page(
-                space_key, release_title, body_html, parent_page_id=summary_page_id,
+                space_key,
+                release_title,
+                body_html,
+                parent_page_id=summary_page_id,
             )
             if not result:
                 return f"Error: failed to create release page '{release_title}'"
@@ -607,18 +642,22 @@ class ReleaseNotesGenerator:
 
         # Update the summary/index page with a link to this release
         base_url = self._config.confluence_base_url.rstrip("/")
-        release_url = f"{base_url}/spaces/{space_key}/pages/{page_id}/{release_title.replace(' ', '+')}"
+        release_url = (
+            f"{base_url}/spaces/{space_key}/pages/{page_id}/{release_title.replace(' ', '+')}"
+        )
 
         today = date.today().isoformat()
         full_page = await self._confluence.get_page_with_body(summary_page_id)
         existing_html = (
-            full_page.get("body", {}).get("storage", {}).get("value", "")
-            if full_page else ""
+            full_page.get("body", {}).get("storage", {}).get("value", "") if full_page else ""
         )
         index_html = _build_index_html(existing_html, today, release_title, release_url, tag)
         version = full_page.get("version", {}).get("number", 1) if full_page else 1
         await self._confluence.update_page(
-            summary_page_id, summary_title, index_html, version + 1,
+            summary_page_id,
+            summary_title,
+            index_html,
+            version + 1,
         )
         log.info("Updated index page: %s", summary_title)
 

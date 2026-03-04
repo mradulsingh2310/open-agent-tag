@@ -40,6 +40,7 @@ _BATCH_SUFFIX = f"""
 # Helper to load prompt sections from text files
 # ---------------------------------------------------------------------------
 
+
 def _read_section(name: str) -> str:
     return (_SECTIONS_DIR / name).read_text()
 
@@ -67,13 +68,15 @@ CODE_EXPLORER = AgentDefinition(
         "- Use multiple search strategies: grep → naming variations → import tracing → "
         "directory browsing → PR fallback\n"
         "- Use Bash ONLY for read-only operations (ls, git log, git diff, find)\n"
-        "- For clear communication, avoid using emojis"
-        + _TRUNCATION_GUIDANCE
-        + _BATCH_SUFFIX
+        "- For clear communication, avoid using emojis" + _TRUNCATION_GUIDANCE + _BATCH_SUFFIX
     ),
     tools=[
-        "Read", "Glob", "Grep", "Bash",
-        "LSP", "Skill",
+        "Read",
+        "Glob",
+        "Grep",
+        "Bash",
+        "LSP",
+        "Skill",
         *_STRIKE_TOOLS,
     ],
     model="haiku",
@@ -112,9 +115,7 @@ SLACK_INVESTIGATOR = AgentDefinition(
         "## Slack Link Resolution\n"
         "- When a user pastes a Slack permalink, use resolve_slack_link\n"
         "- Optionally follow up with read_slack_thread for full context\n\n"
-        "- For clear communication, avoid using emojis"
-        + _TRUNCATION_GUIDANCE
-        + _BATCH_SUFFIX
+        "- For clear communication, avoid using emojis" + _TRUNCATION_GUIDANCE + _BATCH_SUFFIX
     ),
     tools=[
         "Skill",
@@ -148,9 +149,7 @@ CONFLUENCE_NAVIGATOR = AgentDefinition(
         "- Do NOT fetch images unless they likely help answer the question\n"
         "- Check memory first for previously found pages\n"
         "- Store useful page/concept mappings via memory_store\n"
-        "- For clear communication, avoid using emojis"
-        + _TRUNCATION_GUIDANCE
-        + _BATCH_SUFFIX
+        "- For clear communication, avoid using emojis" + _TRUNCATION_GUIDANCE + _BATCH_SUFFIX
     ),
     tools=[
         "Skill",
@@ -182,12 +181,10 @@ PR_ANALYST = AgentDefinition(
         "## Key Rules\n"
         "- Always clearly distinguish between code on main vs in-progress PR work\n"
         "- Example: \"This isn't on main yet, but PR #426 is open with an implementation: "
-        "<https://github.com/…/pull/426|PR #426>\"\n"
+        '<https://github.com/…/pull/426|PR #426>"\n'
         "- Cite PRs using Slack link format: <https://github.com/org/repo/pull/123|PR #123>\n"
         "- Check memory first for previously analyzed PRs\n"
-        "- For clear communication, avoid using emojis"
-        + _TRUNCATION_GUIDANCE
-        + _BATCH_SUFFIX
+        "- For clear communication, avoid using emojis" + _TRUNCATION_GUIDANCE + _BATCH_SUFFIX
     ),
     tools=[
         "Skill",
@@ -217,9 +214,7 @@ FIGMA_INSPECTOR = AgentDefinition(
         "- Start broad and narrow down using node_id from previous results\n"
         "- Check memory first for previously discovered file/node mappings\n"
         "- Store useful mappings via memory_store\n"
-        "- For clear communication, avoid using emojis"
-        + _TRUNCATION_GUIDANCE
-        + _BATCH_SUFFIX
+        "- For clear communication, avoid using emojis" + _TRUNCATION_GUIDANCE + _BATCH_SUFFIX
     ),
     tools=[
         "Skill",
@@ -269,12 +264,14 @@ BUG_DETECTIVE = AgentDefinition(
         "- Root cause (with code references)\n"
         "- Affected files and line numbers\n"
         "- Suggested fix approach\n\n"
-        "- For clear communication, avoid using emojis"
-        + _TRUNCATION_GUIDANCE
-        + _BATCH_SUFFIX
+        "- For clear communication, avoid using emojis" + _TRUNCATION_GUIDANCE + _BATCH_SUFFIX
     ),
     tools=[
-        "Read", "Glob", "Grep", "Bash", "Skill",
+        "Read",
+        "Glob",
+        "Grep",
+        "Bash",
+        "Skill",
         *_STRIKE_TOOLS,
     ],
     model="sonnet",
@@ -294,14 +291,22 @@ CODING_AGENT = AgentDefinition(
         "changes, fix bugs, implement features, or modify files."
     ),
     prompt=(
-        _CODING_AGENT_PROMPT + "\n\n" + _GIT_WORKFLOW_PROMPT
+        _CODING_AGENT_PROMPT
+        + "\n\n"
+        + _GIT_WORKFLOW_PROMPT
         + "\n\n- For clear communication, avoid using emojis"
         + _TRUNCATION_GUIDANCE
         + _BATCH_SUFFIX
     ),
     tools=[
-        "Read", "Write", "Edit", "Bash", "Glob", "Grep",
-        "LSP", "Skill",
+        "Read",
+        "Write",
+        "Edit",
+        "Bash",
+        "Glob",
+        "Grep",
+        "LSP",
+        "Skill",
         *_STRIKE_TOOLS,
     ],
     model="sonnet",
@@ -357,12 +362,14 @@ PLANNING_AGENT = AgentDefinition(
         "- path/to/file2 - [Brief reason]\n\n"
         "REMEMBER: You can ONLY explore and plan. You CANNOT and MUST NOT write, "
         "edit, or modify any files.\n\n"
-        "- For clear communication, avoid using emojis"
-        + _TRUNCATION_GUIDANCE
-        + _BATCH_SUFFIX
+        "- For clear communication, avoid using emojis" + _TRUNCATION_GUIDANCE + _BATCH_SUFFIX
     ),
     tools=[
-        "Read", "Glob", "Grep", "Bash", "Skill",
+        "Read",
+        "Glob",
+        "Grep",
+        "Bash",
+        "Skill",
         *_STRIKE_TOOLS,
     ],
     model="sonnet",
@@ -382,10 +389,10 @@ OBSERVABILITY_AGENT = AgentDefinition(
         "Your job is to query Grafana/Loki logs and search dashboards to answer "
         "questions about production system health.\n\n"
         "## LogQL Query Patterns\n"
-        "- Label selectors: {app=\"service-name\", env=\"production\"}\n"
-        "- Line filters: |= \"error\" (contains), != \"health\" (excludes), "
-        "|~ \"regex\" (regex match)\n"
-        "- Pipeline: {app=\"zeus\"} |= \"error\" | json | level=\"ERROR\"\n\n"
+        '- Label selectors: {app="service-name", env="production"}\n'
+        '- Line filters: |= "error" (contains), != "health" (excludes), '
+        '|~ "regex" (regex match)\n'
+        '- Pipeline: {app="zeus"} |= "error" | json | level="ERROR"\n\n'
         "## Workflow\n"
         "1. query_grafana_logs — search for relevant log entries\n"
         "2. search_grafana_dashboards — find monitoring dashboards\n"
@@ -396,9 +403,7 @@ OBSERVABILITY_AGENT = AgentDefinition(
         "- Correlate timestamps from bug reports with log entries\n"
         "- Check memory first for known query patterns\n"
         "- Store useful query patterns via memory_store\n"
-        "- For clear communication, avoid using emojis"
-        + _TRUNCATION_GUIDANCE
-        + _BATCH_SUFFIX
+        "- For clear communication, avoid using emojis" + _TRUNCATION_GUIDANCE + _BATCH_SUFFIX
     ),
     tools=[
         "Skill",
@@ -434,9 +439,7 @@ LUCID_EXPLORER = AgentDefinition(
         "- Cite document titles and edit URLs in your response\n"
         "- Check memory first for previously found documents\n"
         "- Store useful document/concept mappings via memory_store\n"
-        "- For clear communication, avoid using emojis"
-        + _TRUNCATION_GUIDANCE
-        + _BATCH_SUFFIX
+        "- For clear communication, avoid using emojis" + _TRUNCATION_GUIDANCE + _BATCH_SUFFIX
     ),
     tools=[
         "Skill",

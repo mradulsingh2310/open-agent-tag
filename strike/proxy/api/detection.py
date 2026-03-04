@@ -123,7 +123,7 @@ def is_filepath_extraction_request(
             return False, "", ""
 
         command = content[cmd_start:output_marker].strip()
-        output = content[output_marker + len("Output:"):].strip()
+        output = content[output_marker + len("Output:") :].strip()
 
         for marker in ["<", "\n\n"]:
             if marker in output:

@@ -39,10 +39,12 @@ class TestInitialize:
         mock_resp.json = AsyncMock(return_value={"jsonrpc": "2.0", "id": 0, "result": {}})
 
         mock_session = AsyncMock()
-        mock_session.post = MagicMock(return_value=AsyncMock(
-            __aenter__=AsyncMock(return_value=mock_resp),
-            __aexit__=AsyncMock(return_value=False),
-        ))
+        mock_session.post = MagicMock(
+            return_value=AsyncMock(
+                __aenter__=AsyncMock(return_value=mock_resp),
+                __aexit__=AsyncMock(return_value=False),
+            )
+        )
         mock_session.close = AsyncMock()
 
         with patch("aiohttp.ClientSession", return_value=mock_session):
@@ -66,10 +68,12 @@ class TestInitialize:
         mock_resp.text = AsyncMock(return_value="Unauthorized")
 
         mock_session = AsyncMock()
-        mock_session.post = MagicMock(return_value=AsyncMock(
-            __aenter__=AsyncMock(return_value=mock_resp),
-            __aexit__=AsyncMock(return_value=False),
-        ))
+        mock_session.post = MagicMock(
+            return_value=AsyncMock(
+                __aenter__=AsyncMock(return_value=mock_resp),
+                __aexit__=AsyncMock(return_value=False),
+            )
+        )
         mock_session.close = AsyncMock()
 
         with patch("aiohttp.ClientSession", return_value=mock_session):
@@ -84,10 +88,12 @@ class TestInitialize:
         mock_resp.json = AsyncMock(return_value={"jsonrpc": "2.0", "id": 0, "result": {}})
 
         mock_session = AsyncMock()
-        mock_session.post = MagicMock(return_value=AsyncMock(
-            __aenter__=AsyncMock(return_value=mock_resp),
-            __aexit__=AsyncMock(return_value=False),
-        ))
+        mock_session.post = MagicMock(
+            return_value=AsyncMock(
+                __aenter__=AsyncMock(return_value=mock_resp),
+                __aexit__=AsyncMock(return_value=False),
+            )
+        )
         mock_session.close = AsyncMock()
 
         with patch("aiohttp.ClientSession", return_value=mock_session):
@@ -133,10 +139,12 @@ class TestCallTool:
 
         mock_session = AsyncMock()
         mock_session.closed = False
-        mock_session.post = MagicMock(return_value=AsyncMock(
-            __aenter__=AsyncMock(return_value=mock_resp),
-            __aexit__=AsyncMock(return_value=False),
-        ))
+        mock_session.post = MagicMock(
+            return_value=AsyncMock(
+                __aenter__=AsyncMock(return_value=mock_resp),
+                __aexit__=AsyncMock(return_value=False),
+            )
+        )
         client._session = mock_session
 
         content = await client._call_tool("getDetails", {"jamId": "abc"})
@@ -153,10 +161,12 @@ class TestCallTool:
 
         mock_session = AsyncMock()
         mock_session.closed = False
-        mock_session.post = MagicMock(return_value=AsyncMock(
-            __aenter__=AsyncMock(return_value=mock_resp),
-            __aexit__=AsyncMock(return_value=False),
-        ))
+        mock_session.post = MagicMock(
+            return_value=AsyncMock(
+                __aenter__=AsyncMock(return_value=mock_resp),
+                __aexit__=AsyncMock(return_value=False),
+            )
+        )
         client._session = mock_session
 
         result = await client._call_tool("getJamDetails", {"jamId": "abc"})
@@ -176,10 +186,12 @@ class TestCallTool:
 
         mock_session = AsyncMock()
         mock_session.closed = False
-        mock_session.post = MagicMock(return_value=AsyncMock(
-            __aenter__=AsyncMock(return_value=mock_resp),
-            __aexit__=AsyncMock(return_value=False),
-        ))
+        mock_session.post = MagicMock(
+            return_value=AsyncMock(
+                __aenter__=AsyncMock(return_value=mock_resp),
+                __aexit__=AsyncMock(return_value=False),
+            )
+        )
         client._session = mock_session
 
         result = await client._call_tool("getDetails", {"jamId": "abc"})

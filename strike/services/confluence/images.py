@@ -64,30 +64,24 @@ class ConfluenceImagesMixin:
                         ext_url = ri_url.get("ri:value", "")
                         filename = ext_url.rsplit("/", 1)[-1] or ext_url
                         media_type = _guess_media_type(ext_url)
-                        images.append(
-                            f"{filename} (type: {media_type}, source: external URL)"
-                        )
+                        images.append(f"{filename} (type: {media_type}, source: external URL)")
                 for img_tag in soup.find_all("img"):
                     src = img_tag.get("src", "")
                     if src:
                         filename = src.rsplit("/", 1)[-1].split("?")[0] or src
                         media_type = _guess_media_type(src)
-                        images.append(
-                            f"{filename} (type: {media_type}, source: external URL)"
-                        )
+                        images.append(f"{filename} (type: {media_type}, source: external URL)")
 
         if not images:
             return f"No images found on page {page_id}."
 
         # Cap at MAX_IMAGES_PER_PAGE
         images = images[:MAX_IMAGES_PER_PAGE]
-        lines = [f"{i+1}. {img}" for i, img in enumerate(images)]
+        lines = [f"{i + 1}. {img}" for i, img in enumerate(images)]
         return "\n".join(lines)
 
     @retry()
-    async def fetch_confluence_image(
-        self, page_id: str, filename: str
-    ) -> list[dict]:
+    async def fetch_confluence_image(self, page_id: str, filename: str) -> list[dict]:
         """Fetch a single image from a Confluence page. Returns Anthropic content blocks."""
         session = await self._get_session()
 
@@ -114,7 +108,9 @@ class ConfluenceImagesMixin:
         async with session.get(page_url, params={"expand": "body.storage"}) as resp:
             self._check_rate_limit(resp)
             if resp.status != 200:
-                return [{"type": "text", "text": f"Error: could not read page {page_id} to find image."}]
+                return [
+                    {"type": "text", "text": f"Error: could not read page {page_id} to find image."}
+                ]
             data = await resp.json()
             html = data.get("body", {}).get("storage", {}).get("value", "")
 
@@ -123,9 +119,7 @@ class ConfluenceImagesMixin:
             # Security: use a fresh session WITHOUT Confluence auth headers
             async with aiohttp.ClientSession() as clean_session:
                 media_type = _guess_media_type(ext_url)
-                return await _download_and_encode(
-                    clean_session, ext_url, media_type, filename
-                )
+                return await _download_and_encode(clean_session, ext_url, media_type, filename)
 
         return [{"type": "text", "text": f"Image '{filename}' not found on page {page_id}."}]
 
@@ -143,27 +137,46 @@ async def _download_and_encode(
     """Download an image and return Anthropic content blocks (text + base64 image)."""
     # Reject SVG — unsupported by Claude vision
     if "svg" in media_type.lower():
-        return [{"type": "text", "text": f"Cannot display '{filename}': SVG format is not supported by vision."}]
+        return [
+            {
+                "type": "text",
+                "text": f"Cannot display '{filename}': SVG format is not supported by vision.",
+            }
+        ]
 
     try:
         async with session.get(url) as resp:
             if resp.status != 200:
-                return [{"type": "text", "text": f"Error downloading '{filename}': HTTP {resp.status}"}]
+                return [
+                    {"type": "text", "text": f"Error downloading '{filename}': HTTP {resp.status}"}
+                ]
 
             # Check Content-Length if available
             content_length = resp.headers.get("Content-Length")
             if content_length and int(content_length) > _MAX_IMAGE_BYTES:
-                return [{"type": "text", "text": f"Image '{filename}' is too large (>{_MAX_IMAGE_BYTES // (1024*1024)} MB)."}]
+                return [
+                    {
+                        "type": "text",
+                        "text": f"Image '{filename}' is too large (>{_MAX_IMAGE_BYTES // (1024 * 1024)} MB).",
+                    }
+                ]
 
             data = await resp.read()
 
             if len(data) > _MAX_IMAGE_BYTES:
-                return [{"type": "text", "text": f"Image '{filename}' is too large (>{_MAX_IMAGE_BYTES // (1024*1024)} MB)."}]
+                return [
+                    {
+                        "type": "text",
+                        "text": f"Image '{filename}' is too large (>{_MAX_IMAGE_BYTES // (1024 * 1024)} MB).",
+                    }
+                ]
 
             # Validate it looks like an image
             actual_type = resp.content_type or media_type
             if actual_type and not actual_type.startswith("image/"):
-                return [{"type": "text", "text": f"'{filename}' is not an image (type: {actual_type})."}]
+                return [
+                    {"type": "text", "text": f"'{filename}' is not an image (type: {actual_type})."}
+                ]
 
             # Use actual content type from response if available
             if actual_type and actual_type.startswith("image/"):

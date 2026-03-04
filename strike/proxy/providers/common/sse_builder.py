@@ -28,9 +28,7 @@ STOP_REASON_MAP = {
 
 def map_stop_reason(openai_reason: str | None) -> str:
     """Map OpenAI finish_reason to Anthropic stop_reason."""
-    return (
-        STOP_REASON_MAP.get(openai_reason, "end_turn") if openai_reason else "end_turn"
-    )
+    return STOP_REASON_MAP.get(openai_reason, "end_turn") if openai_reason else "end_turn"
 
 
 @dataclass
@@ -245,9 +243,7 @@ class SSEBuilder:
     def emit_thinking_delta(self, content: str) -> str:
         """Emit thinking content delta."""
         self._accumulated_reasoning += content
-        return self.content_block_delta(
-            self.blocks.thinking_index, "thinking_delta", content
-        )
+        return self.content_block_delta(self.blocks.thinking_index, "thinking_delta", content)
 
     def stop_thinking_block(self) -> str:
         """Stop the current thinking block."""

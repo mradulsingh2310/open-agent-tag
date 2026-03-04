@@ -44,12 +44,27 @@ class SlackImagesMixin:
         # Validate it's an image
         if mimetype not in _IMAGE_MIME_TYPES:
             if "svg" in mimetype.lower():
-                return [{"type": "text", "text": f"Cannot display '{filename}': SVG format is not supported by vision."}]
-            return [{"type": "text", "text": f"File '{filename}' is not a supported image type (got: {mimetype})."}]
+                return [
+                    {
+                        "type": "text",
+                        "text": f"Cannot display '{filename}': SVG format is not supported by vision.",
+                    }
+                ]
+            return [
+                {
+                    "type": "text",
+                    "text": f"File '{filename}' is not a supported image type (got: {mimetype}).",
+                }
+            ]
 
         # Size check
         if file_size > max_bytes:
-            return [{"type": "text", "text": f"Image '{filename}' is too large ({file_size // (1024*1024)} MB > {max_bytes // (1024*1024)} MB limit)."}]
+            return [
+                {
+                    "type": "text",
+                    "text": f"Image '{filename}' is too large ({file_size // (1024 * 1024)} MB > {max_bytes // (1024 * 1024)} MB limit).",
+                }
+            ]
 
         download_url = file_info.get("url_private_download")
         if not download_url:
@@ -61,11 +76,21 @@ class SlackImagesMixin:
             headers = {"Authorization": f"Bearer {self._bot_token}"}
             async with session.get(download_url, headers=headers) as http_resp:
                 if http_resp.status != 200:
-                    return [{"type": "text", "text": f"Error downloading '{filename}': HTTP {http_resp.status}"}]
+                    return [
+                        {
+                            "type": "text",
+                            "text": f"Error downloading '{filename}': HTTP {http_resp.status}",
+                        }
+                    ]
 
                 data = await http_resp.read()
                 if len(data) > max_bytes:
-                    return [{"type": "text", "text": f"Image '{filename}' is too large (>{max_bytes // (1024*1024)} MB)."}]
+                    return [
+                        {
+                            "type": "text",
+                            "text": f"Image '{filename}' is too large (>{max_bytes // (1024 * 1024)} MB).",
+                        }
+                    ]
 
                 encoded = b64encode(data).decode()
                 return [
@@ -104,7 +129,7 @@ class SlackImagesMixin:
         file_size = file_info.get("size", 0)
 
         if file_size > max_bytes:
-            return f"File '{filename}' is too large ({file_size // (1024*1024)} MB > {max_bytes // (1024*1024)} MB limit)."
+            return f"File '{filename}' is too large ({file_size // (1024 * 1024)} MB > {max_bytes // (1024 * 1024)} MB limit)."
 
         download_url = file_info.get("url_private_download")
         if not download_url:
@@ -119,7 +144,7 @@ class SlackImagesMixin:
 
                 data = await http_resp.read()
                 if len(data) > max_bytes:
-                    return f"File '{filename}' is too large (>{max_bytes // (1024*1024)} MB)."
+                    return f"File '{filename}' is too large (>{max_bytes // (1024 * 1024)} MB)."
 
                 os.makedirs(save_dir, exist_ok=True)
                 save_path = os.path.join(save_dir, filename)

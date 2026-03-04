@@ -19,7 +19,11 @@ class GitHubWorkflowsMixin:
             f"/repos/{owner}/{slug}/actions/runs/{run_id}",
         )
         if status != 200:
-            log.error("Failed to get workflow run %d: %s", run_id, self._format_error(status, data, headers))
+            log.error(
+                "Failed to get workflow run %d: %s",
+                run_id,
+                self._format_error(status, data, headers),
+            )
             return {}
         # GitHub stores workflow_dispatch inputs under event payload
         event = data.get("event", "")
@@ -31,7 +35,9 @@ class GitHubWorkflowsMixin:
     async def get_workflow_file_paths(self, repo: str, workflow_file: str) -> list[str]:
         """Fetch a workflow YAML from the repo and extract on.pull_request.paths."""
         content = await self.get_file_content_at_ref(
-            repo, f".github/workflows/{workflow_file}", "HEAD",
+            repo,
+            f".github/workflows/{workflow_file}",
+            "HEAD",
         )
         if not content:
             return []

@@ -133,9 +133,7 @@ class SessionStore:
         """Delete records older than max_age_seconds. Returns count deleted."""
         assert self._db is not None, "SessionStore not initialized"
         cutoff = time.time() - max_age_seconds
-        cursor = await self._db.execute(
-            "DELETE FROM sessions WHERE last_active < ?", (cutoff,)
-        )
+        cursor = await self._db.execute("DELETE FROM sessions WHERE last_active < ?", (cutoff,))
         await self._db.commit()
         deleted = cursor.rowcount
         if deleted:

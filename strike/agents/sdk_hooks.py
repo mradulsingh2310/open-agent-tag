@@ -25,16 +25,15 @@ _REPO_TOOLS = {"search_code", "read_file", "list_files"}
 
 # -- call_tool unwrapping helper -------------------------------------------
 
-def _unwrap_call_tool(
-    tool_name: str, tool_input: dict[str, Any]
-) -> tuple[str, dict[str, Any]]:
+
+def _unwrap_call_tool(tool_name: str, tool_input: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     """If tool_name is mcp__strike__call_tool, extract the real tool name and args.
 
     Returns (short_name, args) where short_name has any mcp__strike__ prefix stripped.
     """
     short = tool_name
     if short.startswith("mcp__strike__"):
-        short = short[len("mcp__strike__"):]
+        short = short[len("mcp__strike__") :]
 
     if short == "call_tool":
         inner_name = tool_input.get("tool_name", "call_tool")
@@ -399,6 +398,7 @@ def build_slack_status_hook(
         tool_input = input_data.get("tool_input", {})
 
         from strike.handlers.stream_manager import current_subagent
+
         subagent = current_subagent.get(None) or ""
 
         status = format_tool_status(tool_name, tool_input, prefix=subagent)
@@ -565,6 +565,7 @@ def format_tool_output(
 
     if short == "commit_and_pr":
         import re as _re
+
         m = _re.search(r"#(\d+)", tool_response)
         if m:
             return f"Created PR #{m.group(1)}"
@@ -688,8 +689,10 @@ def build_stream_task_complete_hook(
 
 
 _VISION_TOOLS = {
-    "fetch_slack_image", "fetch_confluence_image",
-    "get_jam_screenshot", "analyze_jam_video",
+    "fetch_slack_image",
+    "fetch_confluence_image",
+    "get_jam_screenshot",
+    "analyze_jam_video",
 }
 
 
@@ -727,19 +730,18 @@ def build_vision_model_switch_hook(
         has_image = False
         if isinstance(tool_response, list):
             has_image = any(
-                isinstance(block, dict) and block.get("type") == "image"
-                for block in tool_response
+                isinstance(block, dict) and block.get("type") == "image" for block in tool_response
             )
         elif isinstance(tool_response, dict):
             content = tool_response.get("content", [])
             if isinstance(content, list):
                 has_image = any(
-                    isinstance(block, dict) and block.get("type") == "image"
-                    for block in content
+                    isinstance(block, dict) and block.get("type") == "image" for block in content
                 )
 
         if has_image and not session.model_override:
             from strike.common.llm_settings import DEFAULT_VISION_MODEL
+
             session.model_override = DEFAULT_VISION_MODEL
             log.info(
                 "Vision content detected — setting model_override to %s for thread %s",
@@ -825,8 +827,6 @@ def build_hooks(
     hooks["PostToolUse"] = [HookMatcher(hooks=post_tool_hooks)]
 
     if session_holder is not None and start_time is not None:
-        hooks["Stop"] = [
-            HookMatcher(hooks=[build_stop_hook(session_holder, start_time)])
-        ]
+        hooks["Stop"] = [HookMatcher(hooks=[build_stop_hook(session_holder, start_time)])]
 
     return hooks

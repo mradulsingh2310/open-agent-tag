@@ -14,9 +14,7 @@ from typing import Any
 log = logging.getLogger("strike.stream_manager")
 
 # ContextVar lets SDK hooks access the active stream without parameter threading
-current_stream: ContextVar["StreamSession | None"] = ContextVar(
-    "current_stream", default=None
-)
+current_stream: ContextVar["StreamSession | None"] = ContextVar("current_stream", default=None)
 
 current_subagent: ContextVar[str | None] = ContextVar("current_subagent", default=None)
 
@@ -243,11 +241,13 @@ class StreamSession:
                 if t.get("sources"):
                     card["sources"] = t["sources"]
                 tasks.append(card)
-            blocks.append({
-                "type": "plan",
-                "title": {"type": "plain_text", "text": section["name"]},
-                "tasks": tasks,
-            })
+            blocks.append(
+                {
+                    "type": "plan",
+                    "title": {"type": "plain_text", "text": section["name"]},
+                    "tasks": tasks,
+                }
+            )
         return blocks
 
     async def append_subagent_spawn(self, task_id: str, agent_type: str) -> None:

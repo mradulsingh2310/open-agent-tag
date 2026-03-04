@@ -13,9 +13,7 @@ class TestValidateToolArgs:
         assert result is None
 
     def test_valid_tool_multiple_required_args(self):
-        result = _validate_tool_args(
-            "read_file", {"repo": "org/repo", "path": "src/main.py"}
-        )
+        result = _validate_tool_args("read_file", {"repo": "org/repo", "path": "src/main.py"})
         assert result is None
 
     def test_unknown_tool_name(self):
@@ -53,9 +51,7 @@ class TestValidateToolArgs:
         assert "got str" in result
 
     def test_extra_args_are_allowed(self):
-        result = _validate_tool_args(
-            "search_code", {"pattern": "test", "extra_field": "ignored"}
-        )
+        result = _validate_tool_args("search_code", {"pattern": "test", "extra_field": "ignored"})
         assert result is None
 
     def test_empty_args_for_no_required_fields(self):

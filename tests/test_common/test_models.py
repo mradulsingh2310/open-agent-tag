@@ -49,15 +49,9 @@ class TestQueuedMessage:
 
     def test_equality(self):
         fixed_time = datetime(2025, 1, 15, 12, 0, 0)
-        msg1 = QueuedMessage(
-            text="a", user_id="U1", ts="1.1", channel="C1", received_at=fixed_time
-        )
-        msg2 = QueuedMessage(
-            text="a", user_id="U1", ts="1.1", channel="C1", received_at=fixed_time
-        )
-        msg3 = QueuedMessage(
-            text="b", user_id="U1", ts="1.1", channel="C1", received_at=fixed_time
-        )
+        msg1 = QueuedMessage(text="a", user_id="U1", ts="1.1", channel="C1", received_at=fixed_time)
+        msg2 = QueuedMessage(text="a", user_id="U1", ts="1.1", channel="C1", received_at=fixed_time)
+        msg3 = QueuedMessage(text="b", user_id="U1", ts="1.1", channel="C1", received_at=fixed_time)
         assert msg1 == msg2
         assert msg1 != msg3
 

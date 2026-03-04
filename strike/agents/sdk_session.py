@@ -47,7 +47,10 @@ class SDKSession:
         self.last_activity = time.time()
 
     def record_usage(
-        self, input_tokens: int, output_tokens: int, model: str = "unknown",
+        self,
+        input_tokens: int,
+        output_tokens: int,
+        model: str = "unknown",
         cost_usd: float = 0.0,
     ) -> None:
         """Accumulate token usage, cost, and record if tracker available."""
@@ -127,9 +130,7 @@ class SDKSessionManager:
             try:
                 await old_session.client.__aexit__(None, None, None)
             except Exception:
-                log.warning(
-                    "Error closing old session during model switch", exc_info=True
-                )
+                log.warning("Error closing old session during model switch", exc_info=True)
         else:
             # Cache miss — check DB for a previous session to resume
             resume_id = await self._resolve_resume_id(thread_ts)
@@ -218,9 +219,7 @@ class SDKSessionManager:
         log.info("Created fresh SDK session for thread %s", thread_ts)
         return session
 
-    async def send_message(
-        self, thread_ts: str, message: str
-    ) -> AsyncIterator[AssistantMessage]:
+    async def send_message(self, thread_ts: str, message: str) -> AsyncIterator[AssistantMessage]:
         """Send a message to an existing session and yield response messages.
 
         Raises KeyError if no session exists for this thread.

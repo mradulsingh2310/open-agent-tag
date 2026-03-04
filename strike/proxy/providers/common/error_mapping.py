@@ -28,8 +28,6 @@ def map_error(e: Exception) -> Exception:
             return OverloadedError(message, raw_error=str(e))
         return APIError(message, status_code=500, raw_error=str(e))
     if isinstance(e, openai.APIError):
-        return APIError(
-            str(e), status_code=getattr(e, "status_code", 500), raw_error=str(e)
-        )
+        return APIError(str(e), status_code=getattr(e, "status_code", 500), raw_error=str(e))
 
     return e

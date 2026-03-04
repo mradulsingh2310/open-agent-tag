@@ -49,9 +49,7 @@ def setup_otel() -> logging.Logger:
     from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
     from opentelemetry.sdk.resources import Resource
 
-    resource = Resource.create(
-        {"service.name": "strike", "deployment.environment": environment}
-    )
+    resource = Resource.create({"service.name": "strike", "deployment.environment": environment})
 
     # Logging provider
     log_exporter = OTLPLogExporter(endpoint=collector_url, insecure=True)
@@ -64,9 +62,7 @@ def setup_otel() -> logging.Logger:
 
     # Metrics provider
     metric_exporter = OTLPMetricExporter(endpoint=collector_url, insecure=True)
-    reader = PeriodicExportingMetricReader(
-        metric_exporter, export_interval_millis=30_000
-    )
+    reader = PeriodicExportingMetricReader(metric_exporter, export_interval_millis=30_000)
     meter_provider = MeterProvider(resource=resource, metric_readers=[reader])
     _meter = meter_provider.get_meter("strike.agent", version="1.0.0")
 

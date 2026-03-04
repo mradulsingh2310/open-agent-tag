@@ -53,9 +53,7 @@ class AnthropicToOpenAIConverter:
                         )
                     )
                 elif role == "user":
-                    result.extend(
-                        AnthropicToOpenAIConverter._convert_user_message(content)
-                    )
+                    result.extend(AnthropicToOpenAIConverter._convert_user_message(content))
             else:
                 result.append({"role": role, "content": str(content)})
 
@@ -136,9 +134,7 @@ class AnthropicToOpenAIConverter:
                 tool_content = get_block_attr(block, "content", "")
                 if isinstance(tool_content, list):
                     tool_content = "\n".join(
-                        item.get("text", str(item))
-                        if isinstance(item, dict)
-                        else str(item)
+                        item.get("text", str(item)) if isinstance(item, dict) else str(item)
                         for item in tool_content
                     )
                 result.append(
@@ -155,14 +151,31 @@ class AnthropicToOpenAIConverter:
     # Claude Code SDK client-side tools that are IDE constructs, not callable by
     # a backend model. These are stripped when proxying to non-Anthropic providers
     # to avoid burning ~10k tokens per request on schemas the model can never use.
-    _CLAUDE_CODE_CLIENT_TOOLS = frozenset({
-        "Bash", "Glob", "Grep", "Read", "Edit", "Write", "NotebookEdit",
-        "WebFetch", "WebSearch", "ExitPlanMode", "EnterPlanMode",
-        "AskUserQuestion", "Skill", "EnterWorktree",
-        "TaskCreate", "TaskGet", "TaskUpdate", "TaskList",
-        # Legacy names that may appear in older SDK versions
-        "TodoWrite", "TodoRead",
-    })
+    _CLAUDE_CODE_CLIENT_TOOLS = frozenset(
+        {
+            "Bash",
+            "Glob",
+            "Grep",
+            "Read",
+            "Edit",
+            "Write",
+            "NotebookEdit",
+            "WebFetch",
+            "WebSearch",
+            "ExitPlanMode",
+            "EnterPlanMode",
+            "AskUserQuestion",
+            "Skill",
+            "EnterWorktree",
+            "TaskCreate",
+            "TaskGet",
+            "TaskUpdate",
+            "TaskList",
+            # Legacy names that may appear in older SDK versions
+            "TodoWrite",
+            "TodoRead",
+        }
+    )
 
     @staticmethod
     def convert_tools(tools: list[Any]) -> list[dict[str, Any]]:
@@ -180,14 +193,16 @@ class AnthropicToOpenAIConverter:
             if name in AnthropicToOpenAIConverter._CLAUDE_CODE_CLIENT_TOOLS:
                 stripped += 1
                 continue
-            converted.append({
-                "type": "function",
-                "function": {
-                    "name": name,
-                    "description": tool.description or "",
-                    "parameters": tool.input_schema,
-                },
-            })
+            converted.append(
+                {
+                    "type": "function",
+                    "function": {
+                        "name": name,
+                        "description": tool.description or "",
+                        "parameters": tool.input_schema,
+                    },
+                }
+            )
 
         if stripped:
             logger.debug("TOOL_FILTER: stripped %d Claude Code client-side tools", stripped)

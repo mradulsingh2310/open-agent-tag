@@ -18,7 +18,6 @@ def _reset_registry():
 
 
 class TestPendingQuestion:
-
     def test_defaults(self):
         pq = PendingQuestion(thread_ts="123", questions=[])
         assert pq.answers == {}
@@ -32,7 +31,6 @@ class TestPendingQuestion:
 
 
 class TestQuestionRegistry:
-
     def test_singleton(self):
         r1 = QuestionRegistry.get_instance()
         r2 = QuestionRegistry.get_instance()
@@ -61,7 +59,6 @@ class TestQuestionRegistry:
 
 
 class TestWaitForAnswer:
-
     @pytest.mark.asyncio
     async def test_returns_pq_on_answer(self):
         reg = QuestionRegistry.get_instance()
@@ -110,7 +107,6 @@ class TestWaitForAnswer:
 
 
 class TestScheduleReminder:
-
     @pytest.mark.asyncio
     async def test_reminder_sent_when_still_pending(self):
         reg = QuestionRegistry.get_instance()

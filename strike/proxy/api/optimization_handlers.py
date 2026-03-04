@@ -22,8 +22,6 @@ from .models.responses import MessagesResponse, Usage
 logger = logging.getLogger(__name__)
 
 
-
-
 def try_prefix_detection(
     request_data: MessagesRequest, settings: Settings
 ) -> MessagesResponse | None:
@@ -44,9 +42,7 @@ def try_prefix_detection(
     )
 
 
-def try_quota_mock(
-    request_data: MessagesRequest, settings: Settings
-) -> MessagesResponse | None:
+def try_quota_mock(request_data: MessagesRequest, settings: Settings) -> MessagesResponse | None:
     """Mock quota probe requests."""
     if not settings.enable_network_probe_mock:
         return None
@@ -64,9 +60,7 @@ def try_quota_mock(
     )
 
 
-def try_title_skip(
-    request_data: MessagesRequest, settings: Settings
-) -> MessagesResponse | None:
+def try_title_skip(request_data: MessagesRequest, settings: Settings) -> MessagesResponse | None:
     """Skip title generation requests."""
     if not settings.enable_title_generation_skip:
         return None
@@ -104,9 +98,7 @@ def try_suggestion_skip(
     )
 
 
-def try_filepath_mock(
-    request_data: MessagesRequest, settings: Settings
-) -> MessagesResponse | None:
+def try_filepath_mock(request_data: MessagesRequest, settings: Settings) -> MessagesResponse | None:
     """Mock filepath extraction requests."""
     if not settings.enable_filepath_extraction_mock:
         return None
@@ -137,9 +129,7 @@ OPTIMIZATION_HANDLERS = [
 ]
 
 
-def try_optimizations(
-    request_data: MessagesRequest, settings: Settings
-) -> MessagesResponse | None:
+def try_optimizations(request_data: MessagesRequest, settings: Settings) -> MessagesResponse | None:
     """Run optimization handlers in order. Returns first match or None."""
     for handler in OPTIMIZATION_HANDLERS:
         result = handler(request_data, settings)

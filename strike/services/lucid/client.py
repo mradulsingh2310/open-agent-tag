@@ -35,9 +35,7 @@ class LucidClient:
             )
         return self._session
 
-    async def _request(
-        self, method: str, path: str, **kwargs: Any
-    ) -> dict | bytes:
+    async def _request(self, method: str, path: str, **kwargs: Any) -> dict | bytes:
         session = await self._get_session()
         url = f"{_BASE_URL}{path}"
         async with session.request(method, url, **kwargs) as resp:
@@ -136,9 +134,7 @@ class LucidClient:
 
         return f"Found {len(lines)} pages:\n\n" + "\n".join(lines)
 
-    async def export_document_image(
-        self, document_id: str, page_id: str = "0_0"
-    ) -> list[dict]:
+    async def export_document_image(self, document_id: str, page_id: str = "0_0") -> list[dict]:
         """Export a document page as PNG and return image content blocks."""
         try:
             session = await self._get_session()
@@ -150,9 +146,17 @@ class LucidClient:
                     body = await resp.text()
                     log.error(
                         "Lucid export %s/%s returned %d: %s",
-                        document_id, page_id, resp.status, body[:500],
+                        document_id,
+                        page_id,
+                        resp.status,
+                        body[:500],
                     )
-                    return [{"type": "text", "text": f"Lucid export error ({resp.status}): {body[:500]}"}]
+                    return [
+                        {
+                            "type": "text",
+                            "text": f"Lucid export error ({resp.status}): {body[:500]}",
+                        }
+                    ]
                 png_bytes = await resp.read()
         except Exception as e:
             return [{"type": "text", "text": f"Lucid export failed: {e}"}]

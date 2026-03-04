@@ -70,9 +70,7 @@ class TeamAuth:
                 name = ug.get("name", "")
                 if handle == self._usergroup_name or name == self._usergroup_name:
                     ug_id = ug.get("id")
-                    log.info(
-                        "Found usergroup '%s' with ID: %s", self._usergroup_name, ug_id
-                    )
+                    log.info("Found usergroup '%s' with ID: %s", self._usergroup_name, ug_id)
                     return ug_id
 
             log.warning("Usergroup '%s' not found in Slack", self._usergroup_name)

@@ -32,7 +32,6 @@ TOOL_LIMITS: dict[str, int] = {
     "resolve_slack_link": 20_000,
     "list_slack_channels": 10_000,
     "search_grafana_dashboards": 20_000,
-
     # Tier 2 — Medium (30K): search results, transcripts
     "search_code": 30_000,
     "search_slack": 30_000,
@@ -41,7 +40,6 @@ TOOL_LIMITS: dict[str, int] = {
     "get_jam_network_requests": 30_000,
     "get_jam_user_events": 30_000,
     "get_jam_video_transcript": 30_000,
-
     # Tier 3 — Large (50K): full content reads, diffs, logs
     "read_file": 50_000,
     "read_confluence_page": 50_000,
@@ -54,8 +52,8 @@ TOOL_LIMITS: dict[str, int] = {
 }
 
 GLOBAL_MAX_CHARS = 100_000  # absolute ceiling
-PREVIEW_CHARS = 2_000       # inline preview size
-DEFAULT_LIMIT = 30_000      # fallback for unknown tools
+PREVIEW_CHARS = 2_000  # inline preview size
+DEFAULT_LIMIT = 30_000  # fallback for unknown tools
 
 # ── Disk persistence directory ───────────────────────────────────────
 
@@ -68,6 +66,7 @@ def _ensure_results_dir() -> Path:
 
 
 # ── Public API ───────────────────────────────────────────────────────
+
 
 def process_tool_result(tool_name: str, text: str) -> dict[str, Any]:
     """Apply per-tool limit; persist to disk if over limit; return MCP result dict."""
@@ -83,7 +82,7 @@ def process_tool_result(tool_name: str, text: str) -> dict[str, Any]:
         f"\n\n[OUTPUT PERSISTED TO DISK — {len(text):,} chars total, "
         f"showing first {PREVIEW_CHARS:,}]\n"
         f"result_id: {result_id}\n"
-        f"Use process_large_result(result_id=\"{result_id}\", query=\"your question\") "
+        f'Use process_large_result(result_id="{result_id}", query="your question") '
         f"to extract focused answers from the full output."
     )
     return {"content": [{"type": "text", "text": preview + truncation_notice}]}
@@ -97,7 +96,9 @@ def persist_result(tool_name: str, text: str) -> tuple[str, str]:
     path.write_text(text, encoding="utf-8")
     log.info(
         "Persisted %s result to disk: %s (%s chars)",
-        tool_name, result_id, f"{len(text):,}",
+        tool_name,
+        result_id,
+        f"{len(text):,}",
     )
     preview = text[:PREVIEW_CHARS]
     return result_id, preview

@@ -99,9 +99,7 @@ def build_ask_user_tool():
 
         questions = args.get("questions", [])
         if not questions:
-            return {
-                "content": [{"type": "text", "text": "Error: No questions provided."}]
-            }
+            return {"content": [{"type": "text", "text": "Error: No questions provided."}]}
 
         # Register PQ early so the button handler can find it immediately
         registry = QuestionRegistry.get_instance()

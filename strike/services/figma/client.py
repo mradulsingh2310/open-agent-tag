@@ -27,9 +27,7 @@ class FigmaClient:
 
     async def _get_session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
-            self._session = aiohttp.ClientSession(
-                headers={"X-Figma-Token": self._token}
-            )
+            self._session = aiohttp.ClientSession(headers={"X-Figma-Token": self._token})
         return self._session
 
     async def close(self) -> None:
@@ -55,9 +53,7 @@ class FigmaClient:
             if self._cached_projects is not None:
                 return self._cached_projects
 
-            resp = await self._get_with_retry(
-                f"{FIGMA_API}/teams/{self._team_id}/projects"
-            )
+            resp = await self._get_with_retry(f"{FIGMA_API}/teams/{self._team_id}/projects")
             async with resp:
                 if resp.status != 200:
                     log.warning("Failed to fetch team projects: %d", resp.status)
@@ -65,8 +61,7 @@ class FigmaClient:
                 data = await resp.json()
 
             self._cached_projects = [
-                {"id": str(p["id"]), "name": p.get("name", "")}
-                for p in data.get("projects", [])
+                {"id": str(p["id"]), "name": p.get("name", "")} for p in data.get("projects", [])
             ]
             log.info(
                 "Discovered %d Figma projects for team %s",
@@ -93,9 +88,7 @@ class FigmaClient:
 
             projects = await self._get_team_projects()
 
-            results = await asyncio.gather(
-                *(self._fetch_project_files(p["id"]) for p in projects)
-            )
+            results = await asyncio.gather(*(self._fetch_project_files(p["id"]) for p in projects))
             self._cached_files = {pid: files for pid, files in results}
 
             total = sum(len(files) for files in self._cached_files.values())
@@ -125,7 +118,9 @@ class FigmaClient:
                 name = f.get("name", "")
                 file_key = f.get("key", "?")
                 last_mod = f.get("last_modified", "?")[:10]  # date only
-                lines.append(f"- {name} | key: {file_key} | project: {proj_name} | modified: {last_mod}")
+                lines.append(
+                    f"- {name} | key: {file_key} | project: {proj_name} | modified: {last_mod}"
+                )
 
         if not lines:
             return "No Figma files found."
@@ -156,7 +151,9 @@ class FigmaClient:
             async with resp:
                 if resp.status != 200:
                     body = await resp.text()
-                    return f"Failed to read node {node_id} in {file_key} ({resp.status}): {body[:200]}"
+                    return (
+                        f"Failed to read node {node_id} in {file_key} ({resp.status}): {body[:200]}"
+                    )
                 data = await resp.json()
 
             file_name = data.get("name", "Untitled")
@@ -188,9 +185,7 @@ class FigmaClient:
             parts.append("### Structure\n" + "\n".join(tree_lines))
 
         if include_comments:
-            resp = await self._get_with_retry(
-                f"{FIGMA_API}/files/{file_key}/comments"
-            )
+            resp = await self._get_with_retry(f"{FIGMA_API}/files/{file_key}/comments")
             async with resp:
                 if resp.status == 200:
                     comments_data = await resp.json()
@@ -203,9 +198,7 @@ class FigmaClient:
                             if message:
                                 comment_lines.append(f"• **{user}**: {message}")
                         if comment_lines:
-                            parts.append(
-                                "### Comments\n" + "\n".join(comment_lines)
-                            )
+                            parts.append("### Comments\n" + "\n".join(comment_lines))
 
         return "\n\n".join(parts)
 

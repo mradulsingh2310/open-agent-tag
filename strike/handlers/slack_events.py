@@ -37,6 +37,7 @@ log = logging.getLogger("strike.slack")
 
 # ── Session loop + edit helpers ──────────────────────────────────────
 
+
 async def _run_session_loop(
     *,
     initial_query: str,
@@ -138,10 +139,7 @@ async def _handle_edit(
             client, channel, thread_ts, original_ts, limit=10
         )
         if thread_context:
-            edit_msg = (
-                f"**Thread Context:**\n\n{thread_context}\n\n---\n\n"
-                f"**{edit_msg}**"
-            )
+            edit_msg = f"**Thread Context:**\n\n{thread_context}\n\n---\n\n**{edit_msg}**"
 
     session_manager = get_session_manager()
 
@@ -177,13 +175,9 @@ async def _handle_edit(
             task.cancel()
         await session_manager.enqueue_priority(
             thread_ts,
-            QueuedMessage(
-                text=edit_msg, user_id=user_id, ts=original_ts, channel=channel
-            ),
+            QueuedMessage(text=edit_msg, user_id=user_id, ts=original_ts, channel=channel),
         )
-        asyncio.create_task(
-            _respawn_after_cancel(thread_ts, session_manager, **session_kwargs)
-        )
+        asyncio.create_task(_respawn_after_cancel(thread_ts, session_manager, **session_kwargs))
         return
 
     # State 3: Already replied, SDK session still alive
@@ -199,35 +193,48 @@ async def _handle_edit(
 
 # ── /compact handler ─────────────────────────────────────────────────
 
+
 async def _handle_compact(
     *,
     channel: str,
     thread_ts: str,
     client,
     ctx: SlackAppContext,
+    user_id: str | None = None,
+    team_id: str | None = None,
 ) -> None:
     """Send /compact to the SDK session and report token savings."""
-    if ctx.sdk_manager is None:
-        await client.chat_postMessage(
-            channel=channel, thread_ts=thread_ts,
-            text="No active conversation to compact. Start a conversation first.",
-        )
-        return
+    from strike.handlers.stream_manager import StreamSession
 
     session = ctx.sdk_manager.get_session(thread_ts)
     if session is None:
         await client.chat_postMessage(
-            channel=channel, thread_ts=thread_ts,
+            channel=channel,
+            thread_ts=thread_ts,
             text="No active conversation to compact. Start a conversation first.",
         )
         return
 
     pre_tokens = session.total_input_tokens
 
-    await client.chat_postMessage(
-        channel=channel, thread_ts=thread_ts,
-        text="Compacting conversation...",
+    # Use streaming message for real-time progress
+    stream = StreamSession(
+        client,
+        channel,
+        thread_ts,
+        recipient_team_id=team_id,
+        recipient_user_id=user_id,
     )
+    started = await stream.start("compact")
+    if started:
+        await stream.update_plan_title("Compacting conversation...")
+    else:
+        # Fallback to regular message if streaming unavailable
+        await client.chat_postMessage(
+            channel=channel,
+            thread_ts=thread_ts,
+            text="Compacting conversation...",
+        )
 
     try:
         await session.client.query("/compact")
@@ -267,19 +274,31 @@ async def _handle_compact(
         else:
             result_text = f"Conversation compacted.\n{hud_text}"
 
-        await client.chat_postMessage(
-            channel=channel, thread_ts=thread_ts,
-            text=result_text,
-        )
+        if stream.is_active:
+            await stream.append_text(result_text)
+            await stream.stop()
+        else:
+            await client.chat_postMessage(
+                channel=channel,
+                thread_ts=thread_ts,
+                text=result_text,
+            )
     except Exception:
         log.exception("Error during /compact for thread %s", thread_ts)
-        await client.chat_postMessage(
-            channel=channel, thread_ts=thread_ts,
-            text="Failed to compact conversation. Try again later.",
-        )
+        error_text = "Failed to compact conversation. Try again later."
+        if stream.is_active:
+            await stream.append_text(error_text)
+            await stream.stop()
+        else:
+            await client.chat_postMessage(
+                channel=channel,
+                thread_ts=thread_ts,
+                text=error_text,
+            )
 
 
 # ── Core message handling ────────────────────────────────────────────
+
 
 async def _handle_query(
     *,
@@ -309,12 +328,18 @@ async def _handle_query(
     if user_query.strip().lower() in ("/compact", "compact"):
         if await session_manager.is_active(thread_ts):
             await client.chat_postMessage(
-                channel=channel, thread_ts=thread_ts,
+                channel=channel,
+                thread_ts=thread_ts,
                 text="A query is still running. Wait for it to finish before compacting.",
             )
             return
         await _handle_compact(
-            channel=channel, thread_ts=thread_ts, client=client, ctx=ctx,
+            channel=channel,
+            thread_ts=thread_ts,
+            client=client,
+            ctx=ctx,
+            user_id=user_id,
+            team_id=team_id,
         )
         return
 
@@ -354,6 +379,7 @@ async def _handle_query(
         existing = ctx.sdk_manager.get_session(thread_ts)
         if existing and existing.model_override:
             from strike.common.llm_settings import DEFAULT_VISION_MODEL
+
             if existing.model_override == DEFAULT_VISION_MODEL:
                 log.info(
                     "No images in new message — clearing vision model override for %s",
@@ -372,8 +398,7 @@ async def _handle_query(
         )
         if thread_context:
             clean_query = (
-                f"**Thread Context:**\n\n{thread_context}\n\n---\n\n"
-                f"**Your task:** {clean_query}"
+                f"**Thread Context:**\n\n{thread_context}\n\n---\n\n**Your task:** {clean_query}"
             )
 
     if flags.plan_mode and not can_code:
@@ -404,9 +429,7 @@ async def _handle_query(
                     f"Implement this plan now.\n\n{clean_query}"
                 )
             else:
-                clean_query = (
-                    "Plan approved. Proceed with implementation.\n\n" + clean_query
-                )
+                clean_query = "Plan approved. Proceed with implementation.\n\n" + clean_query
             flags.plan_mode = False
 
     loop_task = asyncio.create_task(
@@ -421,9 +444,7 @@ async def _handle_query(
             client=client,
             sdk_manager=ctx.sdk_manager,
             mcp_server=ctx.mcp_server,
-            worktree_root=ctx.worktree_manager.WORKTREE_ROOT
-            if ctx.worktree_manager
-            else None,
+            worktree_root=ctx.worktree_manager.WORKTREE_ROOT if ctx.worktree_manager else None,
             worktree_manager=ctx.worktree_manager,
             is_proceed=is_proceed,
             repo_manager=repo_manager or ctx.repo_manager,
@@ -455,9 +476,7 @@ async def _enqueue_message(
     queue_size = await session_manager.enqueue(thread_ts, queued_msg)
 
     try:
-        await client.reactions_add(
-            channel=channel, timestamp=ts, name=_HOURGLASS_REACTION
-        )
+        await client.reactions_add(channel=channel, timestamp=ts, name=_HOURGLASS_REACTION)
     except Exception:
         log.debug("Failed to add hourglass reaction")
 
@@ -472,6 +491,7 @@ async def _enqueue_message(
 
 
 # ── Cancel via emoji reaction ────────────────────────────────────────
+
 
 async def _handle_cancel_reaction(
     event: dict[str, Any],
@@ -494,9 +514,7 @@ async def _handle_cancel_reaction(
 
     if task is None:
         try:
-            result = await client.conversations_replies(
-                channel=channel, ts=message_ts, limit=1
-            )
+            result = await client.conversations_replies(channel=channel, ts=message_ts, limit=1)
             msgs = result.get("messages", [])
             if msgs:
                 thread_ts = msgs[0].get("thread_ts", "")

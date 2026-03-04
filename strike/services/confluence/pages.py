@@ -18,9 +18,7 @@ class ConfluencePagesMixin:
     """Mixin providing page operations."""
 
     @retry()
-    async def search(
-        self, query: str, space: str | None = None, limit: int = 10
-    ) -> str:
+    async def search(self, query: str, space: str | None = None, limit: int = 10) -> str:
         """Search Confluence using CQL. Returns titles + excerpts + URLs."""
         from .client import _diagnose_status
 
@@ -63,9 +61,7 @@ class ConfluencePagesMixin:
                 excerpt = BeautifulSoup(excerpt, "html.parser").get_text()[:150]
 
             lines.append(
-                f"• **{title}** (id: {page_id}, space: {space_key})\n"
-                f"  {excerpt}\n"
-                f"  {page_url}"
+                f"• **{title}** (id: {page_id}, space: {space_key})\n  {excerpt}\n  {page_url}"
             )
 
         return "\n\n".join(lines)
@@ -151,7 +147,11 @@ class ConfluencePagesMixin:
 
     @retry(max_retries=2)
     async def update_page(
-        self, page_id: str, title: str, body_html: str, version_number: int,
+        self,
+        page_id: str,
+        title: str,
+        body_html: str,
+        version_number: int,
     ) -> dict | None:
         """Update an existing Confluence page. Returns updated page dict or None."""
         session = await self._get_session()

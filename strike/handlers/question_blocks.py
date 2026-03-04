@@ -40,25 +40,29 @@ def build_question_preview_blocks(
         header = q.get("header", "")
         question_text = q.get("question", "")
         display = f"*{header}*: {question_text}" if header else question_text
-        blocks.append({
-            "type": "section",
-            "text": {"type": "mrkdwn", "text": display},
-        })
+        blocks.append(
+            {
+                "type": "section",
+                "text": {"type": "mrkdwn", "text": display},
+            }
+        )
 
     blocks.append({"type": "divider"})
 
-    blocks.append({
-        "type": "actions",
-        "elements": [
-            {
-                "type": "button",
-                "text": {"type": "plain_text", "text": "Answer Questions"},
-                "action_id": "question_open_modal",
-                "value": thread_ts,
-                "style": "primary",
-            }
-        ],
-    })
+    blocks.append(
+        {
+            "type": "actions",
+            "elements": [
+                {
+                    "type": "button",
+                    "text": {"type": "plain_text", "text": "Answer Questions"},
+                    "action_id": "question_open_modal",
+                    "value": thread_ts,
+                    "style": "primary",
+                }
+            ],
+        }
+    )
 
     return blocks
 
@@ -81,15 +85,19 @@ def build_question_modal(
         multi = q.get("multiSelect", False)
 
         if header:
-            modal_blocks.append({
-                "type": "header",
-                "text": {"type": "plain_text", "text": header[:150]},
-            })
+            modal_blocks.append(
+                {
+                    "type": "header",
+                    "text": {"type": "plain_text", "text": header[:150]},
+                }
+            )
 
-        modal_blocks.append({
-            "type": "context",
-            "elements": [{"type": "mrkdwn", "text": question_text}],
-        })
+        modal_blocks.append(
+            {
+                "type": "context",
+                "elements": [{"type": "mrkdwn", "text": question_text}],
+            }
+        )
 
         # Build option objects with mrkdwn text
         block_options = []
@@ -107,41 +115,47 @@ def build_question_modal(
                 }
             block_options.append(option_obj)
 
-        block_options.append({
-            "text": {"type": "mrkdwn", "text": "Other"},
-            "value": "__other__",
-        })
+        block_options.append(
+            {
+                "text": {"type": "mrkdwn", "text": "Other"},
+                "value": "__other__",
+            }
+        )
 
         element_type = "checkboxes" if multi else "radio_buttons"
 
-        modal_blocks.append({
-            "type": "input",
-            "block_id": f"question_block_{idx}",
-            "optional": True,
-            "element": {
-                "type": element_type,
-                "action_id": f"question_select_{idx}",
-                "options": block_options,
-            },
-            "label": {"type": "plain_text", "text": "Select an option"},
-        })
+        modal_blocks.append(
+            {
+                "type": "input",
+                "block_id": f"question_block_{idx}",
+                "optional": True,
+                "element": {
+                    "type": element_type,
+                    "action_id": f"question_select_{idx}",
+                    "options": block_options,
+                },
+                "label": {"type": "plain_text", "text": "Select an option"},
+            }
+        )
 
         # Free-text custom answer
-        modal_blocks.append({
-            "type": "input",
-            "block_id": f"question_other_block_{idx}",
-            "optional": True,
-            "element": {
-                "type": "plain_text_input",
-                "action_id": f"question_other_input_{idx}",
-                "multiline": True,
-                "placeholder": {
-                    "type": "plain_text",
-                    "text": "Type your own answer here...",
+        modal_blocks.append(
+            {
+                "type": "input",
+                "block_id": f"question_other_block_{idx}",
+                "optional": True,
+                "element": {
+                    "type": "plain_text_input",
+                    "action_id": f"question_other_input_{idx}",
+                    "multiline": True,
+                    "placeholder": {
+                        "type": "plain_text",
+                        "text": "Type your own answer here...",
+                    },
                 },
-            },
-            "label": {"type": "plain_text", "text": "Custom answer (optional)"},
-        })
+                "label": {"type": "plain_text", "text": "Custom answer (optional)"},
+            }
+        )
 
         modal_blocks.append({"type": "divider"})
 
@@ -169,10 +183,12 @@ def build_answered_blocks(
     blocks: list[dict[str, Any]] = []
 
     if skipped:
-        blocks.append({
-            "type": "section",
-            "text": {"type": "mrkdwn", "text": ":fast_forward: *Questions skipped*"},
-        })
+        blocks.append(
+            {
+                "type": "section",
+                "text": {"type": "mrkdwn", "text": ":fast_forward: *Questions skipped*"},
+            }
+        )
         return blocks
 
     for idx, q in enumerate(questions):
@@ -189,19 +205,23 @@ def build_answered_blocks(
         if isinstance(answer, list):
             answer = ", ".join(answer)
 
-        blocks.append({
-            "type": "section",
-            "text": {
-                "type": "mrkdwn",
-                "text": f"{display_text}\n{emoji} {answer}",
-            },
-        })
+        blocks.append(
+            {
+                "type": "section",
+                "text": {
+                    "type": "mrkdwn",
+                    "text": f"{display_text}\n{emoji} {answer}",
+                },
+            }
+        )
 
-    blocks.append({
-        "type": "context",
-        "elements": [
-            {"type": "mrkdwn", "text": ":white_check_mark: Answers submitted"},
-        ],
-    })
+    blocks.append(
+        {
+            "type": "context",
+            "elements": [
+                {"type": "mrkdwn", "text": ":white_check_mark: Answers submitted"},
+            ],
+        }
+    )
 
     return blocks

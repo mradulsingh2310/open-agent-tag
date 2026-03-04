@@ -259,12 +259,8 @@ class TestThreadReading:
             for i in range(5)
         ]
         mock_bot = AsyncMock()
-        mock_bot.conversations_replies = AsyncMock(
-            return_value={"messages": messages}
-        )
-        mock_bot.users_info = AsyncMock(
-            return_value={"user": {"profile": {"display_name": "Bob"}}}
-        )
+        mock_bot.conversations_replies = AsyncMock(return_value={"messages": messages})
+        mock_bot.users_info = AsyncMock(return_value={"user": {"profile": {"display_name": "Bob"}}})
 
         client = object.__new__(SlackContextClient)
         client._bot_client = mock_bot

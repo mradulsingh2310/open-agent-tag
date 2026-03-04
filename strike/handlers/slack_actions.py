@@ -30,6 +30,7 @@ log = logging.getLogger("strike.slack")
 
 # ── Plan mode button actions ─────────────────────────────────────────
 
+
 async def handle_plan_proceed(ack, body, client, ctx: SlackAppContext) -> None:
     await ack()
     if ctx.sdk_manager is None or ctx.mcp_server is None:
@@ -66,9 +67,7 @@ async def handle_plan_proceed(ack, body, client, ctx: SlackAppContext) -> None:
     except Exception:
         log.debug("Failed to update plan button message", exc_info=True)
 
-    plan_text = await _fetch_plan_from_thread(
-        client, channel, thread_ts, button_message_ts
-    )
+    plan_text = await _fetch_plan_from_thread(client, channel, thread_ts, button_message_ts)
     if not plan_text:
         await client.chat_postMessage(
             channel=channel,
@@ -79,9 +78,7 @@ async def handle_plan_proceed(ack, body, client, ctx: SlackAppContext) -> None:
 
     await ctx.sdk_manager.cancel(thread_ts)
 
-    impl_query = (
-        f"## Approved Plan\n\n{plan_text}\n\n---\n\nImplement this plan now."
-    )
+    impl_query = f"## Approved Plan\n\n{plan_text}\n\n---\n\nImplement this plan now."
 
     session_manager = get_session_manager()
     task = asyncio.create_task(
@@ -96,9 +93,7 @@ async def handle_plan_proceed(ack, body, client, ctx: SlackAppContext) -> None:
             session_manager=session_manager,
             sdk_manager=ctx.sdk_manager,
             mcp_server=ctx.mcp_server,
-            worktree_root=ctx.worktree_manager.WORKTREE_ROOT
-            if ctx.worktree_manager
-            else None,
+            worktree_root=ctx.worktree_manager.WORKTREE_ROOT if ctx.worktree_manager else None,
             worktree_manager=ctx.worktree_manager,
             is_proceed=True,
             repo_manager=ctx.repo_manager,
@@ -186,9 +181,7 @@ async def handle_plan_show(ack, body, client, ctx: SlackAppContext) -> None:
             session_manager=session_manager,
             sdk_manager=ctx.sdk_manager,
             mcp_server=ctx.mcp_server,
-            worktree_root=ctx.worktree_manager.WORKTREE_ROOT
-            if ctx.worktree_manager
-            else None,
+            worktree_root=ctx.worktree_manager.WORKTREE_ROOT if ctx.worktree_manager else None,
             repo_manager=ctx.repo_manager,
             can_code=can_code,
             session_store=ctx.session_store,
@@ -220,12 +213,11 @@ async def handle_plan_cancel(ack, body, client, ctx: SlackAppContext) -> None:
         try:
             await ctx.worktree_manager.cleanup_task(thread_ts)
         except Exception:
-            log.warning(
-                "Failed to cleanup worktrees for %s", thread_ts, exc_info=True
-            )
+            log.warning("Failed to cleanup worktrees for %s", thread_ts, exc_info=True)
 
 
 # ── Plan feedback modal submission ───────────────────────────────────
+
 
 async def handle_plan_feedback_modal(ack, body, client, ctx: SlackAppContext) -> None:
     await ack()
@@ -283,9 +275,7 @@ async def handle_plan_feedback_modal(ack, body, client, ctx: SlackAppContext) ->
                 blocks=build_feedback_submitted_blocks(feedback_text),
             )
         except Exception:
-            log.debug(
-                "Failed to update button message with feedback", exc_info=True
-            )
+            log.debug("Failed to update button message with feedback", exc_info=True)
 
     user_id = body.get("user", {}).get("id", "")
     session_manager = get_session_manager()
@@ -306,9 +296,7 @@ async def handle_plan_feedback_modal(ack, body, client, ctx: SlackAppContext) ->
             session_manager=session_manager,
             sdk_manager=ctx.sdk_manager,
             mcp_server=ctx.mcp_server,
-            worktree_root=ctx.worktree_manager.WORKTREE_ROOT
-            if ctx.worktree_manager
-            else None,
+            worktree_root=ctx.worktree_manager.WORKTREE_ROOT if ctx.worktree_manager else None,
             repo_manager=ctx.repo_manager,
             can_code=can_code,
             session_store=ctx.session_store,
@@ -318,6 +306,7 @@ async def handle_plan_feedback_modal(ack, body, client, ctx: SlackAppContext) ->
 
 
 # ── Question action handlers ────────────────────────────────────────
+
 
 async def handle_question_open_modal(ack, body, client, ctx: SlackAppContext) -> None:
     await ack()
@@ -381,9 +370,7 @@ async def handle_question_submit_modal(ack, body, client, view, ctx: SlackAppCon
         if selected:
             value = selected.get("value", "")
             if value == "__other__":
-                other_state = state_values.get(other_block_id, {}).get(
-                    other_action_id, {}
-                )
+                other_state = state_values.get(other_block_id, {}).get(other_action_id, {})
                 value = other_state.get("value", "Other")
             answers[str(idx)] = value
             continue
@@ -399,17 +386,13 @@ async def handle_question_submit_modal(ack, body, client, view, ctx: SlackAppCon
                 else:
                     values.append(v)
             if has_other:
-                other_state = state_values.get(other_block_id, {}).get(
-                    other_action_id, {}
-                )
+                other_state = state_values.get(other_block_id, {}).get(other_action_id, {})
                 other_text = other_state.get("value", "Other")
                 values.append(other_text)
             answers[str(idx)] = values
             continue
 
-        other_state = state_values.get(other_block_id, {}).get(
-            other_action_id, {}
-        )
+        other_state = state_values.get(other_block_id, {}).get(other_action_id, {})
         custom_text = other_state.get("value")
         if custom_text:
             answers[str(idx)] = custom_text

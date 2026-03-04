@@ -10,6 +10,7 @@ from typing import Any
 from strike.common.retry import retry
 from strike.infra.telemetry import get_instruments
 
+
 def _filter_diff_files(
     files: list[dict],
     app_paths: list[str],
@@ -33,6 +34,7 @@ def _filter_diff_files(
         if not belongs_to_other:
             filtered.append(f)
     return filtered
+
 
 log = logging.getLogger("strike.tools")
 
@@ -64,9 +66,7 @@ class ToolDispatcher:
         self._lucid = lucid_client
 
     @retry(max_retries=3, soft_fail=True)
-    async def dispatch(
-        self, tool_name: str, tool_input: dict[str, Any]
-    ) -> str | list[dict]:
+    async def dispatch(self, tool_name: str, tool_input: dict[str, Any]) -> str | list[dict]:
         instruments = get_instruments()
         attrs = {"tool_name": tool_name}
 
@@ -197,9 +197,7 @@ class ToolDispatcher:
 
     # ── Slack context tools ──────────────────────────────────────────
 
-    _SLACK_UNAVAILABLE = (
-        "Slack context tools not available — SLACK_USER_TOKEN not configured."
-    )
+    _SLACK_UNAVAILABLE = "Slack context tools not available — SLACK_USER_TOKEN not configured."
 
     async def _handle_search_slack(self, inp: dict) -> str:
         if not self._slack:
@@ -256,7 +254,8 @@ class ToolDispatcher:
 
         if not app_paths:
             return await self._github.get_pr_diff(
-                repo=repo, pr_number=pr_number,
+                repo=repo,
+                pr_number=pr_number,
             )
 
         # Fetch raw files and filter to this app + shared
@@ -291,14 +290,16 @@ class ToolDispatcher:
         if not self._jam:
             return self._JAM_UNAVAILABLE
         return await self._jam.get_console_logs(
-            jam_id=inp["jam_id"], level=inp.get("level"),
+            jam_id=inp["jam_id"],
+            level=inp.get("level"),
         )
 
     async def _handle_get_jam_network_requests(self, inp: dict) -> str:
         if not self._jam:
             return self._JAM_UNAVAILABLE
         return await self._jam.get_network_requests(
-            jam_id=inp["jam_id"], status=inp.get("status"),
+            jam_id=inp["jam_id"],
+            status=inp.get("status"),
         )
 
     async def _handle_get_jam_screenshot(self, inp: dict) -> list[dict]:
@@ -323,9 +324,7 @@ class ToolDispatcher:
 
     # ── Grafana tools ─────────────────────────────────────────────────
 
-    _GRAFANA_UNAVAILABLE = (
-        "Grafana tools not available — GRAFANA_URL/GRAFANA_TOKEN not configured."
-    )
+    _GRAFANA_UNAVAILABLE = "Grafana tools not available — GRAFANA_URL/GRAFANA_TOKEN not configured."
 
     async def _handle_query_grafana_logs(self, inp: dict) -> str:
         if not self._grafana:
@@ -344,9 +343,7 @@ class ToolDispatcher:
 
     # ── Lucid Charts tools ───────────────────────────────────────────
 
-    _LUCID_UNAVAILABLE = (
-        "Lucid tools not available — LUCID_API_KEY not configured."
-    )
+    _LUCID_UNAVAILABLE = "Lucid tools not available — LUCID_API_KEY not configured."
 
     async def _handle_search_lucid_documents(self, inp: dict) -> str:
         if not self._lucid:

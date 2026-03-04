@@ -70,11 +70,7 @@ class SlackContextClientBase:
         lines = []
         for ch in self._channels:
             kw = ", ".join(ch.keywords) if ch.keywords else "none"
-            lines.append(
-                f"• **{ch.name}** (id: {ch.id})\n"
-                f"  {ch.description}\n"
-                f"  Keywords: {kw}"
-            )
+            lines.append(f"• **{ch.name}** (id: {ch.id})\n  {ch.description}\n  Keywords: {kw}")
         return "\n\n".join(lines)
 
     @retry()

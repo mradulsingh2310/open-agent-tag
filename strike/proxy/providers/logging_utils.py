@@ -12,6 +12,7 @@ import logging
 
 logger = logging.getLogger(__name__)
 
+
 def _extract_text_from_content(content: Any) -> str:
     """Extract concatenated text from message content (str or list of content blocks)."""
     if isinstance(content, str):
@@ -91,9 +92,7 @@ def build_request_summary(request_data: Any) -> dict[str, Any]:
 
     # Count message types
     user_count = sum(1 for m in messages if getattr(m, "role", None) == "user")
-    assistant_count = sum(
-        1 for m in messages if getattr(m, "role", None) == "assistant"
-    )
+    assistant_count = sum(1 for m in messages if getattr(m, "role", None) == "assistant")
 
     return {
         "fingerprint": generate_request_fingerprint(messages),
@@ -110,13 +109,9 @@ def build_request_summary(request_data: Any) -> dict[str, Any]:
     }
 
 
-def log_full_payload(
-    logger_instance: Any, request_id: str, payload: dict[str, Any]
-) -> None:
+def log_full_payload(logger_instance: Any, request_id: str, payload: dict[str, Any]) -> None:
     """Log full payload to the standard logger."""
-    logger_instance.debug(
-        f"FULL_PAYLOAD [{request_id}]: {json.dumps(payload, default=str)}"
-    )
+    logger_instance.debug(f"FULL_PAYLOAD [{request_id}]: {json.dumps(payload, default=str)}")
 
 
 def log_request_compact(
@@ -137,9 +132,7 @@ def log_request_compact(
 
     # Always log full payload
     try:
-        payload = (
-            request_data.model_dump() if hasattr(request_data, "model_dump") else {}
-        )
+        payload = request_data.model_dump() if hasattr(request_data, "model_dump") else {}
         log_full_payload(logger_instance, request_id, payload)
     except Exception as e:
         logger.debug(f"Could not dump request data: {e}")

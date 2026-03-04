@@ -129,6 +129,7 @@ class TestDispatcherJamGrafana:
     @pytest.mark.asyncio
     async def test_jam_delegates_to_client(self):
         from unittest.mock import AsyncMock
+
         mock_jam = AsyncMock()
         mock_jam.get_details = AsyncMock(return_value="Bug details")
         d = self._make_dispatcher(jam_client=mock_jam)
@@ -139,6 +140,7 @@ class TestDispatcherJamGrafana:
     @pytest.mark.asyncio
     async def test_grafana_delegates_to_client(self):
         from unittest.mock import AsyncMock
+
         mock_grafana = AsyncMock()
         mock_grafana.query_loki = AsyncMock(return_value="Found 3 log entries")
         d = self._make_dispatcher(grafana_client=mock_grafana)
