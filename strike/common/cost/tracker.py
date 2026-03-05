@@ -54,11 +54,23 @@ class CostTracker:
         input_tokens: int,
         output_tokens: int,
         model_pricing: dict[str, dict[str, float]],
+        total_cost_usd: float | None = None,
     ) -> CostEntry:
-        """Record a single API call. Auto-logs per-call cost."""
-        pricing = model_pricing.get(model, {})
-        input_cost = input_tokens * pricing.get("input", 0) / 1_000_000
-        output_cost = output_tokens * pricing.get("output", 0) / 1_000_000
+        """Record a single API call. Auto-logs per-call cost.
+
+        Args:
+            total_cost_usd: Pre-computed cost from the CLI (accounts for cache pricing).
+                            If provided, used directly instead of flat per-token calculation.
+        """
+        if total_cost_usd is not None:
+            # Use CLI-provided cost (accurate with cache pricing)
+            input_cost = total_cost_usd
+            output_cost = 0.0
+        else:
+            # Fallback: flat per-token pricing (no cache awareness)
+            pricing = model_pricing.get(model, {})
+            input_cost = input_tokens * pricing.get("input", 0) / 1_000_000
+            output_cost = output_tokens * pricing.get("output", 0) / 1_000_000
 
         entry = CostEntry(
             phase=self._phase,
@@ -73,15 +85,13 @@ class CostTracker:
             self._entries.append(entry)
 
         log.info(
-            "[%s/%s] %s: %d in + %d out = %d tokens | $%.4f in + $%.4f out = $%.4f",
+            "[%s/%s] %s: %d in + %d out = %d tokens | $%.4f",
             self.name,
             entry.phase,
             model,
             input_tokens,
             output_tokens,
             entry.total_tokens,
-            input_cost,
-            output_cost,
             entry.total_cost_usd,
         )
         return entry

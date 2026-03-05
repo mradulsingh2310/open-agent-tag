@@ -296,8 +296,7 @@ class TestAgentRunnerInterimIntegration:
         mock_session.plan_mode = False
         mock_session.cost_tracker = None
         mock_session.record_usage = MagicMock()
-        mock_session.total_input_tokens = 0
-        mock_session.total_output_tokens = 0
+        mock_session.context_tokens = 0
         mock_session.round_count = 0
         mock_session.loaded_claude_mds = set()
 

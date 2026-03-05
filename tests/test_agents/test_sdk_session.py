@@ -31,8 +31,7 @@ class TestSDKSession:
         assert session.client is mock_client
         assert session.plan_mode is False
         assert session.model_override is None
-        assert session.total_input_tokens == 0
-        assert session.total_output_tokens == 0
+        assert session.context_tokens == 0
         assert session.round_count == 0
 
     def test_with_plan_mode(self):
@@ -75,14 +74,22 @@ class TestSDKSession:
             client=MagicMock(),
         )
 
-        session.record_usage(100, 50)
-        assert session.total_input_tokens == 100
-        assert session.total_output_tokens == 50
+        # First turn: 100 input + 50 cache_read = 150 context
+        session.record_usage(
+            usage={"input_tokens": 100, "cache_read_input_tokens": 50, "output_tokens": 30},
+            session_cost_usd=0.01,
+        )
+        assert session.context_tokens == 150
+        assert session.total_cost_usd == 0.01
         assert session.round_count == 1
 
-        session.record_usage(200, 100)
-        assert session.total_input_tokens == 300
-        assert session.total_output_tokens == 150
+        # Second turn: context is replaced (snapshot), not accumulated
+        session.record_usage(
+            usage={"input_tokens": 10, "cache_read_input_tokens": 200, "cache_creation_input_tokens": 50, "output_tokens": 80},
+            session_cost_usd=0.03,
+        )
+        assert session.context_tokens == 260  # 10 + 200 + 50
+        assert session.total_cost_usd == 0.03  # replaced, not accumulated
         assert session.round_count == 2
 
 
@@ -604,8 +611,7 @@ class TestModelSwitching:
 
             # Simulate accumulated state
             session_v1.worktree_path = "/tmp/worktree/thread_carry"
-            session_v1.total_input_tokens = 5000
-            session_v1.total_output_tokens = 2000
+            session_v1.context_tokens = 5000
             session_v1.round_count = 3
             tracker = CostTracker("carry_test")
             session_v1.cost_tracker = tracker
@@ -620,8 +626,7 @@ class TestModelSwitching:
             )
 
         assert session_v2.worktree_path == "/tmp/worktree/thread_carry"
-        assert session_v2.total_input_tokens == 5000
-        assert session_v2.total_output_tokens == 2000
+        assert session_v2.context_tokens == 5000
         assert session_v2.round_count == 3
         assert session_v2.cost_tracker is tracker
         assert session_v2.loaded_claude_mds == {"repo_a/CLAUDE.md", "repo_b/CLAUDE.md"}

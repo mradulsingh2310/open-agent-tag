@@ -215,7 +215,7 @@ async def _handle_compact(
         )
         return
 
-    pre_tokens = session.total_input_tokens
+    pre_tokens = session.context_tokens
 
     # Use streaming message for real-time progress
     stream = StreamSession(
@@ -247,16 +247,15 @@ async def _handle_compact(
                     session.sdk_session_id = sdk_sid
 
                 usage = getattr(msg, "usage", None)
-                turn_cost = msg.total_cost_usd or 0.0
+                session_cost = msg.total_cost_usd or 0.0
                 if usage:
                     session.record_usage(
-                        input_tokens=usage.get("input_tokens", 0),
-                        output_tokens=usage.get("output_tokens", 0),
+                        usage=usage,
                         model=last_model,
-                        cost_usd=turn_cost,
+                        session_cost_usd=session_cost,
                     )
 
-        post_tokens = session.total_input_tokens
+        post_tokens = session.context_tokens
         ctx_window = get_context_window_size(last_model)
         hud_text = format_context_hud(
             input_tokens=post_tokens,

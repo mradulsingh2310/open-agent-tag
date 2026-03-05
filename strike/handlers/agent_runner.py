@@ -283,24 +283,26 @@ async def _process_responses(
                 session.sdk_session_id = sdk_sid
 
             usage = getattr(msg, "usage", None)
-            turn_cost = msg.total_cost_usd or 0.0
+            session_cost = msg.total_cost_usd or 0.0
             if usage:
                 session.record_usage(
-                    input_tokens=usage.get("input_tokens", 0),
-                    output_tokens=usage.get("output_tokens", 0),
+                    usage=usage,
                     model=last_model,
-                    cost_usd=turn_cost,
+                    session_cost_usd=session_cost,
                 )
                 log.info(
-                    "ResultMessage: %d in + %d out tokens, cost=$%.4f",
+                    "ResultMessage: context=%d tokens (in=%d, cache_create=%d, cache_read=%d, out=%d), cost=$%.4f",
+                    session.context_tokens,
                     usage.get("input_tokens", 0),
+                    usage.get("cache_creation_input_tokens", 0),
+                    usage.get("cache_read_input_tokens", 0),
                     usage.get("output_tokens", 0),
-                    turn_cost,
+                    session_cost,
                 )
 
             # Build context HUD line to append as footer
             hud_text = format_context_hud(
-                input_tokens=session.total_input_tokens,
+                input_tokens=session.context_tokens,
                 context_window_size=get_context_window_size(last_model),
                 total_cost_usd=session.total_cost_usd,
                 turn_count=session.round_count,

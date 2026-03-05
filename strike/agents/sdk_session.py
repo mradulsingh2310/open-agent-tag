@@ -33,9 +33,8 @@ class SDKSession:
     last_activity: float = field(default_factory=time.time)
     worktree_path: str | None = None
     sdk_session_id: str | None = None
-    total_input_tokens: int = 0
-    total_output_tokens: int = 0
-    total_cost_usd: float = 0.0
+    context_tokens: int = 0  # Latest context window usage (snapshot, not cumulative)
+    total_cost_usd: float = 0.0  # Session cumulative cost from CLI
     round_count: int = 0
     cost_tracker: CostTracker | None = None
     model_pricing: dict[str, dict[str, float]] = field(default_factory=dict)
@@ -48,23 +47,35 @@ class SDKSession:
 
     def record_usage(
         self,
-        input_tokens: int,
-        output_tokens: int,
+        usage: dict,
         model: str = "unknown",
-        cost_usd: float = 0.0,
+        session_cost_usd: float = 0.0,
     ) -> None:
-        """Accumulate token usage, cost, and record if tracker available."""
-        self.total_input_tokens += input_tokens
-        self.total_output_tokens += output_tokens
-        self.total_cost_usd += cost_usd
+        """Record latest context snapshot and session cost.
+
+        Args:
+            usage: Raw usage dict from CLI (includes input_tokens, cache_* tokens, output_tokens).
+            model: Model name.
+            session_cost_usd: Cumulative session cost from CLI (replaces, not added).
+        """
+        # Context = all input tokens including cached ones
+        input_tokens = usage.get("input_tokens", 0)
+        cache_creation = usage.get("cache_creation_input_tokens", 0)
+        cache_read = usage.get("cache_read_input_tokens", 0)
+        self.context_tokens = input_tokens + cache_creation + cache_read
+
+        # Cost from CLI is already cumulative — compute delta for tracker
+        cost_delta = session_cost_usd - self.total_cost_usd
+        self.total_cost_usd = session_cost_usd
         self.round_count += 1
 
         if self.cost_tracker:
             self.cost_tracker.record(
                 model=model,
-                input_tokens=input_tokens,
-                output_tokens=output_tokens,
+                input_tokens=input_tokens + cache_creation + cache_read,
+                output_tokens=usage.get("output_tokens", 0),
                 model_pricing=self.model_pricing,
+                total_cost_usd=cost_delta if cost_delta > 0 else None,
             )
 
 
@@ -155,8 +166,7 @@ class SDKSessionManager:
             session.sdk_session_id = old_session.sdk_session_id
             session.cost_tracker = old_session.cost_tracker or cost_tracker
             session.loaded_claude_mds = old_session.loaded_claude_mds
-            session.total_input_tokens = old_session.total_input_tokens
-            session.total_output_tokens = old_session.total_output_tokens
+            session.context_tokens = old_session.context_tokens
             session.total_cost_usd = old_session.total_cost_usd
             session.round_count = old_session.round_count
             session.model_pricing = old_session.model_pricing

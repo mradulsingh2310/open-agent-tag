@@ -469,10 +469,10 @@ def build_stop_hook(
             AgentBase.emit_metrics(tracker, start_time, session.round_count)
 
         log.info(
-            "Session complete: %d rounds, %d in + %d out tokens",
+            "Session complete: %d rounds, context=%d tokens, cost=$%.4f",
             session.round_count,
-            session.total_input_tokens,
-            session.total_output_tokens,
+            session.context_tokens,
+            session.total_cost_usd,
         )
 
         return {}
