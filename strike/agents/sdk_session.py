@@ -13,7 +13,9 @@ from dataclasses import dataclass, field
 from typing import Any, AsyncIterator
 
 from claude_agent_sdk import ClaudeSDKClient, ClaudeAgentOptions, HookMatcher
-from claude_agent_sdk.types import AssistantMessage, TextBlock, ToolUseBlock
+from claude_agent_sdk._errors import CLIConnectionError
+from claude_agent_sdk._internal.message_parser import parse_message
+from claude_agent_sdk.types import AssistantMessage, ResultMessage, TextBlock, ToolUseBlock
 
 from strike.common.cost import CostTracker
 from strike.common.flags import MessageFlags
@@ -22,12 +24,38 @@ from strike.services.session_store import SessionStore
 log = logging.getLogger("strike.sdk_session")
 
 
+class StrikeSDKClient(ClaudeSDKClient):
+    """Extends ClaudeSDKClient to capture per-message usage from assistant messages.
+
+    The SDK's parse_message() drops usage data from assistant messages, but we need
+    the last non-sidechain assistant message's usage for accurate context window display.
+    ResultMessage.usage is cumulative across all API calls in an agentic loop, which
+    over-counts context when there are multiple tool-use steps.
+    """
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.last_assistant_usage: dict[str, int] | None = None
+
+    async def receive_messages(self):
+        if not self._query:
+            raise CLIConnectionError("Not connected. Call connect() first.")
+
+        async for data in self._query.receive_messages():
+            # Capture per-message usage from non-sidechain assistant messages
+            if data.get("type") == "assistant" and not data.get("parent_tool_use_id"):
+                msg_usage = data.get("message", {}).get("usage")
+                if msg_usage:
+                    self.last_assistant_usage = msg_usage
+            yield parse_message(data)
+
+
 @dataclass
 class SDKSession:
     """State for a single SDK session tied to a Slack thread."""
 
     thread_ts: str
-    client: ClaudeSDKClient
+    client: StrikeSDKClient
     plan_mode: bool = False
     model_override: str | None = None
     last_activity: float = field(default_factory=time.time)
@@ -148,7 +176,7 @@ class SDKSessionManager:
             if resume_id:
                 options.resume = resume_id
 
-        client = ClaudeSDKClient(options=options)
+        client = StrikeSDKClient(options=options)
         await client.__aenter__()
 
         session = SDKSession(
@@ -210,7 +238,7 @@ class SDKSessionManager:
         await self.cancel(thread_ts)
 
         options = options_factory()
-        client = ClaudeSDKClient(options=options)
+        client = StrikeSDKClient(options=options)
         await client.__aenter__()
 
         session = SDKSession(

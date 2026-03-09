@@ -282,7 +282,9 @@ async def _process_responses(
             if sdk_sid:
                 session.sdk_session_id = sdk_sid
 
-            usage = getattr(msg, "usage", None)
+            # Use per-message usage from last assistant message (accurate context snapshot)
+            # rather than ResultMessage.usage which is cumulative across all API calls.
+            usage = session.client.last_assistant_usage or getattr(msg, "usage", None)
             session_cost = msg.total_cost_usd or 0.0
             if usage:
                 session.record_usage(

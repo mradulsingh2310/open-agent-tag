@@ -246,7 +246,7 @@ async def _handle_compact(
                 if sdk_sid:
                     session.sdk_session_id = sdk_sid
 
-                usage = getattr(msg, "usage", None)
+                usage = session.client.last_assistant_usage or getattr(msg, "usage", None)
                 session_cost = msg.total_cost_usd or 0.0
                 if usage:
                     session.record_usage(
