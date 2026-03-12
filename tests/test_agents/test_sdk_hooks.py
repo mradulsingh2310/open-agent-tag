@@ -497,7 +497,7 @@ class TestBuildHooks:
         result = build_hooks()
         assert "PreToolUse" in result
         assert len(result["PreToolUse"]) == 1
-        assert len(result["PreToolUse"][0].hooks) == 2  # aws_safety + runtime_exec
+        assert len(result["PreToolUse"][0].hooks) == 3  # interrupt + aws_safety + runtime_exec
 
     def test_creates_pre_tool_hook_with_status(self):
         set_status = AsyncMock()
@@ -505,7 +505,7 @@ class TestBuildHooks:
 
         assert "PreToolUse" in result
         assert len(result["PreToolUse"]) == 1
-        assert len(result["PreToolUse"][0].hooks) == 3  # status + aws_safety + runtime_exec
+        assert len(result["PreToolUse"][0].hooks) == 4  # status + interrupt + aws_safety + runtime_exec
 
     def test_creates_pre_tool_hook_with_session_holder(self):
         session_holder = [None]
@@ -514,8 +514,8 @@ class TestBuildHooks:
         assert "PreToolUse" in result
         assert len(result["PreToolUse"]) == 1
         assert (
-            len(result["PreToolUse"][0].hooks) == 4
-        )  # touch + plan_guard + aws_safety + runtime_exec
+            len(result["PreToolUse"][0].hooks) == 5
+        )  # touch + plan_guard + interrupt + aws_safety + runtime_exec
 
     def test_creates_all_hooks(self):
         set_status = AsyncMock()
@@ -525,8 +525,8 @@ class TestBuildHooks:
         assert "PreToolUse" in result
         assert len(result["PreToolUse"]) == 1
         assert (
-            len(result["PreToolUse"][0].hooks) == 5
-        )  # touch + status + plan_guard + aws_safety + runtime_exec
+            len(result["PreToolUse"][0].hooks) == 6
+        )  # touch + status + plan_guard + interrupt + aws_safety + runtime_exec
 
     def test_hooks_are_hook_matchers(self):
         set_status = AsyncMock()
@@ -908,8 +908,8 @@ class TestHooksIntegration:
         assert "PreToolUse" in hooks
         assert len(hooks["PreToolUse"]) == 1
         assert (
-            len(hooks["PreToolUse"][0].hooks) == 5
-        )  # touch + status + plan_guard + aws_safety + runtime_exec
+            len(hooks["PreToolUse"][0].hooks) == 6
+        )  # touch + status + plan_guard + interrupt + aws_safety + runtime_exec
 
     @pytest.mark.asyncio
     async def test_multiple_tool_calls_in_plan_mode(self):
@@ -1091,13 +1091,13 @@ class TestBuildHooksWithLsp:
     def test_lsp_enabled_adds_enforcement_hook(self):
         result = build_hooks(lsp_enabled=True)
         assert "PreToolUse" in result
-        # aws_safety + runtime_exec + lsp_enforcement = 3
-        assert len(result["PreToolUse"][0].hooks) == 3
+        # interrupt + aws_safety + runtime_exec + lsp_enforcement = 4
+        assert len(result["PreToolUse"][0].hooks) == 4
 
     def test_lsp_disabled_by_default(self):
         result = build_hooks()
-        # aws_safety + runtime_exec = 2
-        assert len(result["PreToolUse"][0].hooks) == 2
+        # interrupt + aws_safety + runtime_exec = 3
+        assert len(result["PreToolUse"][0].hooks) == 3
 
     def test_lsp_with_all_hooks(self):
         set_status = AsyncMock()
@@ -1107,8 +1107,8 @@ class TestBuildHooksWithLsp:
             session_holder=session_holder,
             lsp_enabled=True,
         )
-        # touch + status + plan_guard + aws_safety + runtime_exec + lsp_enforcement = 6
-        assert len(result["PreToolUse"][0].hooks) == 6
+        # touch + status + plan_guard + interrupt + aws_safety + runtime_exec + lsp_enforcement = 7
+        assert len(result["PreToolUse"][0].hooks) == 7
 
 
 class TestLspConstants:
@@ -1383,18 +1383,18 @@ class TestBuildHooksWithCanCode:
         result = build_hooks(session_holder=session_holder, can_code=True)
 
         assert "PreToolUse" in result
-        # touch + plan_guard + aws_safety + runtime_exec = 4 (no team auth guard)
+        # touch + plan_guard + interrupt + aws_safety + runtime_exec = 5 (no team auth guard)
         hooks_count = len(result["PreToolUse"][0].hooks)
-        assert hooks_count == 4
+        assert hooks_count == 5
 
     def test_can_code_false_adds_team_guard(self):
         session_holder = [None]
         result = build_hooks(session_holder=session_holder, can_code=False)
 
         assert "PreToolUse" in result
-        # touch + plan_guard + team_auth + aws_safety + runtime_exec = 5
+        # touch + plan_guard + team_auth + interrupt + aws_safety + runtime_exec = 6
         hooks_count = len(result["PreToolUse"][0].hooks)
-        assert hooks_count == 5
+        assert hooks_count == 6
 
     def test_can_code_defaults_to_true(self):
         session_holder = [None]
@@ -1403,7 +1403,7 @@ class TestBuildHooksWithCanCode:
         assert "PreToolUse" in result
         # Default can_code=True, so no team auth guard
         hooks_count = len(result["PreToolUse"][0].hooks)
-        assert hooks_count == 4
+        assert hooks_count == 5
 
     def test_stream_task_complete_hook_always_registered(self):
         """The stream task complete hook is always in PostToolUse hooks."""

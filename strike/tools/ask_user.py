@@ -136,7 +136,30 @@ def build_ask_user_tool():
                 ]
             }
 
+        # Stop the active stream before blocking on user input — otherwise
+        # Slack's streaming API will time out while we wait for the answer.
+        from strike.handlers.stream_manager import current_stream, StreamSession
+
+        stream = current_stream.get()
+        if stream and stream.is_active:
+            await stream.stop_for_pause()
+            current_stream.set(None)
+
         pq = await registry.wait_for_answer(thread_ts)
+
+        # Restart the stream so subsequent tool activity has a fresh card.
+        if slack_ctx is not None:
+            new_stream = StreamSession(
+                slack_ctx.client,
+                slack_ctx.channel,
+                thread_ts,
+                recipient_team_id=slack_ctx.recipient_team_id,
+                recipient_user_id=slack_ctx.recipient_user_id,
+            )
+            started = await new_stream.start("plan")
+            if started:
+                current_stream.set(new_stream)
+                await new_stream.update_plan_title("Continuing...")
 
         if pq.skipped:
             return {

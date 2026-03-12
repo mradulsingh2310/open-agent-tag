@@ -15,6 +15,8 @@ class SlackContext:
 
     client: Any
     channel: str
+    recipient_team_id: str | None = None
+    recipient_user_id: str | None = None
 
 
 current_slack_context: ContextVar[SlackContext | None] = ContextVar(

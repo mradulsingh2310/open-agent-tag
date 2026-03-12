@@ -3,12 +3,18 @@
 Uses Slack's chat.startStream / appendStream / stopStream APIs to show
 tool execution as a plan block with grouped task cards.  All methods are
 fire-and-forget: streaming failures never crash the agent session.
+
+Segments: each stream is divided into alternating THINKING and TOOLS segments.
+Text appends → THINKING segment; task appends → TOOLS segment.  Segments are
+separated by dividers in the final stopped message.
 """
 
 from __future__ import annotations
 
 import logging
 from contextvars import ContextVar
+from dataclasses import dataclass, field
+from enum import Enum
 from typing import Any
 
 log = logging.getLogger("strike.stream_manager")
@@ -17,6 +23,19 @@ log = logging.getLogger("strike.stream_manager")
 current_stream: ContextVar["StreamSession | None"] = ContextVar("current_stream", default=None)
 
 current_subagent: ContextVar[str | None] = ContextVar("current_subagent", default=None)
+
+
+class SegmentKind(str, Enum):
+    THINKING = "thinking"
+    TOOLS = "tools"
+
+
+@dataclass
+class Segment:
+    kind: SegmentKind
+    text_chunks: list[str] = field(default_factory=list)   # for THINKING
+    tasks: list[dict] = field(default_factory=list)         # for TOOLS
+    section_name: str = "Main Agent"
 
 
 class StreamSession:
@@ -37,9 +56,11 @@ class StreamSession:
         self._recipient_user_id = recipient_user_id
         self._stream_id: str | None = None
         self._stopped = False
-        # Section tracking for grouped plan blocks per agent
-        self._sections: list[dict[str, Any]] = [{"name": "Main Agent", "tasks": []}]
-        self._current_section_idx: int = 0
+        self._paused = False
+        # Segment tracking
+        self._segments: list[Segment] = []
+        self._current_segment: Segment | None = None
+        self._current_section_name: str = "Main Agent"
 
     @property
     def is_active(self) -> bool:
@@ -53,7 +74,6 @@ class StreamSession:
                 "thread_ts": self._thread_ts,
                 "task_display_mode": task_display_mode,
             }
-            # Add required recipient IDs if available
             if self._recipient_team_id:
                 kwargs["recipient_team_id"] = self._recipient_team_id
             if self._recipient_user_id:
@@ -63,11 +83,9 @@ class StreamSession:
             resp = await self._client.chat_startStream(**kwargs)
             log.debug("chat.startStream response: %s", resp)
 
-            # Check for Slack API error response
             if resp and not resp.get("ok", True):
                 error = resp.get("error", "unknown_error")
                 log.warning("chat.startStream API error: %s, response: %s", error, resp)
-                # Specific errors for missing recipient IDs
                 if error in ("missing_recipient_team_id", "missing_recipient_user_id"):
                     log.error(
                         "Streaming requires recipient_team_id and recipient_user_id for channels. "
@@ -77,7 +95,6 @@ class StreamSession:
                     )
                 return False
 
-            # Slack API returns 'ts' not 'stream_id'
             self._stream_id = resp.get("ts") if resp else None
             if not self._stream_id:
                 log.warning("chat.startStream returned no ts, full response: %s", resp)
@@ -85,7 +102,6 @@ class StreamSession:
             log.info("chat.startStream succeeded, stream ts: %s", self._stream_id)
             return True
         except AttributeError as exc:
-            # API method doesn't exist (streaming not available on this workspace)
             log.info("Streaming unavailable - chat.startStream not found: %s", exc)
             return False
         except Exception as exc:
@@ -93,7 +109,7 @@ class StreamSession:
             return False
 
     async def update_plan_title(self, title: str) -> None:
-        """Dynamically change the plan block title (e.g. 'Searching codebase...')."""
+        """Dynamically change the plan block title."""
         if not self.is_active:
             return
         try:
@@ -107,33 +123,73 @@ class StreamSession:
         except Exception:
             log.warning("update_plan_title failed", exc_info=True)
 
-    async def start_section(self, name: str) -> None:
-        """Start a new agent section for grouped plan blocks.
+    # -- Segment lifecycle -------------------------------------------------
 
-        Creates a new section to accumulate tasks under, and updates the
-        live plan title to reflect the new agent context.
+    def _close_current_segment(self) -> None:
+        """Mark the current segment as done and clear the pointer."""
+        self._current_segment = None
+
+    def _ensure_thinking_segment(self) -> None:
+        """Switch to a THINKING segment if we're not already in one."""
+        if self._current_segment and self._current_segment.kind == SegmentKind.THINKING:
+            return
+        self._close_current_segment()
+        seg = Segment(kind=SegmentKind.THINKING)
+        self._segments.append(seg)
+        self._current_segment = seg
+
+    def _ensure_tools_segment(self) -> None:
+        """Switch to a TOOLS segment for the current section if needed.
+
+        A new TOOLS segment is created when:
+        - there is no current segment, or
+        - current segment is THINKING, or
+        - current segment is TOOLS but for a different section.
         """
-        self._sections.append({"name": name, "tasks": []})
-        self._current_section_idx = len(self._sections) - 1
+        if (
+            self._current_segment
+            and self._current_segment.kind == SegmentKind.TOOLS
+            and self._current_segment.section_name == self._current_section_name
+        ):
+            return
+        self._close_current_segment()
+        seg = Segment(kind=SegmentKind.TOOLS, section_name=self._current_section_name)
+        self._segments.append(seg)
+        self._current_segment = seg
+
+    async def start_section(self, name: str) -> None:
+        """Switch to a new agent section (e.g. subagent name).
+
+        Closes any open TOOLS segment so the next tool use starts a fresh
+        grouped block under the new section name.
+        """
+        self._current_section_name = name
+        if self._current_segment and self._current_segment.kind == SegmentKind.TOOLS:
+            self._close_current_segment()
         await self.update_plan_title(name)
 
-    async def append_text(self, text: str) -> None:
-        """Append a markdown text chunk to the stream.
+    # -- Content appending -------------------------------------------------
 
-        Converts standard Markdown to Slack mrkdwn before sending (tables
-        become code blocks, **bold** becomes *bold*, etc.).
+    async def append_text(self, text: str) -> None:
+        """Append a markdown text chunk to the THINKING segment.
+
+        Records the chunk for final block construction and sends it live.
         """
+        self._ensure_thinking_segment()
+        if self._current_segment:
+            self._current_segment.text_chunks.append(text)
+
         if not self.is_active:
             return
         try:
             from strike.common.formatting.slack import markdown_to_mrkdwn
 
-            text = markdown_to_mrkdwn(text)
+            mrkdwn_text = markdown_to_mrkdwn(text)
             await self._client.chat_appendStream(
                 ts=self._stream_id,
                 channel=self._channel,
                 markdown_text="",
-                chunks=[{"type": "markdown_text", "text": text}],
+                chunks=[{"type": "markdown_text", "text": mrkdwn_text}],
             )
             log.info("Appended text chunk (%d chars)", len(text))
         except Exception:
@@ -148,18 +204,21 @@ class StreamSession:
         output: str = "",
         sources: list[dict[str, str]] | None = None,
     ) -> None:
-        """Append or update a task card in the plan block.
+        """Append or update a task card in the TOOLS segment.
 
-        Args:
-            task_id: Unique ID for this task card (e.g. tool_use_id).
-            title: Human-readable title (e.g. "Searching for 'auth' in zeus...").
-            status: One of "in_progress", "complete", "error".
-            details: Optional extra text shown under the title.
-            output: Tool output summary shown on completed cards.
-            sources: GitHub permalink sources, e.g. [{"type":"url","url":"...","text":"repo/path"}].
+        If the task_id already exists in any segment it is updated in-place.
+        If it's a new task the current TOOLS segment receives it.
         """
-        # Record task in current section for final grouped blocks
-        self._record_task(task_id, title, status, output, sources)
+        if not self._record_task_update(task_id, title, status, output, sources):
+            # New task: ensure we are in a tools segment first
+            self._ensure_tools_segment()
+            entry: dict[str, Any] = {"task_id": task_id, "title": title, "status": status}
+            if output:
+                entry["output"] = output
+            if sources:
+                entry["sources"] = sources
+            if self._current_segment:
+                self._current_segment.tasks.append(entry)
 
         if not self.is_active:
             return
@@ -177,7 +236,6 @@ class StreamSession:
             if sources:
                 chunk["sources"] = sources
             log.debug("Task chunk to send: %s", chunk)
-            # Slack SDK requires markdown_text even when sending chunks
             await self._client.chat_appendStream(
                 ts=self._stream_id,
                 channel=self._channel,
@@ -192,63 +250,28 @@ class StreamSession:
             else:
                 log.warning("append_task failed", exc_info=True)
 
-    def _record_task(
+    def _record_task_update(
         self,
         task_id: str,
         title: str,
         status: str,
         output: str = "",
         sources: list[dict[str, str]] | None = None,
-    ) -> None:
-        """Upsert a task into the current section for final block construction."""
-        section = self._sections[self._current_section_idx]
-        # Update in-place if task_id already exists (e.g. in_progress → complete)
-        for t in section["tasks"]:
-            if t["task_id"] == task_id:
-                t["title"] = title
-                t["status"] = status
-                if output:
-                    t["output"] = output
-                if sources:
-                    t["sources"] = sources
-                return
-        entry: dict[str, Any] = {"task_id": task_id, "title": title, "status": status}
-        if output:
-            entry["output"] = output
-        if sources:
-            entry["sources"] = sources
-        section["tasks"].append(entry)
-
-    def _build_final_blocks(self) -> list[dict[str, Any]]:
-        """Construct grouped plan Block Kit blocks — one per agent section."""
-        blocks: list[dict[str, Any]] = []
-        for section in self._sections:
-            if not section["tasks"]:
+    ) -> bool:
+        """Update an existing task in any TOOLS segment. Returns True if found."""
+        for seg in self._segments:
+            if seg.kind != SegmentKind.TOOLS:
                 continue
-            tasks: list[dict[str, Any]] = []
-            for t in section["tasks"]:
-                # Coerce any still-in-progress tasks to complete — stream is ending cleanly.
-                # PostToolUse "complete" updates may arrive after stop() due to async scheduling.
-                status = "complete" if t["status"] == "in_progress" else t["status"]
-                card: dict[str, Any] = {
-                    "type": "task_card",
-                    "task_id": t["task_id"],
-                    "title": t["title"],
-                    "status": status,
-                }
-                if t.get("output"):
-                    card["output"] = _rich_text(t["output"])
-                if t.get("sources"):
-                    card["sources"] = t["sources"]
-                tasks.append(card)
-            blocks.append(
-                {
-                    "type": "plan",
-                    "title": {"type": "plain_text", "text": section["name"]},
-                    "tasks": tasks,
-                }
-            )
-        return blocks
+            for t in seg.tasks:
+                if t["task_id"] == task_id:
+                    t["title"] = title
+                    t["status"] = status
+                    if output:
+                        t["output"] = output
+                    if sources:
+                        t["sources"] = sources
+                    return True
+        return False
 
     async def append_subagent_spawn(self, task_id: str, agent_type: str) -> None:
         """Show a 'Delegating to {agent_type}...' card when a subagent is invoked."""
@@ -266,21 +289,75 @@ class StreamSession:
             status="complete",
         )
 
+    # -- Stop / pause ------------------------------------------------------
+
+    def _flush_chunks(self) -> list[dict[str, Any]]:
+        """Build task_update chunks to coerce all in-progress tasks to complete."""
+        return [
+            {"type": "task_update", "id": t["task_id"], "title": t["title"], "status": "complete"}
+            for seg in self._segments
+            if seg.kind == SegmentKind.TOOLS
+            for t in seg.tasks
+            if t["status"] == "in_progress"
+        ]
+
+    async def stop_for_pause(self) -> None:
+        """Stop the stream at a blocking pause point (e.g. AskUserQuestion).
+
+        Shows a pause indicator before finalising so the user knows the stream
+        is waiting for their input.
+        """
+        if not self.is_active:
+            return
+        self._stopped = True
+        self._paused = True
+
+        flush_chunks = self._flush_chunks()
+        if flush_chunks:
+            try:
+                await self._client.chat_appendStream(
+                    ts=self._stream_id,
+                    channel=self._channel,
+                    markdown_text="",
+                    chunks=flush_chunks,
+                )
+            except Exception:
+                log.debug("flush before pause failed", exc_info=True)
+
+        try:
+            await self._client.chat_appendStream(
+                ts=self._stream_id,
+                channel=self._channel,
+                markdown_text="",
+                chunks=[{"type": "markdown_text", "text": "⏸ _Paused — waiting for input_"}],
+            )
+        except Exception:
+            log.debug("pause indicator append failed", exc_info=True)
+
+        try:
+            blocks = self._build_final_blocks()
+            pause_block = {
+                "type": "section",
+                "text": {"type": "mrkdwn", "text": "⏸ _Paused — waiting for input_"},
+            }
+            if blocks:
+                blocks.append({"type": "divider"})
+            blocks.append(pause_block)
+            kwargs: dict[str, Any] = {"ts": self._stream_id, "channel": self._channel}
+            if blocks:
+                kwargs["blocks"] = blocks
+            await self._client.chat_stopStream(**kwargs)
+            log.info("Stream paused: ts=%s", self._stream_id)
+        except Exception:
+            log.debug("stop_for_pause failed", exc_info=True)
+
     async def stop(self) -> None:
-        """Finalize the streaming message with grouped plan blocks."""
+        """Finalize the streaming message with alternating section/plan blocks."""
         if not self.is_active:
             return
         self._stopped = True
 
-        # Flush any still-in-progress tasks before stopping. task_update chunks
-        # drive the live task card icons — stopStream alone won't update them.
-        # Keep this in a separate try/except so a flush failure never blocks stopStream.
-        flush_chunks: list[dict[str, Any]] = [
-            {"type": "task_update", "id": t["task_id"], "title": t["title"], "status": "complete"}
-            for section in self._sections
-            for t in section["tasks"]
-            if t["status"] == "in_progress"
-        ]
+        flush_chunks = self._flush_chunks()
         if flush_chunks:
             try:
                 await self._client.chat_appendStream(
@@ -294,10 +371,7 @@ class StreamSession:
 
         try:
             blocks = self._build_final_blocks()
-            kwargs: dict[str, Any] = {
-                "ts": self._stream_id,
-                "channel": self._channel,
-            }
+            kwargs: dict[str, Any] = {"ts": self._stream_id, "channel": self._channel}
             if blocks:
                 kwargs["blocks"] = blocks
             await self._client.chat_stopStream(**kwargs)
@@ -305,14 +379,54 @@ class StreamSession:
         except Exception:
             log.debug("stop failed", exc_info=True)
 
+    def _build_final_blocks(self) -> list[dict[str, Any]]:
+        """Build alternating section/plan blocks — one per non-empty segment."""
+        content_blocks: list[dict[str, Any]] = []
+
+        for seg in self._segments:
+            if seg.kind == SegmentKind.THINKING:
+                text = "\n".join(seg.text_chunks).strip()
+                if not text:
+                    continue
+                content_blocks.append(
+                    {"type": "section", "text": {"type": "mrkdwn", "text": text}}
+                )
+            elif seg.kind == SegmentKind.TOOLS:
+                tasks: list[dict[str, Any]] = []
+                for t in seg.tasks:
+                    status = "complete" if t["status"] == "in_progress" else t["status"]
+                    card: dict[str, Any] = {
+                        "type": "task_card",
+                        "task_id": t["task_id"],
+                        "title": t["title"],
+                        "status": status,
+                    }
+                    if t.get("output"):
+                        card["output"] = _rich_text(t["output"])
+                    if t.get("sources"):
+                        card["sources"] = t["sources"]
+                    tasks.append(card)
+                if not tasks:
+                    continue
+                content_blocks.append(
+                    {
+                        "type": "plan",
+                        "title": {"type": "plain_text", "text": seg.section_name},
+                        "tasks": tasks,
+                    }
+                )
+
+        # Interleave dividers between content blocks
+        blocks: list[dict[str, Any]] = []
+        for i, b in enumerate(content_blocks):
+            if i > 0:
+                blocks.append({"type": "divider"})
+            blocks.append(b)
+        return blocks
+
 
 def _rich_text(text: str) -> dict[str, Any]:
-    """Build a Slack rich_text block from plain text.
-
-    Slack's task_card ``output`` field expects a rich_text structure, not a
-    plain string.  This wraps the text in the minimal ``rich_text`` /
-    ``rich_text_section`` / ``text`` hierarchy Slack requires.
-    """
+    """Build a Slack rich_text block from plain text."""
     return {
         "type": "rich_text",
         "elements": [
@@ -341,10 +455,7 @@ _PHASE_MAP: dict[str, str] = {
 
 
 def detect_phase(tool_name: str, tool_input: dict[str, Any] | None = None) -> str | None:
-    """Map a tool name to a plan-title phase string, or None if unmapped.
-
-    The ``Task`` tool is handled specially — its phase includes the subagent type.
-    """
+    """Map a tool name to a plan-title phase string, or None if unmapped."""
     short = tool_name.removeprefix("mcp__strike__")
 
     if short == "Task":

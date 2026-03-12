@@ -222,10 +222,13 @@ async def _process_responses(
 
             message_parts: list[str] = []
             for block in msg.content:
-                if isinstance(block, TextBlock):
+                if isinstance(block, ThinkingBlock) and flags.thinking:
+                    if stream:
+                        await stream.append_text(f"_{block.thinking}_")
+                    else:
+                        message_parts.append(f"**💭 Thinking:** _{block.thinking}_")
+                elif isinstance(block, TextBlock):
                     message_parts.append(block.text)
-                elif isinstance(block, ThinkingBlock) and flags.thinking:
-                    message_parts.append(f"**💭 Thinking:** _{block.thinking}_")
                 elif isinstance(block, ToolUseBlock):
                     log.info("Tool call: %s(%s)", block.name, block.input)
 
@@ -356,7 +359,14 @@ async def run_agent_session(
 ) -> None:
     """Run a query through the Claude Agent SDK session."""
     current_thread_ts.set(thread_ts)
-    current_slack_context.set(SlackContext(client=client, channel=channel))
+    current_slack_context.set(
+        SlackContext(
+            client=client,
+            channel=channel,
+            recipient_team_id=recipient_team_id,
+            recipient_user_id=recipient_user_id,
+        )
+    )
 
     start_time = time.monotonic()
     tracker = CostTracker(f"sdk_session_{thread_ts}")
@@ -508,9 +518,13 @@ async def run_agent_session(
                     deliver_interim,
                 )
             finally:
-                # Ensure stream is stopped on any exception
+                # Ensure stream is stopped on any exception, including CancelledError.
+                # asyncio.shield prevents the stop() await from being aborted mid-call.
                 if stream and stream.is_active:
-                    await stream.stop()
+                    try:
+                        await asyncio.shield(stream.stop())
+                    except (Exception, asyncio.CancelledError):
+                        log.debug("stream cleanup on cancel", exc_info=True)
                 current_stream.set(None)
 
             if last_text:

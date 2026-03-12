@@ -313,7 +313,7 @@ class TestAppendTaskWithOutputAndSources:
 
 
 class TestSectionTracking:
-    """Tests for agent section tracking and grouped final blocks."""
+    """Tests for agent section/segment tracking and grouped final blocks."""
 
     def _make_session(self):
         client = AsyncMock()
@@ -321,16 +321,13 @@ class TestSectionTracking:
         return client, StreamSession(client, "C123", "ts123")
 
     @pytest.mark.asyncio
-    async def test_start_section_creates_new_section(self):
+    async def test_start_section_updates_section_name(self):
         client, session = self._make_session()
         await session.start()
 
         await session.start_section("confluence-navigator")
 
-        assert len(session._sections) == 2
-        assert session._sections[1]["name"] == "confluence-navigator"
-        assert session._sections[1]["tasks"] == []
-        assert session._current_section_idx == 1
+        assert session._current_section_name == "confluence-navigator"
 
     @pytest.mark.asyncio
     async def test_start_section_sends_plan_update(self):
@@ -344,15 +341,16 @@ class TestSectionTracking:
         assert call_kwargs["chunks"] == [{"type": "plan_update", "title": "code-explorer"}]
 
     @pytest.mark.asyncio
-    async def test_append_task_records_in_current_section(self):
+    async def test_append_task_records_in_tools_segment(self):
         client, session = self._make_session()
         await session.start()
 
         await session.append_task("t1", "Searching...", "in_progress")
 
-        assert len(session._sections[0]["tasks"]) == 1
-        assert session._sections[0]["tasks"][0]["task_id"] == "t1"
-        assert session._sections[0]["tasks"][0]["status"] == "in_progress"
+        tools_segs = [s for s in session._segments if s.kind.value == "tools"]
+        assert len(tools_segs) == 1
+        assert tools_segs[0].tasks[0]["task_id"] == "t1"
+        assert tools_segs[0].tasks[0]["status"] == "in_progress"
 
     @pytest.mark.asyncio
     async def test_append_task_updates_in_place(self):
@@ -363,9 +361,11 @@ class TestSectionTracking:
         await session.append_task("t1", "Searching...", "in_progress")
         await session.append_task("t1", "Searched code", "complete", output="Found 5 results")
 
-        assert len(session._sections[0]["tasks"]) == 1
-        assert session._sections[0]["tasks"][0]["status"] == "complete"
-        assert session._sections[0]["tasks"][0]["output"] == "Found 5 results"
+        tools_segs = [s for s in session._segments if s.kind.value == "tools"]
+        assert len(tools_segs) == 1
+        assert len(tools_segs[0].tasks) == 1
+        assert tools_segs[0].tasks[0]["status"] == "complete"
+        assert tools_segs[0].tasks[0]["output"] == "Found 5 results"
 
     @pytest.mark.asyncio
     async def test_append_task_records_in_correct_section(self):
@@ -376,10 +376,12 @@ class TestSectionTracking:
         await session.start_section("sub-agent")
         await session.append_task("t2", "Sub search", "complete")
 
-        assert len(session._sections[0]["tasks"]) == 1
-        assert session._sections[0]["tasks"][0]["task_id"] == "t1"
-        assert len(session._sections[1]["tasks"]) == 1
-        assert session._sections[1]["tasks"][0]["task_id"] == "t2"
+        tools_segs = [s for s in session._segments if s.kind.value == "tools"]
+        assert len(tools_segs) == 2
+        assert tools_segs[0].section_name == "Main Agent"
+        assert tools_segs[0].tasks[0]["task_id"] == "t1"
+        assert tools_segs[1].section_name == "sub-agent"
+        assert tools_segs[1].tasks[0]["task_id"] == "t2"
 
     @pytest.mark.asyncio
     async def test_build_final_blocks_returns_plan_dicts(self):
@@ -392,19 +394,19 @@ class TestSectionTracking:
 
         blocks = session._build_final_blocks()
 
-        assert len(blocks) == 2
-        # First block: Main Agent
+        # Two plan blocks with a divider between them = 3 total
+        assert len(blocks) == 3
         assert blocks[0]["type"] == "plan"
         assert blocks[0]["title"] == {"type": "plain_text", "text": "Main Agent"}
         assert len(blocks[0]["tasks"]) == 1
         assert blocks[0]["tasks"][0]["task_id"] == "t1"
-        # Second block: confluence-navigator
-        assert blocks[1]["type"] == "plan"
-        assert blocks[1]["title"] == {"type": "plain_text", "text": "confluence-navigator"}
-        assert len(blocks[1]["tasks"]) == 1
-        assert blocks[1]["tasks"][0]["task_id"] == "t2"
+        assert blocks[1]["type"] == "divider"
+        assert blocks[2]["type"] == "plan"
+        assert blocks[2]["title"] == {"type": "plain_text", "text": "confluence-navigator"}
+        assert len(blocks[2]["tasks"]) == 1
+        assert blocks[2]["tasks"][0]["task_id"] == "t2"
         # Output should be wrapped in rich_text
-        assert blocks[1]["tasks"][0]["output"]["type"] == "rich_text"
+        assert blocks[2]["tasks"][0]["output"]["type"] == "rich_text"
 
     @pytest.mark.asyncio
     async def test_build_final_blocks_skips_empty_sections(self):

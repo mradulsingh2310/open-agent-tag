@@ -343,15 +343,16 @@ async def _handle_query(
         return
 
     if await session_manager.is_active(thread_ts):
-        await _enqueue_message(
-            session_manager=session_manager,
-            user_query=user_query,
-            channel=channel,
-            ts=ts,
-            thread_ts=thread_ts,
-            user_id=ctx.bot_user_id or "",
-            client=client,
+        from strike.common.interrupt import interrupt_manager
+
+        interrupt_manager.set_interrupt(thread_ts, user_query, channel)
+        log.info(
+            "Mid-execution interrupt queued for thread %s: %r", thread_ts, user_query[:80]
         )
+        try:
+            await client.reactions_add(channel=channel, timestamp=ts, name=_HOURGLASS_REACTION)
+        except Exception:
+            log.debug("Failed to add hourglass reaction for interrupt")
         return
 
     if ctx.sdk_manager is None or ctx.mcp_server is None:

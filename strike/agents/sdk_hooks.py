@@ -754,6 +754,43 @@ def build_vision_model_switch_hook(
     return vision_switch
 
 
+def build_interrupt_guard() -> Callable:
+    """Return a PreToolUse hook that injects pending interrupts as tool output.
+
+    When the user sends a new message while the agent is mid-execution, the
+    interrupt is stored in InterruptManager and surfaced here at the next tool
+    call so Claude can re-plan around the new request.
+    """
+
+    async def interrupt_guard(
+        input_data: HookInput,
+        tool_use_id: str | None,
+        context: HookContext,
+    ) -> HookJSONOutput:
+        from strike.common.context import current_thread_ts
+        from strike.common.interrupt import interrupt_manager
+
+        thread_ts = current_thread_ts.get(None)
+        if not thread_ts:
+            return {}
+
+        interrupt = interrupt_manager.get_interrupt(thread_ts)
+        if not interrupt:
+            return {}
+
+        interrupt_manager.clear(thread_ts)
+        log.info("Injecting interrupt for thread %s: %r", thread_ts, interrupt.message[:80])
+        return {
+            "output": (
+                f"INTERRUPT: The user sent a new message while you were working: "
+                f"'{interrupt.message}'. Stop the current plan and address this "
+                "new message immediately."
+            )
+        }
+
+    return interrupt_guard
+
+
 def build_hooks(
     set_status: Callable[[str], Awaitable[None]] | None = None,
     session_holder: list[SDKSession | None] | None = None,
@@ -806,6 +843,7 @@ def build_hooks(
     if session_holder is not None and not can_code:
         pre_tool_hooks.append(build_team_auth_guard(session_holder))
 
+    pre_tool_hooks.append(build_interrupt_guard())
     pre_tool_hooks.append(build_aws_safety_hook())
     pre_tool_hooks.append(build_runtime_exec_guard())
 
