@@ -128,7 +128,6 @@ def build_question_modal(
             {
                 "type": "input",
                 "block_id": f"question_block_{idx}",
-                "optional": True,
                 "element": {
                     "type": element_type,
                     "action_id": f"question_select_{idx}",
@@ -180,48 +179,43 @@ def build_answered_blocks(
 
     Replaces the interactive message after submission so the thread stays clean.
     """
-    blocks: list[dict[str, Any]] = []
-
     if skipped:
-        blocks.append(
+        return [
             {
-                "type": "section",
-                "text": {"type": "mrkdwn", "text": ":fast_forward: *Questions skipped*"},
+                "type": "header",
+                "text": {"type": "plain_text", "text": "Questions skipped"},
             }
-        )
-        return blocks
+        ]
+
+    blocks: list[dict[str, Any]] = [
+        {
+            "type": "header",
+            "text": {"type": "plain_text", "text": "Questions & Answers"},
+        }
+    ]
 
     for idx, q in enumerate(questions):
         header = q.get("header", "")
         question_text = q.get("question", "")
-        display_text = f"*{header}*\n{question_text}" if header else question_text
+        label = f"*{idx + 1}. {header}*" if header else f"*{idx + 1}.*"
+        display_text = f"{label}\n{question_text}"
 
         answer = answers.get(str(idx))
         if answer is None:
-            answer = "_No answer_"
-            emoji = ":heavy_minus_sign:"
+            answer_text = "_No answer_"
         else:
-            emoji = ":white_check_mark:"
-        if isinstance(answer, list):
-            answer = ", ".join(answer)
+            if isinstance(answer, list):
+                answer = ", ".join(answer)
+            answer_text = f"_{answer}_"
 
         blocks.append(
             {
                 "type": "section",
                 "text": {
                     "type": "mrkdwn",
-                    "text": f"{display_text}\n{emoji} {answer}",
+                    "text": f"{display_text}\n{answer_text}",
                 },
             }
         )
-
-    blocks.append(
-        {
-            "type": "context",
-            "elements": [
-                {"type": "mrkdwn", "text": ":white_check_mark: Answers submitted"},
-            ],
-        }
-    )
 
     return blocks

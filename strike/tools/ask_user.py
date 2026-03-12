@@ -117,6 +117,10 @@ def build_ask_user_tool():
                 thread_ts=thread_ts,
                 text="I have some questions for you:",
                 blocks=blocks,
+                metadata={
+                    "event_type": "strike_pending_question",
+                    "event_payload": {"questions": questions},
+                },
             )
             message_ts = resp["ts"]
             pq.message_ts = message_ts
@@ -131,41 +135,8 @@ def build_ask_user_tool():
                     }
                 ]
             }
-        registry.schedule_reminder(
-            thread_ts=thread_ts,
-            channel=slack_ctx.channel,
-            client=slack_ctx.client,
-        )
 
-        pq = await registry.wait_for_answer(thread_ts, timeout=600)
-
-        if pq is None:
-            # Timeout — update message to show expired
-            try:
-                await slack_ctx.client.chat_update(
-                    channel=slack_ctx.channel,
-                    ts=message_ts,
-                    text="Questions expired (no response).",
-                    blocks=[
-                        {
-                            "type": "section",
-                            "text": {
-                                "type": "mrkdwn",
-                                "text": ":hourglass: *Questions expired* — no response within 10 minutes.",
-                            },
-                        }
-                    ],
-                )
-            except Exception:
-                pass
-            return {
-                "content": [
-                    {
-                        "type": "text",
-                        "text": "The user did not respond within the timeout period. Continue with your best judgment or try a different approach.",
-                    }
-                ]
-            }
+        pq = await registry.wait_for_answer(thread_ts)
 
         if pq.skipped:
             return {

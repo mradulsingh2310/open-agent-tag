@@ -13,9 +13,6 @@ from typing import Any
 
 log = logging.getLogger("strike.question_registry")
 
-_DEFAULT_TIMEOUT = 600  # 10 minutes
-_REMINDER_DELAY = 420  # 7 minutes
-
 
 @dataclass
 class PendingQuestion:
@@ -28,6 +25,7 @@ class PendingQuestion:
     message_ts: str = ""
     channel: str = ""
     skipped: bool = False
+    is_resumed: bool = False  # True when re-loaded from Slack metadata after restart
 
 
 class QuestionRegistry:
@@ -74,48 +72,27 @@ class QuestionRegistry:
     async def wait_for_answer(
         self,
         thread_ts: str,
-        timeout: float = _DEFAULT_TIMEOUT,
+        timeout: float | None = None,
     ) -> PendingQuestion | None:
-        """Block until the user submits/skips or timeout expires.
+        """Block until the user submits/skips.
 
-        Returns the PendingQuestion with answers populated, or None on timeout.
+        Returns the PendingQuestion with answers populated, or None if called
+        with an explicit timeout that expires.
         The entry is always removed from the registry after this call.
         """
         pq = self._pending.get(thread_ts)
         if pq is None:
             return None
 
-        try:
-            await asyncio.wait_for(pq.event.wait(), timeout=timeout)
-        except asyncio.TimeoutError:
-            log.info("Question timed out for thread %s", thread_ts)
-            self._pending.pop(thread_ts, None)
-            return None
+        if timeout is None:
+            await pq.event.wait()
+        else:
+            try:
+                await asyncio.wait_for(pq.event.wait(), timeout=timeout)
+            except asyncio.TimeoutError:
+                log.info("Question timed out for thread %s", thread_ts)
+                self._pending.pop(thread_ts, None)
+                return None
 
         self._pending.pop(thread_ts, None)
         return pq
-
-    def schedule_reminder(
-        self,
-        thread_ts: str,
-        channel: str,
-        client: Any,
-        delay: float = _REMINDER_DELAY,
-    ) -> asyncio.Task:
-        """Schedule a reminder message if the question is still pending after delay."""
-
-        async def _remind() -> None:
-            await asyncio.sleep(delay)
-            pq = self._pending.get(thread_ts)
-            if pq is None or pq.event.is_set():
-                return
-            try:
-                await client.chat_postMessage(
-                    channel=channel,
-                    thread_ts=thread_ts,
-                    text=":bell: Friendly reminder — I still have some questions waiting for you above whenever you get a chance.",
-                )
-            except Exception:
-                log.debug("Failed to send question reminder", exc_info=True)
-
-        return asyncio.create_task(_remind())

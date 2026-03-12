@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import json as _json
 import logging
+from datetime import datetime
 from typing import Any
 
 from strike.common.flags import MessageFlags
@@ -314,8 +315,31 @@ async def handle_question_open_modal(ack, body, client, ctx: SlackAppContext) ->
 
     registry = QuestionRegistry.get_instance()
     pq = registry.get(thread_ts)
+
     if pq is None:
-        return
+        # Process restarted — try to reconstruct from Slack message metadata
+        message_ts = body["message"]["ts"]
+        channel = body["channel"]["id"]
+        try:
+            history = await client.conversations_history(
+                channel=channel,
+                latest=message_ts,
+                inclusive=True,
+                limit=1,
+            )
+            messages = history.get("messages", [])
+            msg_metadata = messages[0].get("metadata", {}) if messages else {}
+            questions = msg_metadata.get("event_payload", {}).get("questions")
+        except Exception:
+            log.debug("Failed to fetch message metadata for restart recovery", exc_info=True)
+            questions = None
+
+        if not questions:
+            # Old message pre-dating metadata support — silently bail
+            return
+
+        pq = registry.register(thread_ts, questions, message_ts, channel)
+        pq.is_resumed = True
 
     metadata = {
         "thread_ts": pq.thread_ts,
@@ -414,6 +438,9 @@ async def handle_question_submit_modal(ack, body, client, view, ctx: SlackAppCon
 
     pq.event.set()
 
+    if pq.is_resumed:
+        await _resume_with_answers(ctx, client, thread_ts, channel, pq.questions, answers)
+
 
 async def handle_question_skip_modal(ack, body, client, view, ctx: SlackAppContext) -> None:
     await ack()
@@ -442,3 +469,85 @@ async def handle_question_skip_modal(ack, body, client, view, ctx: SlackAppConte
         log.debug("Failed to update skipped question message", exc_info=True)
 
     pq.event.set()
+
+    if pq.is_resumed:
+        await _resume_with_answers(
+            ctx, client, thread_ts, channel, pq.questions, answers={}, skipped=True
+        )
+
+
+# ── Restart-resume helpers ───────────────────────────────────────────
+
+
+async def _resume_with_answers(
+    ctx: SlackAppContext,
+    client: Any,
+    thread_ts: str,
+    channel: str,
+    questions: list[dict[str, Any]],
+    answers: dict[str, Any],
+    *,
+    skipped: bool = False,
+) -> None:
+    """Spawn a new agent session to handle answers after a process restart."""
+    if skipped:
+        answer_message = "The user skipped the questions. Continue with your best judgment."
+    else:
+        lines = ["Here are the answers to the questions that were pending:"]
+        for idx, q in enumerate(questions):
+            answer = answers.get(str(idx)) or "No answer"
+            if isinstance(answer, list):
+                answer = ", ".join(answer)
+            lines.append(f"{idx + 1}. {q.get('header', '')}: {q.get('question', '')}")
+            lines.append(f"   Answer: {answer}")
+        lines.append("\nPlease continue your work using these answers.")
+        answer_message = "\n".join(lines)
+
+    session_record = None
+    if ctx.session_store:
+        try:
+            session_record = await ctx.session_store.get(thread_ts)
+        except Exception:
+            pass
+
+    if session_record is None:
+        thread_context = await _fetch_thread_context(client, channel, thread_ts)
+        answer_message = thread_context + "\n\n---\n\n" + answer_message
+
+    session_manager = get_session_manager()
+    task = asyncio.create_task(
+        run_agent_session(
+            user_query=answer_message,
+            flags=MessageFlags(),
+            channel=channel,
+            thread_ts=thread_ts,
+            bot_user_id=ctx.bot_user_id,
+            config=ctx.config,
+            client=client,
+            session_manager=session_manager,
+            sdk_manager=ctx.sdk_manager,
+            mcp_server=ctx.mcp_server,
+            worktree_root=ctx.worktree_manager.WORKTREE_ROOT if ctx.worktree_manager else None,
+            worktree_manager=ctx.worktree_manager,
+            repo_manager=ctx.repo_manager,
+            session_store=ctx.session_store,
+        )
+    )
+    session_manager.register_session(thread_ts, task)
+
+
+async def _fetch_thread_context(client: Any, channel: str, thread_ts: str) -> str:
+    """Fetch thread messages via Slack API and format as prior-context string."""
+    try:
+        resp = await client.conversations_replies(channel=channel, ts=thread_ts, limit=200)
+    except Exception:
+        return "[Could not fetch prior thread context]"
+    messages = resp.get("messages", [])
+    lines = ["[Prior conversation — reconstructed from Slack thread]"]
+    for msg in messages:
+        text = msg.get("text", "").strip()
+        if not text:
+            continue
+        dt_str = datetime.fromtimestamp(float(msg.get("ts", "0"))).strftime("%Y-%m-%d %H:%M")
+        lines.append(f"({dt_str}): {text}")
+    return "\n".join(lines)
