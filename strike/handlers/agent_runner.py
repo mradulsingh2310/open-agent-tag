@@ -29,7 +29,12 @@ from strike.common.formatting.hud import format_context_hud
 from strike.common.llm_settings import MODEL_ALIASES, build_model_env, get_context_window_size
 from strike.handlers.delivery import deliver_response
 from strike.handlers.plan_buttons import build_plan_buttons
-from strike.handlers.stream_manager import StreamSession, current_stream
+from strike.handlers.stream_manager import (
+    StreamSession,
+    current_stream,
+    register_stream,
+    unregister_stream,
+)
 from strike.prompts.builder import build_system_prompt, get_plan_mode_prefix
 from strike.services.session_store import SessionStore
 from strike.services.worktree import WorktreeManager
@@ -502,6 +507,7 @@ async def run_agent_session(
                     stream = None
             if stream:
                 current_stream.set(stream)
+                register_stream(thread_ts, stream)
                 await stream.update_plan_title("Analyzing request...")
 
             try:
@@ -518,6 +524,7 @@ async def run_agent_session(
                     deliver_interim,
                 )
             finally:
+                unregister_stream(thread_ts)
                 # Ensure stream is stopped on any exception, including CancelledError.
                 # asyncio.shield prevents the stop() await from being aborted mid-call.
                 if stream and stream.is_active:

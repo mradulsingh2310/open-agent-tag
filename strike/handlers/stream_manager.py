@@ -24,6 +24,22 @@ current_stream: ContextVar["StreamSession | None"] = ContextVar("current_stream"
 
 current_subagent: ContextVar[str | None] = ContextVar("current_subagent", default=None)
 
+# Global registry: thread_ts → active StreamSession.
+# Allows cancel handlers (running in different task contexts) to stop streams.
+_active_streams: dict[str, "StreamSession"] = {}
+
+
+def register_stream(thread_ts: str, stream: "StreamSession") -> None:
+    _active_streams[thread_ts] = stream
+
+
+def unregister_stream(thread_ts: str) -> None:
+    _active_streams.pop(thread_ts, None)
+
+
+def get_active_stream(thread_ts: str) -> "StreamSession | None":
+    return _active_streams.get(thread_ts)
+
 
 class SegmentKind(str, Enum):
     THINKING = "thinking"

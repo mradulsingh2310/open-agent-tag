@@ -526,6 +526,18 @@ async def _handle_cancel_reaction(
             log.debug("Failed to resolve thread_ts for reaction", exc_info=True)
 
     if task and not task.done():
+        # Stop any active streaming plan box before cancelling the task.
+        # current_stream is a ContextVar scoped to the agent task, so we use
+        # the global registry to reach it from this handler's context.
+        from strike.handlers.stream_manager import get_active_stream
+
+        stream = get_active_stream(message_ts)
+        if stream and stream.is_active:
+            try:
+                await stream.stop()
+            except Exception:
+                log.debug("Failed to stop stream on cancel reaction", exc_info=True)
+
         task.cancel()
     else:
         return
