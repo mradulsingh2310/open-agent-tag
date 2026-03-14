@@ -32,7 +32,12 @@ from strike.agents.runner import run_agent
 from strike.agents.sdk_hooks import format_tool_status
 from strike.agents.sdk_session import SDKSessionManager
 from strike.common.config import Settings
-from strike.common.context import current_thread_ts, current_slack_context, SlackContext
+from strike.common.context import (
+    current_thread_ts,
+    current_slack_context,
+    current_user_id,
+    SlackContext,
+)
 from strike.common.flags import MessageFlags
 from strike.handlers.delivery import deliver_response
 from strike.handlers.plan_buttons import build_plan_buttons
@@ -42,10 +47,47 @@ from strike.handlers.stream_manager import (
     register_stream,
     unregister_stream,
 )
+from strike.db.engine import AsyncSessionFactory
 from strike.db.repositories.session_data_repo import PostgresSessionStore
+from strike.db.repositories.user_repo import UserRepository
 from strike.services.worktree import WorktreeManager
 
 log = structlog.get_logger("strike.agent_runner")
+
+
+async def _resolve_slack_user(client, slack_user_id: str) -> int | None:
+    """Resolve a Slack user to a DB user ID, auto-creating if needed.
+
+    Calls Slack API ``users.info`` to get the email, then
+    ``create_or_get_by_email`` to get or create the DB user.
+    Returns the DB user ID, or None on failure.
+    """
+    try:
+        info = await client.users_info(user=slack_user_id)
+        profile = info.get("user", {}).get("profile", {})
+        email = profile.get("email")
+        if not email:
+            log.warning("slack_user.no_email", slack_user_id=slack_user_id)
+            return None
+
+        async with AsyncSessionFactory() as session:
+            repo = UserRepository(session)
+            user, created = await repo.create_or_get_by_email(
+                email=email.strip().lower(),
+                slack_user_id=slack_user_id,
+            )
+            await session.commit()
+            if created:
+                log.info(
+                    "slack_user.auto_created",
+                    user_id=user.id,
+                    email=email,
+                    slack_user_id=slack_user_id,
+                )
+            return user.id
+    except Exception:
+        log.exception("slack_user.resolution_failed", slack_user_id=slack_user_id)
+        return None
 
 
 async def _set_status(client, channel: str, thread_ts: str, status: str) -> None:
@@ -98,6 +140,12 @@ async def run_agent_session(
             recipient_user_id=recipient_user_id,
         )
     )
+
+    # Resolve Slack user → DB user for user-scoped operations (memory, etc.)
+    if recipient_user_id:
+        db_user_id = await _resolve_slack_user(client, recipient_user_id)
+        if db_user_id is not None:
+            current_user_id.set(db_user_id)
 
     log.info(
         "slack_runner.start",

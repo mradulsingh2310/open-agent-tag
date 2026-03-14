@@ -12,6 +12,8 @@ from typing import Any
 from strike.agents.sdk_session import SDKSessionManager
 from strike.common.config import Settings
 from strike.db.repositories.session_data_repo import PostgresSessionStore
+from strike.services.memory import PostgresMemoryStore
+from strike.services.title_generator import TitleGenerator
 from strike.services.worktree import WorktreeManager
 from strike.tools.dispatcher import ToolDispatcher
 
@@ -35,7 +37,8 @@ class AppServices:
     git_ops: Any = None
 
     # Optional service clients (may be None if not configured)
-    memory: Any = None
+    memory: PostgresMemoryStore | None = None
+    title_generator: TitleGenerator | None = None
     confluence_client: Any = None
     figma_client: Any = None
     github_client: Any = None

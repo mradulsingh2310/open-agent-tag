@@ -71,7 +71,6 @@ async def start_slack(
     config: Settings,
     *,
     repo_manager,
-    memory,
     confluence_client=None,
     figma_client=None,
     github_client=None,

@@ -48,13 +48,8 @@ async def _start() -> None:
     from strike.services.figma import FigmaClient
     from strike.services.github import GitHubClient
     from strike.services.git_ops import GitOpsService
-    from strike.services.memory import MemoryStore
     from strike.services.repos import RepoManager
     from strike.services.worktree import WorktreeManager
-
-    memory = MemoryStore(DATA_DIR / "strike.db")
-    await memory.initialize()
-    log.info("Memory store ready")
 
     repo_manager = RepoManager(config.repos, REPOS_DIR, github_token=config.github_token)
     await repo_manager.sync_all()
@@ -134,6 +129,10 @@ async def _start() -> None:
     from strike.db.repositories.session_data_repo import PostgresSessionStore
     from strike.db.engine import AsyncSessionFactory
     from strike.agents.sdk_session import SDKSessionManager
+    from strike.services.memory import PostgresMemoryStore
+
+    memory = PostgresMemoryStore(AsyncSessionFactory)
+    log.info("Memory store ready (PostgreSQL)")
 
     # Optional service clients needed by the dispatcher
     jam_client = None
@@ -181,6 +180,19 @@ async def _start() -> None:
     sdk_manager = SDKSessionManager(session_store=session_store)
     log.info("SDK session manager ready")
 
+    # Title generator (Haiku-based, for web/desktop conversations)
+    from strike.common.config.settings import strike_settings
+    from strike.services.title_generator import TitleGenerator
+
+    title_generator = TitleGenerator(
+        api_key=config.anthropic_api_key,
+        model=strike_settings.title_generation_model,
+    )
+    log.info(
+        "Title generator ready (model=%s)",
+        strike_settings.title_generation_model,
+    )
+
     # Build AppServices container (shared between API and Slack)
     from strike.services.app_services import AppServices
 
@@ -194,6 +206,7 @@ async def _start() -> None:
         repo_manager=repo_manager,
         git_ops=git_ops,
         memory=memory,
+        title_generator=title_generator,
         confluence_client=confluence_client,
         figma_client=figma_client,
         github_client=github_client,
@@ -228,7 +241,6 @@ async def _start() -> None:
             await start_slack(
                 config,
                 repo_manager=repo_manager,
-                memory=memory,
                 confluence_client=confluence_client,
                 figma_client=figma_client,
                 github_client=github_client,
@@ -263,7 +275,6 @@ async def _start() -> None:
             await slack_context_client.close()
         await confluence_client.close()
         await figma_client.close()
-        await memory.close()
 
 
 def main() -> None:

@@ -53,6 +53,9 @@ class StrikeSettings(BaseSettings):
     api_host: str = "0.0.0.0"
     api_port: int = 8000
 
+    # Title generation
+    title_generation_model: str = "claude-haiku-4-5-20251001"
+
 
 strike_settings = StrikeSettings()
 
