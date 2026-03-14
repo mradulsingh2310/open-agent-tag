@@ -66,6 +66,9 @@ class RepoManager:
         path = self._repo_path(repo.name)
         if path.exists():
             log.info("Pulling %s...", repo.name)
+            # Update remote URL with token for authentication before pulling
+            auth_url = self._clone_url(repo.url)
+            await self._run_git(["git", "-C", str(path), "remote", "set-url", "origin", auth_url])
             await self._run_git(
                 ["git", "-C", str(path), "pull", "--ff-only", "origin", repo.branch]
             )

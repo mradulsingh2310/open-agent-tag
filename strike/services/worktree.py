@@ -23,9 +23,11 @@ class WorktreeManager:
         self,
         base_repos: str = "/app/repos",
         worktree_root: str = "/app/worktrees",
+        github_token: str = "",
     ) -> None:
         self.BASE_REPOS = base_repos
         self.WORKTREE_ROOT = worktree_root
+        self._github_token = github_token
 
     # ------------------------------------------------------------------
     # Internal helpers
@@ -65,6 +67,23 @@ class WorktreeManager:
             )
         return proc.returncode, stdout, stderr
 
+    async def _ensure_auth_remote(self, cwd: str) -> None:
+        """Update origin remote URL with GitHub token for authentication."""
+        if not self._github_token:
+            return
+        # Get current remote URL
+        rc, url, _ = await self._git("remote", "get-url", "origin", cwd=cwd)
+        if rc != 0 or not url.strip():
+            return
+        url = url.strip()
+        # Inject token if it's an HTTPS GitHub URL without auth
+        if url.startswith("https://github.com/") and "@github.com" not in url:
+            auth_url = url.replace(
+                "https://github.com/",
+                f"https://x-access-token:{self._github_token}@github.com/",
+            )
+            await self._git("remote", "set-url", "origin", auth_url, cwd=cwd)
+
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
@@ -100,6 +119,7 @@ class WorktreeManager:
 
         if from_pr is not None:
             local_ref = f"pr-{from_pr}"
+            await self._ensure_auth_remote(base)
             await self._git(
                 "fetch",
                 "origin",
@@ -117,6 +137,7 @@ class WorktreeManager:
                 raise RuntimeError(f"Failed to create worktree from PR #{from_pr}: {err}")
 
         elif branch is not None:
+            await self._ensure_auth_remote(base)
             await self._git("fetch", "origin", branch, cwd=base)
             rc, out, err = await self._git(
                 "worktree",

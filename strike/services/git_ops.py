@@ -64,6 +64,21 @@ class GitOpsService:
         """Run a git command."""
         return await self._run("git", *args, cwd=cwd)
 
+    async def _ensure_auth_remote(self, worktree_path: str) -> None:
+        """Update origin remote URL with GitHub token for authentication."""
+        if not self._github_token:
+            return
+        try:
+            url = await self._git("remote", "get-url", "origin", cwd=worktree_path)
+            if url.startswith("https://github.com/") and "@github.com" not in url:
+                auth_url = url.replace(
+                    "https://github.com/",
+                    f"https://x-access-token:{self._github_token}@github.com/",
+                )
+                await self._git("remote", "set-url", "origin", auth_url, cwd=worktree_path)
+        except GitOpsError:
+            pass  # If we can't get/set URL, proceed anyway
+
     async def _gh(self, *args: str, cwd: str) -> str:
         """Run a gh CLI command with GH_TOKEN set."""
         env_extra = {}
@@ -104,6 +119,7 @@ class GitOpsService:
 
     async def push_branch(self, worktree_path: str, *, force: bool = False) -> None:
         """Push the current branch to origin."""
+        await self._ensure_auth_remote(worktree_path)
         branch = await self.get_branch_name(worktree_path)
         args = ["push", "origin", branch]
         if force:
