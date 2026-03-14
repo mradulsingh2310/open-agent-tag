@@ -15,17 +15,17 @@ class MemoryRepository:
     async def store(
         self,
         content: str,
+        user_id: int,
         category: str | None = None,
         source: str | None = None,
         related_query: str | None = None,
-        user_id: int | None = None,
     ) -> Memory:
         memory = Memory(
             content=content,
+            user_id=user_id,
             category=category,
             source=source,
             related_query=related_query,
-            user_id=user_id,
         )
         self.session.add(memory)
         await self.session.flush()
@@ -34,23 +34,23 @@ class MemoryRepository:
     async def search(
         self,
         query: str,
-        user_id: int | None = None,
+        user_id: int,
         limit: int = 5,
     ) -> list[Memory]:
         """PostgreSQL full-text search with ts_rank ordering.
 
-        If *user_id* is provided, returns the user's memories **plus** global
-        memories (``user_id IS NULL``).
+        Returns only memories belonging to the specified user.
         """
         ts_query = func.plainto_tsquery("english", query)
         rank = func.ts_rank(Memory.search_vector, ts_query)
 
-        stmt = select(Memory).where(Memory.search_vector.op("@@")(ts_query))
-
-        if user_id is not None:
-            stmt = stmt.where((Memory.user_id == user_id) | (Memory.user_id.is_(None)))
-
-        stmt = stmt.order_by(rank.desc()).limit(limit)
+        stmt = (
+            select(Memory)
+            .where(Memory.search_vector.op("@@")(ts_query))
+            .where(Memory.user_id == user_id)
+            .order_by(rank.desc())
+            .limit(limit)
+        )
 
         result = await self.session.execute(stmt)
         return list(result.scalars().all())

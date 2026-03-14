@@ -14,9 +14,9 @@ from strike.db.models.base import Base, SnowflakeIDMixin, TimestampMixin
 class Memory(Base, SnowflakeIDMixin, TimestampMixin):
     __tablename__ = "memories"
 
-    user_id: Mapped[int | None] = mapped_column(
-        BigInteger, ForeignKey("users.id"), nullable=True, index=True
-    )  # NULL = global/system memory
+    user_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("users.id"), nullable=False, index=True
+    )
     content: Mapped[str] = mapped_column(Text, nullable=False)
     category: Mapped[str | None] = mapped_column(String(100))
     source: Mapped[str | None] = mapped_column(String(255))

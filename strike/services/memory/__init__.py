@@ -1,5 +1,5 @@
 """Memory store module."""
 
-from strike.services.memory.store import MemoryStore
+from strike.services.memory.pg_store import PostgresMemoryStore
 
-__all__ = ["MemoryStore"]
+__all__ = ["PostgresMemoryStore"]
