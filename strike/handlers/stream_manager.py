@@ -22,7 +22,8 @@ log = logging.getLogger("strike.stream_manager")
 # ContextVar lets SDK hooks access the active stream without parameter threading
 current_stream: ContextVar["StreamSession | None"] = ContextVar("current_stream", default=None)
 
-current_subagent: ContextVar[str | None] = ContextVar("current_subagent", default=None)
+# Re-exported from strike.common.context (canonical location)
+from strike.common.context import current_subagent  # noqa: F401
 
 # Global registry: thread_ts → active StreamSession.
 # Allows cancel handlers (running in different task contexts) to stop streams.
@@ -49,8 +50,8 @@ class SegmentKind(str, Enum):
 @dataclass
 class Segment:
     kind: SegmentKind
-    text_chunks: list[str] = field(default_factory=list)   # for THINKING
-    tasks: list[dict] = field(default_factory=list)         # for TOOLS
+    text_chunks: list[str] = field(default_factory=list)  # for THINKING
+    tasks: list[dict] = field(default_factory=list)  # for TOOLS
     section_name: str = "Main Agent"
 
 
@@ -404,9 +405,7 @@ class StreamSession:
                 text = "\n".join(seg.text_chunks).strip()
                 if not text:
                     continue
-                content_blocks.append(
-                    {"type": "section", "text": {"type": "mrkdwn", "text": text}}
-                )
+                content_blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": text}})
             elif seg.kind == SegmentKind.TOOLS:
                 tasks: list[dict[str, Any]] = []
                 for t in seg.tasks:
