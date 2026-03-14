@@ -2,7 +2,8 @@
 
 Delegates all SDK logic (session lifecycle, retries, event parsing) to
 `strike.agents.runner.run_agent()`. This module handles only Slack-specific
-concerns: StreamSession, deliver_response, _set_status, plan buttons.
+concerns: StreamSession, deliver_response, _set_status, plan buttons,
+and message persistence to PostgreSQL.
 
 The original `build_options`, `resolve_model`, and `_process_responses` have
 been extracted to `strike/agents/runner.py`.
@@ -14,6 +15,7 @@ import asyncio
 from typing import Any
 
 import structlog
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from strike.agents.events import (
     AgentStatus,
@@ -28,9 +30,10 @@ from strike.agents.events import (
     ToolEnd,
     ToolStart,
 )
-from strike.agents.runner import run_agent
+from strike.agents.runner import derive_file_diff, run_agent
 from strike.agents.sdk_hooks import format_tool_status
 from strike.agents.sdk_session import SDKSessionManager
+from strike.api.streaming import MessagePersister
 from strike.common.config import Settings
 from strike.common.context import (
     current_thread_ts,
@@ -55,12 +58,19 @@ from strike.services.worktree import WorktreeManager
 log = structlog.get_logger("strike.agent_runner")
 
 
-async def _resolve_slack_user(client, slack_user_id: str) -> int | None:
+async def _resolve_slack_user(
+    client,
+    slack_user_id: str,
+    session_factory: async_sessionmaker | None = None,
+) -> int | None:
     """Resolve a Slack user to a DB user ID, auto-creating if needed.
 
     Calls Slack API ``users.info`` to get the email, then
     ``create_or_get_by_email`` to get or create the DB user.
     Returns the DB user ID, or None on failure.
+
+    Uses ``session_factory`` if provided, otherwise falls back to the
+    global ``AsyncSessionFactory`` from ``strike.db.engine``.
     """
     try:
         info = await client.users_info(user=slack_user_id)
@@ -70,7 +80,8 @@ async def _resolve_slack_user(client, slack_user_id: str) -> int | None:
             log.warning("slack_user.no_email", slack_user_id=slack_user_id)
             return None
 
-        async with AsyncSessionFactory() as session:
+        factory = session_factory or AsyncSessionFactory
+        async with factory() as session:
             repo = UserRepository(session)
             user, created = await repo.create_or_get_by_email(
                 email=email.strip().lower(),
@@ -120,7 +131,9 @@ async def run_agent_session(
     repo_manager: Any = None,
     can_code: bool = True,
     conversation_id: int | None = None,
+    db_user_id: int | None = None,
     session_store: PostgresSessionStore | None = None,
+    session_factory: async_sessionmaker | None = None,
     recipient_team_id: str | None = None,
     recipient_user_id: str | None = None,
 ) -> None:
@@ -129,6 +142,9 @@ async def run_agent_session(
     Delegates to `run_agent()` and consumes events with Slack-specific
     transport: StreamSession for real-time plan blocks, deliver_response
     for final text, _set_status for typing indicators.
+
+    Also persists messages + parts to PostgreSQL via MessagePersister
+    when conversation_id and session_factory are available.
     """
     # Set Slack context vars for hooks that need them
     current_thread_ts.set(thread_ts)
@@ -141,10 +157,16 @@ async def run_agent_session(
         )
     )
 
-    # Resolve Slack user → DB user for user-scoped operations (memory, etc.)
-    if recipient_user_id:
-        db_user_id = await _resolve_slack_user(client, recipient_user_id)
-        if db_user_id is not None:
+    # Set user context — prefer pre-resolved db_user_id from _handle_query,
+    # fall back to resolving here for backward compatibility
+    if db_user_id is not None:
+        current_user_id.set(db_user_id)
+    elif recipient_user_id:
+        resolved_id = await _resolve_slack_user(
+            client, recipient_user_id, session_factory=session_factory
+        )
+        if resolved_id is not None:
+            db_user_id = resolved_id
             current_user_id.set(db_user_id)
 
     log.info(
@@ -194,7 +216,30 @@ async def run_agent_session(
     first_section = True
     got_result = False
 
+    # Set up message persister for DB dual-write (new persister per turn)
+    persister: MessagePersister | None = None
+    if session_factory and conversation_id and db_user_id:
+        persister = MessagePersister(
+            session_factory=session_factory,
+            conversation_id=conversation_id,
+            user_id=db_user_id,
+        )
+
     try:
+        # Persist user message before starting the agent
+        if persister:
+            try:
+                await persister.create_user_message(user_query)
+                await persister.create_assistant_message()
+            except Exception:
+                log.exception(
+                    "slack_runner.persist_setup_failed",
+                    conversation_id=conversation_id,
+                )
+                # Non-fatal — continue without persistence
+                await persister.close()
+                persister = None
+
         async for event in run_agent(
             user_query=full_query,
             flags=flags,
@@ -211,6 +256,7 @@ async def run_agent_session(
             conversation_id=conversation_id,
             set_status=slack_set_status,
         ):
+            # Slack UI handling (unchanged)
             last_text = await _handle_slack_event(
                 event=event,
                 stream=stream,
@@ -223,6 +269,28 @@ async def run_agent_session(
                 current_section=current_section,
                 first_section=first_section,
             )
+
+            # DB persistence (new — alongside Slack delivery)
+            if persister:
+                try:
+                    if isinstance(event, Result):
+                        await persister.finalize(event)
+                    elif isinstance(event, Error):
+                        await persister.handle_error(event)
+                    else:
+                        await persister.handle_event(event)
+
+                    # Derive FileDiff from file-modifying ToolEnd events
+                    if isinstance(event, ToolEnd):
+                        file_diff = derive_file_diff(event)
+                        if file_diff:
+                            await persister.handle_event(file_diff)
+                except Exception:
+                    log.exception(
+                        "slack_runner.persist_event_failed",
+                        event_type=type(event).__name__,
+                        conversation_id=conversation_id,
+                    )
 
             # Track if we completed successfully
             if isinstance(event, Result):
@@ -246,6 +314,8 @@ async def run_agent_session(
                     current_section = subagent_name
 
     finally:
+        if persister:
+            await persister.close()
         unregister_stream(thread_ts)
         if stream and stream.is_active:
             try:
