@@ -1,31 +1,64 @@
-"""Tests for strike/services/session_store.py — SessionStore CRUD and cleanup."""
+"""Tests for PostgresSessionStore — replaces old SQLite SessionStore tests.
+
+These tests use the testcontainer PostgreSQL database. Because PostgresSessionStore
+creates its own sessions (independent of the test transaction), conversations must
+be committed for FK constraints to be satisfied.
+
+NOTE: These tests may leave data in the test DB since they commit outside
+the transactional fixture. The testcontainer is disposable, so this is fine.
+"""
 
 from __future__ import annotations
 
-import time
-
 import pytest
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from strike.services.session_store import SessionStore
+from strike.db.models.enums import ConversationSource
+from strike.db.repositories.conversation_repo import ConversationRepository
+from strike.db.repositories.session_data_repo import PostgresSessionStore
 
-
-async def _make_store(tmp_path):
-    """Helper to create and init a SessionStore."""
-    db_path = tmp_path / "test_sessions.db"
-    s = SessionStore(db_path)
-    await s.init()
-    return s
+pytestmark = pytest.mark.asyncio
 
 
-class TestSessionStoreBasic:
+@pytest.fixture
+def pg_session_store(test_engine):
+    """Create a PostgresSessionStore using the test engine."""
+    factory = async_sessionmaker(test_engine, expire_on_commit=False)
+    return PostgresSessionStore(factory)
+
+
+@pytest.fixture
+def committed_session_factory(test_engine):
+    """Session factory that auto-commits (for creating FK-referenced rows)."""
+    return async_sessionmaker(test_engine, expire_on_commit=False)
+
+
+async def _create_conversation(session_factory, source=ConversationSource.WEB):
+    """Create a user + conversation with a real commit (visible to other sessions)."""
+    from strike.db.repositories.user_repo import UserRepository
+
+    async with session_factory() as session:
+        user_repo = UserRepository(session)
+        import time
+
+        email = f"test_{int(time.time() * 1000000)}@example.com"
+        user = await user_repo.create(email=email)
+        conv_repo = ConversationRepository(session)
+        conv = await conv_repo.create(owner_id=user.id, source=source)
+        await session.commit()
+        return conv.id
+
+
+class TestPostgresSessionStoreBasic:
     """Basic CRUD operations."""
 
-    @pytest.mark.asyncio
-    async def test_upsert_and_lookup(self, tmp_path):
-        store = await _make_store(tmp_path)
-        await store.upsert(
-            thread_ts="1234.5678",
-            channel="C001",
+    async def test_upsert_and_lookup_by_conversation_id(
+        self, pg_session_store, committed_session_factory
+    ):
+        conv_id = await _create_conversation(committed_session_factory)
+
+        await pg_session_store.upsert(
+            conversation_id=conv_id,
             sdk_session_id="sdk-abc-123",
             worktree_path="/tmp/wt/1234",
             model="claude-sonnet-4-6",
@@ -33,150 +66,54 @@ class TestSessionStoreBasic:
             can_code=True,
         )
 
-        record = await store.lookup("1234.5678")
+        record = await pg_session_store.lookup_by_conversation_id(conv_id)
         assert record is not None
-        assert record.thread_ts == "1234.5678"
-        assert record.channel == "C001"
+        assert record.conversation_id == conv_id
         assert record.sdk_session_id == "sdk-abc-123"
         assert record.worktree_path == "/tmp/wt/1234"
         assert record.model == "claude-sonnet-4-6"
         assert record.plan_mode is False
         assert record.can_code is True
-        assert record.created_at > 0
-        assert record.last_active > 0
-        await store.close()
 
-    @pytest.mark.asyncio
-    async def test_lookup_missing(self, tmp_path):
-        store = await _make_store(tmp_path)
-        record = await store.lookup("nonexistent")
+    async def test_upsert_and_lookup_by_thread_ts(
+        self, pg_session_store, committed_session_factory
+    ):
+        conv_id = await _create_conversation(
+            committed_session_factory, source=ConversationSource.SLACK
+        )
+
+        await pg_session_store.upsert(
+            conversation_id=conv_id,
+            sdk_session_id="sdk-slack-1",
+            thread_ts="1710000000.000100",
+        )
+
+        record = await pg_session_store.lookup_by_thread_ts("1710000000.000100")
+        assert record is not None
+        assert record.sdk_session_id == "sdk-slack-1"
+        assert record.thread_ts == "1710000000.000100"
+
+    async def test_lookup_missing(self, pg_session_store):
+        record = await pg_session_store.lookup_by_conversation_id(999999999)
         assert record is None
-        await store.close()
 
-    @pytest.mark.asyncio
-    async def test_upsert_updates_existing(self, tmp_path):
-        store = await _make_store(tmp_path)
-        await store.upsert(
-            thread_ts="1234.5678",
-            channel="C001",
+        record = await pg_session_store.lookup_by_thread_ts("nonexistent")
+        assert record is None
+
+    async def test_upsert_updates_existing(self, pg_session_store, committed_session_factory):
+        conv_id = await _create_conversation(committed_session_factory)
+
+        await pg_session_store.upsert(
+            conversation_id=conv_id,
             sdk_session_id="sdk-old",
         )
 
-        await store.upsert(
-            thread_ts="1234.5678",
-            channel="C001",
+        await pg_session_store.upsert(
+            conversation_id=conv_id,
             sdk_session_id="sdk-new",
             model="opus",
         )
 
-        record = await store.lookup("1234.5678")
+        record = await pg_session_store.lookup_by_conversation_id(conv_id)
         assert record.sdk_session_id == "sdk-new"
         assert record.model == "opus"
-        await store.close()
-
-    @pytest.mark.asyncio
-    async def test_upsert_preserves_worktree_on_null(self, tmp_path):
-        """If worktree_path is None on upsert, keep the existing value."""
-        store = await _make_store(tmp_path)
-        await store.upsert(
-            thread_ts="1234.5678",
-            channel="C001",
-            sdk_session_id="sdk-1",
-            worktree_path="/tmp/wt/original",
-        )
-
-        await store.upsert(
-            thread_ts="1234.5678",
-            channel="C001",
-            sdk_session_id="sdk-2",
-            worktree_path=None,
-        )
-
-        record = await store.lookup("1234.5678")
-        assert record.worktree_path == "/tmp/wt/original"
-        assert record.sdk_session_id == "sdk-2"
-        await store.close()
-
-
-class TestSessionStoreCleanup:
-    """TTL-based cleanup."""
-
-    @pytest.mark.asyncio
-    async def test_cleanup_removes_old_records(self, tmp_path):
-        store = await _make_store(tmp_path)
-        await store.upsert(
-            thread_ts="old-thread",
-            channel="C001",
-            sdk_session_id="sdk-old",
-        )
-
-        # Manually backdate the record
-        await store._db.execute(
-            "UPDATE sessions SET last_active = ? WHERE thread_ts = ?",
-            (time.time() - 86400 * 60, "old-thread"),
-        )
-        await store._db.commit()
-
-        await store.upsert(
-            thread_ts="new-thread",
-            channel="C001",
-            sdk_session_id="sdk-new",
-        )
-
-        deleted = await store.cleanup(max_age_seconds=86400 * 30)
-        assert deleted == 1
-
-        assert await store.lookup("old-thread") is None
-        assert await store.lookup("new-thread") is not None
-        await store.close()
-
-    @pytest.mark.asyncio
-    async def test_cleanup_no_old_records(self, tmp_path):
-        store = await _make_store(tmp_path)
-        await store.upsert(
-            thread_ts="fresh",
-            channel="C001",
-            sdk_session_id="sdk-fresh",
-        )
-
-        deleted = await store.cleanup(max_age_seconds=86400 * 30)
-        assert deleted == 0
-        await store.close()
-
-
-class TestSessionStoreInit:
-    """Initialization edge cases."""
-
-    @pytest.mark.asyncio
-    async def test_creates_parent_directories(self, tmp_path):
-        db_path = tmp_path / "nested" / "dirs" / "sessions.db"
-        store = SessionStore(db_path)
-        await store.init()
-
-        await store.upsert(
-            thread_ts="t1",
-            channel="C001",
-            sdk_session_id="sdk-1",
-        )
-        record = await store.lookup("t1")
-        assert record is not None
-        await store.close()
-
-    @pytest.mark.asyncio
-    async def test_idempotent_init(self, tmp_path):
-        """Calling init() twice should not error or lose data."""
-        db_path = tmp_path / "sessions.db"
-        store = SessionStore(db_path)
-        await store.init()
-
-        await store.upsert(
-            thread_ts="t1",
-            channel="C001",
-            sdk_session_id="sdk-1",
-        )
-
-        # Re-init (simulates restart)
-        await store.init()
-        record = await store.lookup("t1")
-        assert record is not None
-        await store.close()

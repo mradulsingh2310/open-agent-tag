@@ -7,7 +7,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from strike.common.flags import MessageFlags
-from strike.handlers.agent_runner import build_options
+from strike.agents.runner import build_options
 
 
 def _make_config(

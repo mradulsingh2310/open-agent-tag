@@ -12,7 +12,7 @@ import pytest
 
 from strike.common.flags import MessageFlags
 from strike.common.llm_settings import is_anthropic_model, build_model_env
-from strike.handlers.agent_runner import (
+from strike.agents.runner import (
     _MODEL_ALIASES,
     resolve_model,
 )

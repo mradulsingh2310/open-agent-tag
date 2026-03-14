@@ -2,11 +2,181 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from unittest.mock import MagicMock
 
 import pytest
+import pytest_asyncio
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from testcontainers.postgres import PostgresContainer
 
 from strike.common.cost import CostTracker
+from strike.db.models.base import Base, SCHEMA
+
+
+# ── Database fixtures (shared between tests/db/ and tests/api/) ───────────
+
+
+@pytest.fixture(scope="session")
+def postgres_container():
+    """Start a disposable PostgreSQL container for the entire test session."""
+    with PostgresContainer("postgres:16-alpine") as pg:
+        yield pg
+
+
+@pytest.fixture(scope="session")
+def database_url(postgres_container) -> str:
+    """Return an asyncpg connection URL for the test container."""
+    url = postgres_container.get_connection_url()
+    return url.replace("psycopg2", "asyncpg")
+
+
+@pytest_asyncio.fixture(scope="session", loop_scope="session")
+async def test_engine(database_url):
+    """Create an async engine connected to the test container."""
+    engine = create_async_engine(
+        database_url,
+        connect_args={
+            "server_settings": {"search_path": SCHEMA},
+        },
+    )
+
+    async with engine.begin() as conn:
+        await conn.execute(text(f"CREATE SCHEMA IF NOT EXISTS {SCHEMA}"))
+        await conn.execute(text(f"SET search_path TO {SCHEMA}"))
+
+        # Create PostgreSQL enum types before create_all (models use create_type=False)
+        enum_defs = {
+            "conversationsource": ("slack", "web", "desktop"),
+            "conversationstatus": ("active", "completed", "archived"),
+            "accessrole": ("owner", "participant", "viewer"),
+            "messagerole": ("user", "assistant"),
+            "parttype": (
+                "text",
+                "reasoning",
+                "tool",
+                "file",
+                "agent_status",
+                "file_diff",
+                "step_start",
+                "step_finish",
+                "snapshot",
+                "subtask",
+                "error",
+            ),
+        }
+        for enum_name, enum_values in enum_defs.items():
+            vals = ", ".join(f"'{v}'" for v in enum_values)
+            sql = (
+                f"DO $$ BEGIN "
+                f"CREATE TYPE {SCHEMA}.{enum_name} AS ENUM ({vals}); "
+                f"EXCEPTION WHEN duplicate_object THEN NULL; "
+                f"END $$"
+            )
+            await conn.execute(text(sql))
+
+        await conn.run_sync(Base.metadata.create_all)
+
+        # Create the updated_at trigger function
+        await conn.execute(
+            text(f"""
+            CREATE OR REPLACE FUNCTION {SCHEMA}.set_updated_at()
+            RETURNS TRIGGER AS $$
+            BEGIN
+                NEW.updated_at = now();
+                RETURN NEW;
+            END;
+            $$ LANGUAGE plpgsql;
+        """)
+        )
+
+        for table_name in (
+            "users",
+            "conversations",
+            "conversation_access",
+            "messages",
+            "parts",
+            "session_data",
+            "memories",
+        ):
+            await conn.execute(
+                text(f"""
+                CREATE TRIGGER trg_{table_name}_updated_at
+                BEFORE UPDATE ON {SCHEMA}.{table_name}
+                FOR EACH ROW
+                EXECUTE FUNCTION {SCHEMA}.set_updated_at();
+            """)
+            )
+
+        # FTS trigger for memories
+        await conn.execute(
+            text(f"""
+            CREATE OR REPLACE FUNCTION {SCHEMA}.memories_search_vector_update()
+            RETURNS TRIGGER AS $$
+            BEGIN
+                NEW.search_vector = to_tsvector('english', COALESCE(NEW.content, ''));
+                RETURN NEW;
+            END;
+            $$ LANGUAGE plpgsql;
+        """)
+        )
+        await conn.execute(
+            text(f"""
+            CREATE TRIGGER trg_memories_search_vector
+            BEFORE INSERT OR UPDATE OF content ON {SCHEMA}.memories
+            FOR EACH ROW
+            EXECUTE FUNCTION {SCHEMA}.memories_search_vector_update();
+        """)
+        )
+
+    yield engine
+    await engine.dispose()
+
+
+@pytest_asyncio.fixture
+async def db_session(test_engine) -> AsyncIterator[AsyncSession]:
+    """Yield a transactional session that is rolled back after each test."""
+    async with test_engine.connect() as conn:
+        txn = await conn.begin()
+        session = AsyncSession(bind=conn, expire_on_commit=False)
+        yield session
+        await session.close()
+        await txn.rollback()
+
+
+@pytest_asyncio.fixture
+async def user_factory(db_session):
+    """Factory that creates User instances with unique emails."""
+    from strike.db.repositories.user_repo import UserRepository
+
+    repo = UserRepository(db_session)
+    counter = 0
+
+    async def _create(email: str | None = None, display_name: str | None = None, **kwargs):
+        nonlocal counter
+        counter += 1
+        if email is None:
+            email = f"testuser{counter}@example.com"
+        return await repo.create(email=email, display_name=display_name, **kwargs)
+
+    return _create
+
+
+@pytest_asyncio.fixture
+async def conversation_factory(db_session, user_factory):
+    """Factory that creates a Conversation with owner access."""
+    from strike.db.models.enums import ConversationSource
+    from strike.db.repositories.conversation_repo import ConversationRepository
+
+    repo = ConversationRepository(db_session)
+
+    async def _create(owner=None, source=ConversationSource.WEB, title=None, **kwargs):
+        if owner is None:
+            owner = await user_factory()
+        return await repo.create(owner_id=owner.id, source=source, title=title, **kwargs)
+
+    return _create
 
 
 # ── Fixtures for test_release_notes.py ────────────────────────────────────
