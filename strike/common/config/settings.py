@@ -8,6 +8,7 @@ from pathlib import Path
 
 import yaml
 from dotenv import load_dotenv
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from strike.common.llm_settings import (
     DEFAULT_CHANGELOG_MODEL,
@@ -20,6 +21,40 @@ from strike.common.llm_settings import (
 ROOT_DIR = Path(__file__).resolve().parent.parent.parent.parent
 DATA_DIR = ROOT_DIR / "data"
 REPOS_DIR = ROOT_DIR / "repos"
+
+
+# ── Pydantic-based settings for new DB/API layer ─────────────────────────
+
+
+class StrikeSettings(BaseSettings):
+    """Settings for the database and API layer.
+
+    Loaded from environment variables / .env file.
+    The existing ``Settings`` dataclass above is untouched — this class
+    covers only the new PostgreSQL + API surface introduced in Phase 1.
+    """
+
+    model_config = SettingsConfigDict(
+        env_file=str(ROOT_DIR / ".env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    # Database
+    database_url: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/strike"
+    database_pool_size: int = 5
+    database_max_overflow: int = 10
+    database_schema: str = "strike_schema"
+
+    # Snowflake ID
+    snowflake_instance_id: int = 1
+
+    # API Server
+    api_host: str = "0.0.0.0"
+    api_port: int = 8000
+
+
+strike_settings = StrikeSettings()
 
 
 @dataclass

@@ -8,11 +8,15 @@ from strike.common.config.settings import (
     ChangelogConfig,
     RepoConfig,
     Settings,
+    StrikeSettings,
     load_config,
+    strike_settings,
 )
 
 __all__ = [
     "Settings",
+    "StrikeSettings",
+    "strike_settings",
     "RepoConfig",
     "ChangelogConfig",
     "ChangelogAppConfig",
