@@ -32,16 +32,12 @@ class TestBuildOptionsWithCanCode:
 
     def test_can_code_true_includes_all_tools(self):
         config = _make_config()
-        client = MagicMock()
         session_holder = [None]
         mcp_server = MagicMock()
 
         options = build_options(
             flags=MessageFlags(),
             config=config,
-            channel="C123",
-            thread_ts="1234567890.123456",
-            client=client,
             session_holder=session_holder,
             mcp_server=mcp_server,
             start_time=1000.0,
@@ -58,16 +54,12 @@ class TestBuildOptionsWithCanCode:
 
     def test_can_code_false_removes_coding_tools(self):
         config = _make_config()
-        client = MagicMock()
         session_holder = [None]
         mcp_server = MagicMock()
 
         options = build_options(
             flags=MessageFlags(),
             config=config,
-            channel="C123",
-            thread_ts="1234567890.123456",
-            client=client,
             session_holder=session_holder,
             mcp_server=mcp_server,
             start_time=1000.0,
@@ -83,16 +75,12 @@ class TestBuildOptionsWithCanCode:
 
     def test_can_code_false_keeps_read_tools(self):
         config = _make_config()
-        client = MagicMock()
         session_holder = [None]
         mcp_server = MagicMock()
 
         options = build_options(
             flags=MessageFlags(),
             config=config,
-            channel="C123",
-            thread_ts="1234567890.123456",
-            client=client,
             session_holder=session_holder,
             mcp_server=mcp_server,
             start_time=1000.0,
@@ -111,16 +99,12 @@ class TestBuildOptionsWithCanCode:
 
     def test_can_code_false_removes_mcp_coding_tools(self):
         config = _make_config()
-        client = MagicMock()
         session_holder = [None]
         mcp_server = MagicMock()
 
         options = build_options(
             flags=MessageFlags(),
             config=config,
-            channel="C123",
-            thread_ts="1234567890.123456",
-            client=client,
             session_holder=session_holder,
             mcp_server=mcp_server,
             start_time=1000.0,
@@ -135,16 +119,12 @@ class TestBuildOptionsWithCanCode:
 
     def test_can_code_defaults_to_true(self):
         config = _make_config()
-        client = MagicMock()
         session_holder = [None]
         mcp_server = MagicMock()
 
         options = build_options(
             flags=MessageFlags(),
             config=config,
-            channel="C123",
-            thread_ts="1234567890.123456",
-            client=client,
             session_holder=session_holder,
             mcp_server=mcp_server,
             start_time=1000.0,
