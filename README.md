@@ -1,37 +1,37 @@
 # Strike
 
-**Strike** is an AI assistant that lives in Slack and answers questions by cross-referencing your team's **code**, **docs**, **designs**, and **infrastructure**. It uses Claude (Anthropic) with a tool-calling loop to search and read from GitHub repos, Confluence, Figma, Lucid Charts, Grafana, and Jam.dev, and keeps a persistent PostgreSQL memory store so it can remember corrections and useful mappings.
+**Strike** is an AI-powered engineering assistant that lives in Slack and answers questions by cross-referencing your team's **code**, **docs**, **designs**, **infrastructure**, and **communications**. It uses Claude (Anthropic) with a tool-calling loop and specialized sub-agents to search GitHub repos, Confluence, Figma, Lucid Charts, Grafana, Slack, and Jam.dev, with a persistent PostgreSQL memory store for user-scoped facts and mappings.
 
-Strike also provides a **REST API** for web/desktop integrations, supports **coding workflows** with git worktrees, and generates **release notes** automatically from PRs.
+Strike provides a **REST API** for web/desktop integrations with SSE streaming, supports **coding workflows** via git worktrees, and automates **release notes** generation from PRs with Confluence publishing.
 
 ## Features
 
-- **Code** — Search and read files from GitHub repositories cloned locally (grep-style search, read by path/line range, list directories).
-- **Pull Requests** — List open PRs, view diffs, read files from PR heads, filtered by app paths for monorepos.
+- **Code** — Search and read files from cloned GitHub repositories (grep-style search, read by path/line range, glob listing).
+- **Pull Requests** — List open PRs, view diffs, read files from PR branches, filtered by app paths for monorepos.
 - **Docs** — Search Confluence (CQL) and read page content (PRDs, RFCs, runbooks), including image attachments.
-- **Design** — Search Figma files/components and read file structure and comments.
-- **Architecture Diagrams** — Search and read Lucid Charts documents and export diagrams as PNG.
-- **Observability** — Query Grafana/Loki logs and search dashboards for production debugging.
-- **Session Memory** — PostgreSQL-backed persistent store for facts, corrections, and mappings (e.g. "X is implemented in repo Y, file Z") per user.
-- **Slack** — Mention the bot in any channel or thread; it replies with concise, source-linked answers in Slack's mrkdwn format.
-- **Slack Context** — Search Slack messages, read threads with automatic summarization, fetch images and files.
-- **Bug Investigation** — Automatic Jam.dev recording detection for bugs with console logs, network requests, screenshots, and video transcripts.
+- **Design** — Browse Figma files/components and read file structure and comments.
+- **Architecture Diagrams** — Search and read Lucid Charts documents, get page listings, export diagrams as PNG.
+- **Observability** — Query Grafana/Loki logs via LogQL and search dashboards for production debugging.
+- **Slack Context** — Search workspace messages (with Slack syntax), read threads with automatic summarization (>10 messages), fetch images and files.
+- **Session Memory** — PostgreSQL-backed persistent store per user for facts, corrections, and mappings with full-text search.
+- **Bug Investigation** — Automatic Jam.dev recording detection with console logs, network requests, screenshots, user events, and video transcripts.
 - **Release Notes** — AI-generated release notes from PRs with monorepo filtering, automatic Confluence publishing, triggered via GitHub webhooks.
-- **Coding Workflow** — Create isolated git worktrees, make changes, and create PRs directly from conversations.
-- **Plan Mode** — Interactive planning with "Proceed", "Show", "Feedback", "Cancel" buttons before executing actions.
+- **Coding Workflow** — Create isolated git worktrees, make changes, commit, and create PRs directly from conversations.
+- **Plan Mode** — Interactive planning with "Proceed", "Show More", "Feedback", "Cancel" buttons before executing actions.
 - **REST API** — Web and desktop integrations via FastAPI with SSE streaming (Vercel AI SDK format).
+- **Specialized Agents** — 10+ sub-agents optimized for specific tasks (code exploration, bug investigation, PR analysis, etc.)
 
 ## Prerequisites
 
 - **Python 3.11+**
-- **PostgreSQL** — For session and memory storage (recommended), or SQLite fallback
+- **PostgreSQL** — For session and memory storage
 - **Slack app** with Bot Token and App-Level Token (Socket Mode)
 - **Slack User Token** (optional) — For Slack search and context tools
 - **Anthropic API key** (Claude)
 - **Confluence** base URL and API credentials (email + API token)
 - **Figma** access token and team ID
 - **GitHub token** (optional but recommended for private repos)
-- **NVIDIA NIM API key** (optional) — For non-Anthropic LLM models via embedded proxy
+- **NVIDIA NIM API key** (optional) — For embedded proxy supporting non-Anthropic LLM models
 
 ## Installation
 
@@ -67,21 +67,22 @@ Required variables (see `.env.example` for the full list):
 | `CONFLUENCE_API_TOKEN` | Confluence API token |
 | `FIGMA_ACCESS_TOKEN` | Figma personal access token |
 | `FIGMA_TEAM_ID` | Figma team ID |
-| `COMPANY_NAME` | Your company/team name (used in the system prompt) |
+| `COMPANY_NAME` | Your company/team name (used in system prompt) |
 
 Optional:
 
-- `GITHUB_TOKEN` — For private repos; improves clone/auth, enables PR tools
-- `SLACK_USER_TOKEN` — Enables Slack search, thread reading, and context tools
-- `NVIDIA_NIM_API_KEY` — For embedded proxy supporting non-Anthropic models
-- `JAM_API_KEY` — Jam.dev for bug investigation automation
-- `GRAFANA_URL` + `GRAFANA_TOKEN` — Grafana/Loki for log queries
-- `LUCID_API_KEY` — Lucid Charts for architecture diagrams
-- `BUG_REPORT_CHANNEL_ID` — Channel for automated bug reports
+- `GITHUB_TOKEN` — Private repos, PR tools
+- `SLACK_USER_TOKEN` — Slack search, thread reading, context tools
+- `NVIDIA_NIM_API_KEY` — Embedded proxy for non-Anthropic models
+- `JAM_API_KEY` — Jam.dev bug automation
+- `GRAFANA_URL` + `GRAFANA_TOKEN` — Grafana/Loki log queries
+- `LUCID_API_KEY` — Lucid Charts diagrams
+- `BUG_REPORT_CHANNEL_ID` — Automated bug report channel
+- `ALLOWED_CODING_USERGROUP_ID` — Slack usergroup authorized for coding features
 
 ### 2. Repos and settings: `config/repos.yaml`
 
-Define which repositories to clone, changelog settings, and model configuration:
+Define repositories, changelog settings, and model configuration:
 
 ```yaml
 repos:
@@ -119,11 +120,10 @@ settings:
     claude-sonnet-4-5-20250929:
       input: 3.0
       output: 15.0
+    claude-sonnet-4-6:
+      input: 3.0
+      output: 15.0
 ```
-
-- **repos** — List of `name`, `url`, `branch`, `description`, and optional `changelog` config
-- **changelog** — Enable release notes generation with staging workflow, app-specific paths for monorepos
-- **settings** — Tune models, tool rounds, sync/stale thresholds, Confluence parent page for releases
 
 ### 3. Slack channels: `config/slack.yaml` (optional)
 
@@ -158,14 +158,14 @@ strike
 Strike will:
 
 1. Load `.env`, `config/repos.yaml`, and `config/slack.yaml`
-2. Create `data/` and `repos/` directories if needed
-3. Initialize the PostgreSQL database for sessions and memory
+2. Create `data/`, `repos/`, and `worktrees/` directories
+3. Initialize PostgreSQL database for sessions and memory
 4. Clone or update repos into `repos/`
 5. Verify Confluence and Figma clients
 6. Start the REST API server (default port 8000)
-7. Start the Slack Socket Mode listener (if token configured)
+7. Start Slack Socket Mode listener (if token configured)
 
-The health check server runs on port 8080 (`/strike/health`).
+The health check server runs on port 8080 (`GET /strike/health`).
 
 ### API-only mode
 
@@ -184,18 +184,18 @@ SLACK_BOT_TOKEN="" uv run strike
    `@Strike Where is the login API defined?`  
    `@Strike What does the PRD say about feature X?`  
    `@Strike Which Figma file has the dashboard layout?`
-3. Strike will search code, Confluence, and/or Figma (and memory), then reply in the same thread with a concise answer and links to sources.
-4. Reply in the thread for follow-ups; Strike uses thread context for continuity.
+3. Strike searches code, Confluence, Figma, Slack, and/or memory, then replies with concise answers and source links.
+4. Reply in the thread for follow-ups; Strike maintains thread context for continuity.
 
 ### In Plan Mode
 
-Add `--plan` or say "plan:" to get an interactive plan before execution:
+Add "plan:" to get an interactive plan before execution:
 
 ```
 @Strike plan: fix the login bug
 ```
 
-Strike will show a plan with buttons: **Proceed**, **Show More**, **Feedback**, **Cancel**.
+Strike shows a plan with buttons: **Proceed**, **Show More**, **Feedback**, **Cancel**.
 
 ### Via REST API
 
@@ -207,6 +207,36 @@ curl -N -X POST http://localhost:8000/api/v1/chat \
   -H "Authorization: Bearer <user-api-key>" \
   -d '{"message": "Where is the login API?", "conversation_id": "optional-id"}'
 ```
+
+### API Endpoints
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| POST | `/api/v1/chat` | SSE streaming chat |
+| GET | `/api/v1/conversations` | List conversations (cursor pagination) |
+| POST | `/api/v1/conversations` | Create new conversation |
+| GET | `/api/v1/conversations/{id}` | Get conversation with first 50 messages |
+| DELETE | `/api/v1/conversations/{id}` | Delete conversation (owner only) |
+| GET | `/api/v1/conversations/{id}/messages` | List messages with pagination |
+| GET | `/api/v1/users/me` | Get current user profile |
+| PATCH | `/api/v1/users/me` | Update user profile |
+
+## Specialized Agents
+
+Strike uses 10+ sub-agents optimized for specific tasks:
+
+| Agent | Model | Purpose |
+|-------|-------|---------|
+| `code-explorer` | Haiku | READONLY code search and analysis |
+| `slack-investigator` | Haiku | Slack history search and thread reading |
+| `confluence-navigator` | Haiku | Confluence docs and images |
+| `pr-analyst` | Haiku | GitHub PR discovery and analysis |
+| `figma-inspector` | Haiku | Figma design browsing |
+| `bug-detective` | Sonnet | Bug investigation via Jam + Grafana + code |
+| `coding-agent` | Sonnet | Full coding - explore, write, test, ship |
+| `planning-agent` | Sonnet | READONLY architecture and planning |
+| `observability-agent` | Haiku | Grafana logs and dashboards |
+| `lucid-explorer` | Sonnet | Lucid Charts search and visual analysis |
 
 ## Tools (what the agent can do)
 
@@ -250,61 +280,86 @@ curl -N -X POST http://localhost:8000/api/v1/chat \
 | **Worktree** | `create_worktree` | Create isolated git worktree. |
 | | `commit_and_pr` | Commit changes and create PR. |
 
-The system prompt instructs Strike to cite sources with GitHub/Confluence/Figma links, use Slack mrkdwn (e.g. `<url|text>` for links), and to batch independent tool calls.
+## Database Models
+
+Strike uses PostgreSQL with SQLAlchemy async models:
+
+| Model | Description |
+|-------|-------------|
+| **User** | User accounts with email, display_name, Slack ID, JumpCloud SSO |
+| **Conversation** | Chat sessions with source (SLACK/WEB/DESKTOP), status, Slack channel/thread |
+| **Message** | Messages with role (user/assistant), sequence, JSONB metadata |
+| **Part** | Fine-grained content blocks (text, reasoning, tool, file, file_diff, error, etc.) |
+| **Memory** | User-scoped knowledge with PostgreSQL full-text search (TSVECTOR) |
+| **SessionData** | Claude SDK session metadata - sdk_session_id, worktree_path, model, plan_mode |
+| **ConversationAccess** | Multi-user access with roles (owner/participant/viewer) |
 
 ## Project structure
 
 ```
 strike/
-├── api/                        # FastAPI REST API
-│   ├── routes/                 # API endpoints (chat, conversations, messages, users)
-│   ├── app.py                  # FastAPI app factory
-│   ├── deps.py                 # Dependencies (auth, session extraction)
-│   └── schemas.py              # Request/response schemas
-├── agents/                     # Claude SDK session management
-│   ├── sdk_session.py          # SDK session manager
-│   └── runner.py               # Transport-agnostic async runner
-├── common/
-│   ├── context.py              # ContextVars (user_id, thread_ts)
-│   ├── config/                 # Settings and config loading
-│   └── formatting/             # Slack formatting utilities
-├── db/
-│   ├── models/                 # SQLAlchemy models (Conversation, Message, Part, Memory, User)
-│   ├── repositories/           # Data access layer
-│   └── engine.py               # Async SQLAlchemy engine (PostgreSQL)
-├── handlers/
-│   ├── slack.py                # Slack Socket Mode entry point
-│   ├── slack_events.py         # Event handling (messages, mentions, edits)
-│   ├── slack_actions.py        # Interactive components (buttons, modals)
-│   └── plan_buttons.py         # Plan mode button handlers
-├── infra/
-│   ├── health.py               # Health check and webhook server (port 8080)
-│   ├── telemetry.py            # OpenTelemetry instrumentation
-│   └── tracing.py              # MLflow tracing setup
-├── services/
-│   ├── app_services.py         # Shared services container
-│   ├── memory/                 # PostgreSQL-backed memory store
-│   ├── confluence/             # Confluence client (pages, images)
-│   ├── figma/                  # Figma client
-│   ├── github/                 # GitHub client (PRs, releases, workflows)
-│   ├── slack/                  # Slack client, search, threads, links
-│   ├── jam/                    # Jam.dev client for bug automation
-│   ├── grafana/                # Grafana/Loki client
-│   ├── lucid/                  # Lucid Charts client
-│   ├── release_notes.py        # AI release notes generation
-│   ├── worktree.py             # Git worktree management
-│   └── repo_manager.py         # Repo cloning and sync
-├── tools/
-│   ├── dispatcher.py           # Tool routing to services
-│   ├── schemas.py              # Tool schemas and validation
-│   ├── mcp_server.py           # MCP server with call_tool/list_tools
-│   └── truncation.py           # Result truncation for large outputs
-├── prompts/
-│   └── builder.py              # System prompt construction
+├── strike/
+│   ├── main.py                 # Entry point - boots all services
+│   ├── api/                    # FastAPI REST API
+│   │   ├── routes/             # chat, conversations, messages, users endpoints
+│   │   ├── app.py              # FastAPI app factory
+│   │   ├── deps.py             # FastAPI dependencies (auth, session)
+│   │   ├── schemas.py          # Pydantic request/response schemas
+│   │   └── streaming.py        # SSE formatting, message persistence
+│   ├── agents/                 # Claude SDK agents
+│   │   ├── definitions.py      # Sub-agent definitions (10+ agents)
+│   │   ├── runner.py           # Transport-agnostic async runner
+│   │   └── sdk_session.py      # SDK session manager
+│   ├── common/
+│   │   ├── context.py          # ContextVars (user_id, thread_ts)
+│   │   ├── config/             # Settings and config loading
+│   │   └── formatting/         # Slack formatting utilities
+│   ├── db/
+│   │   ├── models/             # SQLAlchemy models (User, Conversation, Message, Part, Memory, SessionData)
+│   │   ├── repositories/       # Data access layer
+│   │   └── engine.py           # Async SQLAlchemy engine (PostgreSQL)
+│   ├── handlers/
+│   │   ├── slack.py            # Slack app entry point
+│   │   ├── slack_events.py     # Event handling (messages, mentions, edits)
+│   │   ├── slack_actions.py    # Interactive components (buttons, modals)
+│   │   ├── slack_helpers.py    # Utilities, Jam detection, message parsing
+│   │   ├── agent_runner.py     # Slack-specific agent runner
+│   │   ├── stream_manager.py   # Real-time stream session
+│   │   ├── delivery.py         # Response delivery to Slack
+│   │   ├── plan_buttons.py    # Plan mode button UI
+│   │   ├── question_blocks.py  # Question modal UI
+│   │   └── question_registry.py # User question registry
+│   ├── infra/
+│   │   ├── health.py           # Health check server (port 8080) + GitHub webhook
+│   │   ├── telemetry.py        # OpenTelemetry (query count, errors, tokens, cost)
+│   │   └── tracing.py          # MLflow tracing setup
+│   ├── services/
+│   │   ├── app_services.py     # Shared services container
+│   │   ├── memory/             # PostgreSQL-backed memory store
+│   │   ├── confluence/         # Confluence client (pages, images)
+│   │   ├── figma/              # Figma client
+│   │   ├── github/             # GitHub client (PRs, releases, workflows)
+│   │   ├── slack/              # Slack client, search, threads, links
+│   │   ├── jam/                # Jam.dev client for bug automation
+│   │   ├── grafana/            # Grafana/Loki client
+│   │   ├── lucid/              # Lucid Charts client
+│   │   ├── release_notes.py    # AI release notes generation
+│   │   ├── worktree.py         # Git worktree management
+│   │   ├── repo_manager.py     # Repo cloning and sync
+│   │   ├── git_ops.py          # Git commit, push, PR creation
+│   │   └── title_generator.py  # Haiku-based title generation
+│   ├── tools/
+│   │   ├── dispatcher.py       # Tool routing to services
+│   │   ├── schemas.py          # Tool schemas and validation
+│   │   ├── mcp_server.py       # MCP server (call_tool/list_tools)
+│   │   ├── truncation.py       # Result truncation for large outputs
+│   │   └── ask_user.py         # Ask user question tool
+│   └── prompts/
+│       └── builder.py          # System prompt construction
 ├── config/
 │   ├── repos.yaml              # Repositories and changelog config
 │   └── slack.yaml              # Slack channels config
-├── data/                       # Created at runtime (SQLite DB, etc.)
+├── data/                       # Runtime data (SQLite fallback, etc.)
 ├── repos/                      # Cloned GitHub repos
 ├── worktrees/                  # Git worktrees for coding
 ├── .env.example
