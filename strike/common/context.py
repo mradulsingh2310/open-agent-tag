@@ -26,3 +26,8 @@ current_slack_context: ContextVar[SlackContext | None] = ContextVar(
 # Which subagent is currently active (set by the runner, read by hooks).
 # Transport-agnostic — not tied to Slack or any specific consumer.
 current_subagent: ContextVar[str | None] = ContextVar("current_subagent", default=None)
+
+# Authenticated user's DB ID — set by API chat endpoint or Slack handler
+# before running the agent.  Read by ToolDispatcher for user-scoped operations
+# (e.g., memory store/search).
+current_user_id: ContextVar[int | None] = ContextVar("current_user_id", default=None)
