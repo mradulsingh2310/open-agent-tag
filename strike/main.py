@@ -202,6 +202,7 @@ async def _start() -> None:
         mcp_server=mcp_server,
         session_store=session_store,
         sdk_manager=sdk_manager,
+        session_factory=AsyncSessionFactory,
         worktree_manager=worktree_manager,
         repo_manager=repo_manager,
         git_ops=git_ops,
@@ -251,6 +252,7 @@ async def _start() -> None:
                 mcp_server=mcp_server,
                 session_store=session_store,
                 sdk_manager=sdk_manager,
+                session_factory=AsyncSessionFactory,
             )
         else:
             log.warning("SLACK_BOT_TOKEN not set — Slack listener not started (API-only mode)")
