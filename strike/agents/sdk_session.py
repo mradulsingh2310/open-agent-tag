@@ -19,7 +19,7 @@ from claude_agent_sdk.types import AssistantMessage, ResultMessage, TextBlock, T
 
 from strike.common.cost import CostTracker
 from strike.common.flags import MessageFlags
-from strike.services.session_store import SessionStore
+from strike.db.repositories.session_data_repo import PostgresSessionStore
 
 log = logging.getLogger("strike.sdk_session")
 
@@ -108,22 +108,33 @@ class SDKSession:
 
 
 class SDKSessionManager:
-    """Maps Slack thread_ts to Claude Agent SDK sessions."""
+    """Maps session keys to Claude Agent SDK sessions.
 
-    def __init__(self, session_store: SessionStore | None = None) -> None:
+    Session keys are either Slack thread_ts or str(conversation_id) for web.
+    """
+
+    def __init__(self, session_store: PostgresSessionStore | None = None) -> None:
         self._sessions: dict[str, SDKSession] = {}
-        self._worktrees: dict[str, str] = {}  # thread_ts → worktree_path
+        self._worktrees: dict[str, str] = {}  # session_key → worktree_path
         self._lock = asyncio.Lock()
         self._store = session_store
 
-    async def _resolve_resume_id(self, thread_ts: str) -> str | None:
-        """Look up the CLI session ID to resume, checking DB if available."""
+    async def _resolve_resume_id(self, session_key: str, *, is_web: bool = False) -> str | None:
+        """Look up the CLI session ID to resume, checking DB if available.
+
+        Args:
+            session_key: thread_ts (Slack) or str(conversation_id) (web).
+            is_web: If True, lookup by conversation_id. If False, lookup by thread_ts.
+        """
         if self._store:
-            record = await self._store.lookup(thread_ts)
+            if is_web:
+                record = await self._store.lookup_by_conversation_id(int(session_key))
+            else:
+                record = await self._store.lookup_by_thread_ts(session_key)
             if record:
                 log.info(
-                    "Resuming session for thread %s from DB (sdk_session_id=%s)",
-                    thread_ts,
+                    "Resuming session for %s from DB (sdk_session_id=%s)",
+                    session_key,
                     record.sdk_session_id,
                 )
                 return record.sdk_session_id
@@ -137,15 +148,18 @@ class SDKSessionManager:
         cost_tracker: CostTracker | None = None,
         model_pricing: dict[str, dict[str, float]] | None = None,
         can_code: bool = True,
+        *,
+        is_web: bool = False,
     ) -> SDKSession:
         """Get existing session or create a new one.
 
         Args:
-            thread_ts: Slack thread timestamp (session key).
+            thread_ts: Session key (Slack thread_ts or str(conversation_id)).
             flags: Parsed message flags.
             options_factory: Callable that builds ClaudeAgentOptions for a new session.
             cost_tracker: Optional cost tracker for recording token usage.
             model_pricing: Optional pricing dict for cost calculations.
+            is_web: If True, this is a web/API session (lookup by conversation_id).
         """
         async with self._lock:
             if thread_ts in self._sessions:
@@ -172,7 +186,7 @@ class SDKSessionManager:
                 log.warning("Error closing old session during model switch", exc_info=True)
         else:
             # Cache miss — check DB for a previous session to resume
-            resume_id = await self._resolve_resume_id(thread_ts)
+            resume_id = await self._resolve_resume_id(thread_ts, is_web=is_web)
             if resume_id:
                 options.resume = resume_id
 
