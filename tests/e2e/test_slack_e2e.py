@@ -61,7 +61,7 @@ def _make_minimal_config():
     cfg.lsp_plugin_dirs = []
     cfg.sandbox_enabled = False
     cfg.model_pricing = {}
-    cfg.session_db_path = None
+    cfg.session_ttl_days = 30
     return cfg
 
 

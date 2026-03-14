@@ -162,8 +162,7 @@ class Settings:
     slack_channels: list = field(default_factory=list)
     slack_context_settings: dict = field(default_factory=dict)
 
-    # Persistent session store
-    session_db_path: str = ""  # Default: ~/.strike/sessions.db
+    # Session TTL (for PostgresSessionStore cleanup)
     session_ttl_days: int = 30
 
     # Team authorization for coding features
