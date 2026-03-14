@@ -115,8 +115,6 @@ class PostgresSessionStore:
 
     Creates its own DB sessions per operation — safe to use outside of
     FastAPI request contexts (e.g., from SDKSessionManager).
-
-    Replaces the old SQLite-backed SessionStore.
     """
 
     def __init__(self, session_factory: async_sessionmaker) -> None:

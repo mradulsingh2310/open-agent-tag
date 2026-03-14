@@ -38,8 +38,6 @@ class PostgresMemoryStore:
 
     Creates its own DB sessions per operation — safe to use outside of
     FastAPI request contexts (e.g., from the ToolDispatcher).
-
-    Replaces the old SQLite-backed MemoryStore.
     """
 
     def __init__(self, session_factory: async_sessionmaker) -> None:
