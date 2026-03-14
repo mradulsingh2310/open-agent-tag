@@ -1,0 +1,42 @@
+"""Shared application services container.
+
+Created once in main.py and passed to both the FastAPI app factory and
+the Slack handler. Holds all services that are shared between transports.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+from strike.agents.sdk_session import SDKSessionManager
+from strike.common.config import Settings
+from strike.db.repositories.session_data_repo import PostgresSessionStore
+from strike.services.worktree import WorktreeManager
+from strike.tools.dispatcher import ToolDispatcher
+
+
+@dataclass
+class AppServices:
+    """Holds all shared services for the Strike application.
+
+    Created once at boot in main.py. Passed to:
+      - create_app() for the FastAPI API server
+      - start_slack() for the Slack handler
+    """
+
+    config: Settings
+    dispatcher: ToolDispatcher
+    mcp_server: Any
+    session_store: PostgresSessionStore
+    sdk_manager: SDKSessionManager
+    worktree_manager: WorktreeManager | None = None
+    repo_manager: Any = None
+    git_ops: Any = None
+
+    # Optional service clients (may be None if not configured)
+    memory: Any = None
+    confluence_client: Any = None
+    figma_client: Any = None
+    github_client: Any = None
+    slack_context_client: Any = None
