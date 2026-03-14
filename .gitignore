@@ -25,3 +25,4 @@ release_notes/
 # OS
 .DS_Store
 pyrightconfig.json
+docker-compose.yml
