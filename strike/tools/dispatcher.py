@@ -7,6 +7,7 @@ import logging
 import time
 from typing import Any
 
+from strike.common.context import current_user_id
 from strike.common.retry import retry
 from strike.infra.telemetry import get_instruments
 
@@ -145,19 +146,40 @@ class ToolDispatcher:
 
     # ── Memory tools ──────────────────────────────────────────────────
 
+    def _get_user_id(self) -> int:
+        """Get the current user ID from the ContextVar.  Raises if not set."""
+        user_id = current_user_id.get()
+        if user_id is None:
+            raise RuntimeError(
+                "current_user_id ContextVar not set — memory tools require an authenticated user"
+            )
+        return user_id
+
     async def _handle_memory_search(self, inp: dict) -> str:
-        return await self._memory.search(
+        user_id = self._get_user_id()
+        results = await self._memory.search(
             query=inp["query"],
+            user_id=user_id,
             limit=inp.get("limit", 5),
         )
+        if not results:
+            return "No memories found."
+        import json
+
+        return json.dumps(results, default=str)
 
     async def _handle_memory_store(self, inp: dict) -> str:
-        return await self._memory.store(
+        user_id = self._get_user_id()
+        result = await self._memory.store(
             content=inp["content"],
+            user_id=user_id,
             category=inp["category"],
             source=inp["source"],
             related_query=inp.get("related_query"),
         )
+        import json
+
+        return json.dumps(result, default=str)
 
     # ── Pull Request tools ────────────────────────────────────────────
 
