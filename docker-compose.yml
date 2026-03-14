@@ -1,0 +1,16 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: strike-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: strike
+    ports:
+      - "5432:5432"
+    volumes:
+      - strike_pgdata:/var/lib/postgresql/data
+
+volumes:
+  strike_pgdata:

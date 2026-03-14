@@ -17,6 +17,11 @@ release_notes/
 .vscode/
 .idea/
 
+# Project-specific
+.agents/
+.agent/
+.zed/
+
 # OS
 .DS_Store
 pyrightconfig.json
