@@ -149,6 +149,8 @@ class AISDKStreamFormatter:
 
         elif isinstance(event, Result):
             lines.extend(self._close_text_block())
+            # Note: title update event is injected by the chat endpoint
+            # between the last event and finish/[DONE] — see format_title_update()
             lines.append(_sse_line({"type": "finish"}))
             lines.append(_sse_line("[DONE]"))
 
@@ -215,6 +217,20 @@ class AISDKStreamFormatter:
                     "type": "tool-output-available",
                     "toolCallId": event.call_id,
                     "output": output,
+                }
+            )
+        ]
+
+    def format_title_update(self, title: str) -> list[str]:
+        """Emit a custom SSE event with the generated conversation title.
+
+        Sent after the last content event but before finish/[DONE].
+        """
+        return [
+            _sse_line(
+                {
+                    "type": "data-title-update",
+                    "data": {"title": title},
                 }
             )
         ]

@@ -9,14 +9,15 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from strike.agents.events import Error, Result, ToolEnd
+from strike.agents.events import Error, Result, TextDelta, ToolEnd
 from strike.agents.runner import derive_file_diff, run_agent
 from strike.api.deps import get_current_user, get_session_factory
 from strike.api.schemas import ChatRequest
 from strike.api.streaming import AISDKStreamFormatter, MessagePersister
+from strike.common.context import current_user_id
 from strike.common.flags import MessageFlags
 from strike.db.engine import get_session
-from strike.db.models.enums import ConversationSource
+from strike.db.models.enums import ConversationSource, ConversationStatus
 from strike.db.models.user import User
 from strike.db.repositories.conversation_repo import ConversationRepository
 
@@ -78,6 +79,16 @@ async def chat(
         raw_query=body.message,
     )
 
+    # ── Set user context for tool dispatch (memory, etc.) ────────────
+    current_user_id.set(user.id)
+
+    # ── Determine if title generation should run ────────────────────────
+    needs_title = (
+        conversation.title is None
+        and conversation.source in (ConversationSource.WEB, ConversationSource.DESKTOP)
+        and getattr(services, "title_generator", None) is not None
+    )
+
     # ── Stream generator ──────────────────────────────────────────────
     async def _stream() -> AsyncGenerator[str, None]:
         formatter = AISDKStreamFormatter()
@@ -86,6 +97,7 @@ async def chat(
             conversation_id=conversation_id,
             user_id=user.id,
         )
+        accumulated_text = ""
 
         try:
             # Create user message (committed immediately)
@@ -119,9 +131,43 @@ async def chat(
                 set_status=None,
                 is_web=True,
             ):
+                # Accumulate text for title generation
+                if needs_title and isinstance(event, TextDelta):
+                    accumulated_text += event.text
+
                 # Persist the event
                 if isinstance(event, Result):
                     await persister.finalize(event)
+
+                    # Generate title before emitting finish/[DONE]
+                    if needs_title and accumulated_text:
+                        try:
+                            title = await services.title_generator.generate(
+                                user_message=body.message,
+                                assistant_response=accumulated_text,
+                            )
+                            # Update title in DB
+                            async with session_factory() as title_session:
+                                title_repo = ConversationRepository(title_session)
+                                await title_repo.update_title(conversation_id, title)
+                                await title_session.commit()
+
+                            # Emit title SSE event before finish
+                            for line in formatter.format_title_update(title):
+                                yield line
+
+                            log.info(
+                                "chat.title_generated",
+                                conversation_id=conversation_id,
+                                title=title,
+                            )
+                        except Exception:
+                            log.exception(
+                                "chat.title_generation_failed",
+                                conversation_id=conversation_id,
+                            )
+                            # Title failure is non-fatal — continue to finish
+
                 elif isinstance(event, Error):
                     await persister.handle_error(event)
                 else:
