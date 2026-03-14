@@ -397,7 +397,7 @@ def build_slack_status_hook(
         tool_name = input_data.get("tool_name", "")
         tool_input = input_data.get("tool_input", {})
 
-        from strike.handlers.stream_manager import current_subagent
+        from strike.common.context import current_subagent
 
         subagent = current_subagent.get(None) or ""
 
@@ -649,7 +649,8 @@ def build_stream_task_complete_hook(
         if not tool_use_id:
             return {}
 
-        from strike.handlers.stream_manager import current_stream, current_subagent
+        from strike.common.context import current_subagent
+        from strike.handlers.stream_manager import current_stream
 
         stream = current_stream.get(None)
         if stream is None or not stream.is_active:
