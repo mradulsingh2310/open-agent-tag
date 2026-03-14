@@ -17,7 +17,10 @@ from strike.common.formatting.hud import format_context_hud, _format_tokens
 from strike.common.llm_settings import get_context_window_size
 from strike.common.models import QueuedMessage
 from strike.common.session import get_session_manager
-from strike.handlers.agent_runner import run_agent_session
+from strike.db.models.enums import ConversationSource
+from strike.db.repositories.conversation_repo import ConversationRepository
+from strike.db.repositories.user_repo import UserRepository
+from strike.handlers.agent_runner import run_agent_session, _resolve_slack_user
 from strike.handlers.question_registry import QuestionRegistry
 from strike.handlers.slack_context import SlackAppContext
 from strike.handlers.slack_helpers import (
@@ -33,6 +36,46 @@ from strike.handlers.slack_helpers import (
 )
 
 log = logging.getLogger("strike.slack")
+
+
+# ── User + Conversation resolution for Slack ────────────────────────
+
+
+async def _resolve_slack_conversation(
+    *,
+    client,
+    slack_user_id: str,
+    channel: str,
+    thread_ts: str,
+    session_factory,
+) -> tuple[int | None, int | None]:
+    """Resolve the DB user and get-or-create a Conversation for a Slack thread.
+
+    Returns (db_user_id, conversation_id). Either may be None on failure.
+    """
+    db_user_id = await _resolve_slack_user(client, slack_user_id, session_factory=session_factory)
+    if db_user_id is None:
+        return None, None
+
+    try:
+        async with session_factory() as session:
+            conv_repo = ConversationRepository(session)
+            conv = await conv_repo.get_by_slack_thread(channel, thread_ts)
+            if conv is None:
+                conv = await conv_repo.create(
+                    owner_id=db_user_id,
+                    source=ConversationSource.SLACK,
+                    slack_channel_id=channel,
+                    slack_thread_ts=thread_ts,
+                )
+            await session.commit()
+            return db_user_id, conv.id
+    except Exception:
+        log.exception(
+            "slack_conversation.resolution_failed",
+            extra={"channel": channel, "thread_ts": thread_ts},
+        )
+        return db_user_id, None
 
 
 # ── Session loop + edit helpers ──────────────────────────────────────
@@ -147,6 +190,18 @@ async def _handle_edit(
     if ctx.team_auth and user_id:
         can_code = ctx.team_auth.is_member(user_id)
 
+    # Resolve DB user + conversation for persistence
+    db_user_id: int | None = None
+    conversation_id: int | None = None
+    if ctx.session_factory and user_id:
+        db_user_id, conversation_id = await _resolve_slack_conversation(
+            client=client,
+            slack_user_id=user_id,
+            channel=channel,
+            thread_ts=thread_ts,
+            session_factory=ctx.session_factory,
+        )
+
     session_kwargs: dict[str, Any] = dict(
         flags=MessageFlags(),
         channel=channel,
@@ -161,7 +216,10 @@ async def _handle_edit(
         is_proceed=False,
         repo_manager=repo_manager or ctx.repo_manager,
         can_code=can_code,
+        conversation_id=conversation_id,
+        db_user_id=db_user_id,
         session_store=ctx.session_store,
+        session_factory=ctx.session_factory,
     )
 
     # State 1: Message still queued
@@ -346,9 +404,7 @@ async def _handle_query(
         from strike.common.interrupt import interrupt_manager
 
         interrupt_manager.set_interrupt(thread_ts, user_query, channel)
-        log.info(
-            "Mid-execution interrupt queued for thread %s: %r", thread_ts, user_query[:80]
-        )
+        log.info("Mid-execution interrupt queued for thread %s: %r", thread_ts, user_query[:80])
         try:
             await client.reactions_add(channel=channel, timestamp=ts, name=_HOURGLASS_REACTION)
         except Exception:
@@ -432,6 +488,18 @@ async def _handle_query(
                 clean_query = "Plan approved. Proceed with implementation.\n\n" + clean_query
             flags.plan_mode = False
 
+    # Resolve DB user + get-or-create Conversation for this Slack thread
+    db_user_id: int | None = None
+    conversation_id: int | None = None
+    if ctx.session_factory and user_id:
+        db_user_id, conversation_id = await _resolve_slack_conversation(
+            client=client,
+            slack_user_id=user_id,
+            channel=channel,
+            thread_ts=thread_ts,
+            session_factory=ctx.session_factory,
+        )
+
     loop_task = asyncio.create_task(
         _run_session_loop(
             initial_query=clean_query,
@@ -449,7 +517,10 @@ async def _handle_query(
             is_proceed=is_proceed,
             repo_manager=repo_manager or ctx.repo_manager,
             can_code=can_code,
+            conversation_id=conversation_id,
+            db_user_id=db_user_id,
             session_store=ctx.session_store,
+            session_factory=ctx.session_factory,
             recipient_team_id=team_id,
             recipient_user_id=user_id,
         )
