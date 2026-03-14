@@ -22,3 +22,7 @@ class SlackContext:
 current_slack_context: ContextVar[SlackContext | None] = ContextVar(
     "current_slack_context", default=None
 )
+
+# Which subagent is currently active (set by the runner, read by hooks).
+# Transport-agnostic — not tied to Slack or any specific consumer.
+current_subagent: ContextVar[str | None] = ContextVar("current_subagent", default=None)
