@@ -1,11 +1,10 @@
-"""Entry point: boot services and start Slack listener."""
+"""Entry point: boot services, start API server, optionally start Slack listener."""
 
 from __future__ import annotations
 
 import asyncio
 
 from dotenv import load_dotenv
-from strike.handlers.slack import start_slack
 from strike.infra.health import start_health_server
 from strike.infra.telemetry import setup_otel
 from strike.infra.tracing import setup_mlflow_tracing
@@ -125,8 +124,82 @@ async def _start() -> None:
     worktree_manager = WorktreeManager(
         base_repos=str(REPOS_DIR),
         worktree_root=str(WORKTREE_DIR),
+        github_token=config.github_token,
     )
     log.info("Worktree manager ready (base=%s, root=%s)", REPOS_DIR, WORKTREE_DIR)
+
+    # Build ToolDispatcher + MCP server (shared between Slack and API)
+    from strike.tools.dispatcher import ToolDispatcher
+    from strike.tools.mcp_server import create_strike_mcp_server
+    from strike.db.repositories.session_data_repo import PostgresSessionStore
+    from strike.db.engine import AsyncSessionFactory
+    from strike.agents.sdk_session import SDKSessionManager
+
+    # Optional service clients needed by the dispatcher
+    jam_client = None
+    if config.jam_api_key:
+        from strike.services.jam.client import JamClient
+
+        jam_client = JamClient(api_key=config.jam_api_key)
+
+    grafana_client = None
+    if config.grafana_url and config.grafana_token:
+        from strike.services.grafana.client import GrafanaClient
+
+        grafana_client = GrafanaClient(url=config.grafana_url, token=config.grafana_token)
+
+    lucid_client = None
+    if config.lucid_api_key:
+        from strike.services.lucid.client import LucidClient
+
+        lucid_client = LucidClient(api_key=config.lucid_api_key)
+
+    dispatcher = ToolDispatcher(
+        repo_manager=repo_manager,
+        confluence_client=confluence_client,
+        figma_client=figma_client,
+        memory=memory,
+        github_client=github_client,
+        slack_context_client=slack_context_client,
+        jam_client=jam_client,
+        grafana_client=grafana_client,
+        lucid_client=lucid_client,
+    )
+    log.info("ToolDispatcher ready")
+
+    mcp_server = create_strike_mcp_server(
+        dispatcher,
+        worktree_manager=worktree_manager,
+        git_ops=git_ops,
+    )
+    log.info("MCP server ready")
+
+    # Session store + SDK session manager (shared between Slack and API)
+    session_store = PostgresSessionStore(AsyncSessionFactory)
+    log.info("Session store ready (PostgreSQL)")
+
+    sdk_manager = SDKSessionManager(session_store=session_store)
+    log.info("SDK session manager ready")
+
+    # Build AppServices container (shared between API and Slack)
+    from strike.services.app_services import AppServices
+
+    services = AppServices(
+        config=config,
+        dispatcher=dispatcher,
+        mcp_server=mcp_server,
+        session_store=session_store,
+        sdk_manager=sdk_manager,
+        worktree_manager=worktree_manager,
+        repo_manager=repo_manager,
+        git_ops=git_ops,
+        memory=memory,
+        confluence_client=confluence_client,
+        figma_client=figma_client,
+        github_client=github_client,
+        slack_context_client=slack_context_client,
+    )
+    log.info("AppServices ready")
 
     # Start health-check + webhook server (used by ECS Fargate)
     health_runner = await start_health_server(
@@ -136,21 +209,47 @@ async def _start() -> None:
         config=config,
     )
 
-    # Start Slack
-    log.info("Starting Slack listener...")
+    # Start API server (always starts, regardless of Slack)
+    from strike.api.app import start_api_server
+
+    api_task = asyncio.create_task(start_api_server(services))
+    log.info(
+        "API server starting on %s:%d",
+        config.api_host if hasattr(config, "api_host") else "0.0.0.0",
+        config.api_port if hasattr(config, "api_port") else 8000,
+    )
+
+    # Start Slack (conditional — only if SLACK_BOT_TOKEN is configured)
     try:
-        await start_slack(
-            config,
-            repo_manager=repo_manager,
-            memory=memory,
-            confluence_client=confluence_client,
-            figma_client=figma_client,
-            github_client=github_client,
-            worktree_manager=worktree_manager,
-            git_ops=git_ops,
-            slack_context_client=slack_context_client,
-        )
+        if config.slack_bot_token:
+            from strike.handlers.slack import start_slack
+
+            log.info("Starting Slack listener...")
+            await start_slack(
+                config,
+                repo_manager=repo_manager,
+                memory=memory,
+                confluence_client=confluence_client,
+                figma_client=figma_client,
+                github_client=github_client,
+                worktree_manager=worktree_manager,
+                git_ops=git_ops,
+                slack_context_client=slack_context_client,
+                dispatcher=dispatcher,
+                mcp_server=mcp_server,
+                session_store=session_store,
+                sdk_manager=sdk_manager,
+            )
+        else:
+            log.warning("SLACK_BOT_TOKEN not set — Slack listener not started (API-only mode)")
+            # In API-only mode, keep running until cancelled
+            await api_task
     finally:
+        api_task.cancel()
+        try:
+            await api_task
+        except asyncio.CancelledError:
+            pass
         if proxy_task:
             proxy_task.cancel()
             try:
