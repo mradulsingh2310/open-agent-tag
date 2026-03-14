@@ -700,3 +700,132 @@ class TestChatNewEventTypes:
         assert step_start_parts[0].data["step_number"] == 1
         assert step_finish_parts[0].data["reason"] == "tool_use"
         assert file_diff_parts[0].data["path"] == "/app/main.py"
+
+
+# ── Title Generation Tests ───────────────────────────────────────────────
+
+
+@pytest.fixture
+def chat_app_with_title(db_session: AsyncSession):
+    """Chat app fixture with a mocked TitleGenerator on services."""
+    services = _make_mock_services()
+    # Add a mock title generator
+    title_gen = AsyncMock()
+    title_gen.generate = AsyncMock(return_value="Test Conversation Title")
+    services.title_generator = title_gen
+
+    app = create_app(services)
+
+    async def _override_get_session():
+        yield db_session
+
+    fake_factory = _FakeSessionFactory(db_session)
+
+    def _override_get_session_factory():
+        return fake_factory
+
+    app.dependency_overrides[get_session] = _override_get_session
+    app.dependency_overrides[get_session_factory] = _override_get_session_factory
+    return app, title_gen
+
+
+@pytest_asyncio.fixture
+async def title_client(chat_app_with_title) -> AsyncClient:
+    app, _ = chat_app_with_title
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as c:
+        yield c
+
+
+class TestTitleGeneration:
+    @patch("strike.api.routes.chat.run_agent")
+    async def test_title_generated_on_first_exchange(
+        self, mock_run, chat_app_with_title, db_session
+    ):
+        app, title_gen = chat_app_with_title
+        mock_run.side_effect = _mock_run_agent_simple
+
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            resp = await client.post(
+                "/api/v1/chat",
+                json={"message": "How do I deploy to production?"},
+                headers=auth_headers("title-test@example.com"),
+            )
+
+        assert resp.status_code == 200
+        events = parse_sse_events(resp.text)
+
+        # Should contain a title update event
+        title_events = [
+            e for e in events if isinstance(e, dict) and e.get("type") == "data-title-update"
+        ]
+        assert len(title_events) == 1
+        assert title_events[0]["data"]["title"] == "Test Conversation Title"
+
+        # Title update should come before finish
+        title_idx = events.index(title_events[0])
+        finish_events = [e for e in events if isinstance(e, dict) and e.get("type") == "finish"]
+        assert len(finish_events) == 1
+        finish_idx = events.index(finish_events[0])
+        assert title_idx < finish_idx
+
+    @patch("strike.api.routes.chat.run_agent")
+    async def test_no_title_on_existing_conversation(
+        self, mock_run, chat_app_with_title, db_session, user_factory
+    ):
+        app, title_gen = chat_app_with_title
+        mock_run.side_effect = _mock_run_agent_simple
+
+        # Create a conversation WITH a title already
+        user = await user_factory(email="notitle@example.com")
+        conv_repo = ConversationRepository(db_session)
+        conv = await conv_repo.create(owner_id=user.id, source=ConversationSource.WEB)
+        await conv_repo.update_title(conv.id, "Existing Title")
+        await db_session.flush()
+
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            resp = await client.post(
+                "/api/v1/chat",
+                json={"message": "Follow-up question", "conversation_id": conv.id},
+                headers=auth_headers("notitle@example.com"),
+            )
+
+        assert resp.status_code == 200
+        events = parse_sse_events(resp.text)
+
+        # No title update event
+        title_events = [
+            e for e in events if isinstance(e, dict) and e.get("type") == "data-title-update"
+        ]
+        assert len(title_events) == 0
+        title_gen.generate.assert_not_called()
+
+    @patch("strike.api.routes.chat.run_agent")
+    async def test_title_failure_does_not_break_stream(
+        self, mock_run, chat_app_with_title, db_session
+    ):
+        app, title_gen = chat_app_with_title
+        title_gen.generate = AsyncMock(side_effect=Exception("Haiku down"))
+        mock_run.side_effect = _mock_run_agent_simple
+
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            resp = await client.post(
+                "/api/v1/chat",
+                json={"message": "Test question"},
+                headers=auth_headers("titlefail@example.com"),
+            )
+
+        assert resp.status_code == 200
+        events = parse_sse_events(resp.text)
+
+        # Stream should complete normally — no title event, but finish + [DONE] present
+        title_events = [
+            e for e in events if isinstance(e, dict) and e.get("type") == "data-title-update"
+        ]
+        assert len(title_events) == 0
+
+        assert any(isinstance(e, dict) and e.get("type") == "finish" for e in events)
+        assert "[DONE]" in events
