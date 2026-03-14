@@ -56,11 +56,10 @@ from strike.handlers.slack_actions import (
     handle_question_skip_modal,
 )
 from strike.services.git_ops import GitOpsService
-from strike.services.session_store import SessionStore
+from strike.db.repositories.session_data_repo import PostgresSessionStore
 from strike.services.team_auth import TeamAuth
 from strike.services.worktree import WorktreeManager
 from strike.tools.dispatcher import ToolDispatcher
-from strike.tools.mcp_server import create_strike_mcp_server
 
 log = logging.getLogger("strike.slack")
 
@@ -79,58 +78,26 @@ async def start_slack(
     worktree_manager: WorktreeManager | None = None,
     git_ops: GitOpsService | None = None,
     slack_context_client=None,
+    dispatcher: ToolDispatcher | None = None,
+    mcp_server=None,
+    session_store: PostgresSessionStore | None = None,
+    sdk_manager: SDKSessionManager | None = None,
 ) -> None:
-    """Boot the Slack app and start listening via Socket Mode."""
+    """Boot the Slack app and start listening via Socket Mode.
+
+    dispatcher, mcp_server, session_store, and sdk_manager are created in
+    main.py and shared with other transports (API). They are passed in here
+    rather than created locally.
+    """
+    assert dispatcher is not None, "dispatcher must be provided (created in main.py)"
+    assert mcp_server is not None, "mcp_server must be provided (created in main.py)"
+    assert session_store is not None, "session_store must be provided (created in main.py)"
+    assert sdk_manager is not None, "sdk_manager must be provided (created in main.py)"
+
     app = AsyncApp(token=config.slack_bot_token)
 
     auth_response = await app.client.auth_test()
     bot_user_id: str = auth_response["user_id"]
-
-    # Build optional service clients
-    jam_client = None
-    if config.jam_api_key:
-        from strike.services.jam.client import JamClient
-
-        jam_client = JamClient(api_key=config.jam_api_key)
-
-    grafana_client = None
-    if config.grafana_url and config.grafana_token:
-        from strike.services.grafana.client import GrafanaClient
-
-        grafana_client = GrafanaClient(url=config.grafana_url, token=config.grafana_token)
-
-    lucid_client = None
-    if config.lucid_api_key:
-        from strike.services.lucid.client import LucidClient
-
-        lucid_client = LucidClient(api_key=config.lucid_api_key)
-
-    dispatcher = ToolDispatcher(
-        repo_manager=repo_manager,
-        confluence_client=confluence_client,
-        figma_client=figma_client,
-        memory=memory,
-        github_client=github_client,
-        slack_context_client=slack_context_client,
-        jam_client=jam_client,
-        grafana_client=grafana_client,
-        lucid_client=lucid_client,
-    )
-
-    mcp_server = create_strike_mcp_server(
-        dispatcher,
-        worktree_manager=worktree_manager,
-        git_ops=git_ops,
-    )
-
-    # Initialize persistent session store
-    from pathlib import Path
-
-    db_path = config.session_db_path or str(Path.home() / ".strike" / "sessions.db")
-    session_store = SessionStore(db_path)
-    await session_store.init()
-
-    sdk_manager = SDKSessionManager(session_store=session_store)
 
     # Initialize TeamAuth for coding feature authorization
     team_auth: TeamAuth | None = None

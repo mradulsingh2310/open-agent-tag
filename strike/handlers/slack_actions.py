@@ -257,9 +257,8 @@ async def handle_plan_feedback_modal(ack, body, client, ctx: SlackAppContext) ->
     else:
         if ctx.session_store:
             try:
-                stored = await ctx.session_store.get(thread_ts)
-                if stored:
-                    channel = stored.get("channel", "")
+                stored = await ctx.session_store.lookup_by_thread_ts(thread_ts)
+                # Channel is no longer stored in session_data; lookup unavailable here
             except Exception:
                 pass
 
@@ -506,7 +505,7 @@ async def _resume_with_answers(
     session_record = None
     if ctx.session_store:
         try:
-            session_record = await ctx.session_store.get(thread_ts)
+            session_record = await ctx.session_store.lookup_by_thread_ts(thread_ts)
         except Exception:
             pass
 

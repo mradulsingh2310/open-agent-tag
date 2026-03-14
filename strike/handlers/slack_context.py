@@ -11,7 +11,7 @@ from typing import Any
 
 from strike.agents.sdk_session import SDKSessionManager
 from strike.common.config import Settings
-from strike.services.session_store import SessionStore
+from strike.db.repositories.session_data_repo import PostgresSessionStore
 from strike.services.team_auth import TeamAuth
 from strike.services.worktree import WorktreeManager
 from strike.tools.dispatcher import ToolDispatcher
@@ -29,4 +29,4 @@ class SlackAppContext:
     worktree_manager: WorktreeManager | None = None
     repo_manager: Any = None
     team_auth: TeamAuth | None = None
-    session_store: SessionStore | None = None
+    session_store: PostgresSessionStore | None = None
