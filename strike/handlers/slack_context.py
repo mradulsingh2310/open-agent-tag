@@ -9,6 +9,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from sqlalchemy.ext.asyncio import async_sessionmaker
+
 from strike.agents.sdk_session import SDKSessionManager
 from strike.common.config import Settings
 from strike.db.repositories.session_data_repo import PostgresSessionStore
@@ -30,3 +32,4 @@ class SlackAppContext:
     repo_manager: Any = None
     team_auth: TeamAuth | None = None
     session_store: PostgresSessionStore | None = None
+    session_factory: async_sessionmaker | None = None

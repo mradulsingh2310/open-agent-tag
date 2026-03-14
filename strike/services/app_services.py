@@ -9,6 +9,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from sqlalchemy.ext.asyncio import async_sessionmaker
+
 from strike.agents.sdk_session import SDKSessionManager
 from strike.common.config import Settings
 from strike.db.repositories.session_data_repo import PostgresSessionStore
@@ -32,6 +34,7 @@ class AppServices:
     mcp_server: Any
     session_store: PostgresSessionStore
     sdk_manager: SDKSessionManager
+    session_factory: async_sessionmaker | None = None
     worktree_manager: WorktreeManager | None = None
     repo_manager: Any = None
     git_ops: Any = None
