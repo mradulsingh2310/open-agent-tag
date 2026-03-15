@@ -104,7 +104,8 @@ async def chat_client(chat_app) -> AsyncClient:
 
 
 def auth_headers(email: str = "chatuser@example.com") -> dict[str, str]:
-    return {"X-User-Email": email}
+    sub = email.split("@")[0].replace(".", "-")
+    return {"X-Test-Sub": sub, "X-Test-Email": email, "X-Test-Name": "Chat User"}
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────

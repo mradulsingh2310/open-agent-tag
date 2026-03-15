@@ -26,12 +26,9 @@ class TestGetMe:
         resp2 = await client.get("/api/v1/users/me", headers=headers)
         assert resp1.json()["id"] == resp2.json()["id"]
 
-    async def test_401_without_header(self, client: AsyncClient):
+    async def test_401_without_auth(self, client: AsyncClient):
+        # No auth headers at all — JWTAuthMiddleware returns 401
         resp = await client.get("/api/v1/users/me")
-        assert resp.status_code == 401
-
-    async def test_401_with_empty_header(self, client: AsyncClient):
-        resp = await client.get("/api/v1/users/me", headers={"X-User-Email": ""})
         assert resp.status_code == 401
 
     async def test_email_is_lowercased(self, client: AsyncClient):

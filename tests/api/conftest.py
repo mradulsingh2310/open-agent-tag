@@ -2,6 +2,8 @@
 
 Uses the shared testcontainer from tests/conftest.py.
 Overrides get_session to use the per-test transactional session.
+JWT auth is bypassed in tests by injecting mock claims into request.state
+via a test-only middleware override (no real JumpCloud connectivity needed).
 """
 
 from __future__ import annotations
@@ -10,8 +12,10 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest_asyncio
+from fastapi import Request, Response
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.middleware.base import BaseHTTPMiddleware
 
 from strike.api.app import create_app
 from strike.db.engine import get_session
@@ -32,11 +36,43 @@ def _make_mock_services() -> AppServices:
     )
 
 
+class _InjectClaimsMiddleware(BaseHTTPMiddleware):
+    """Test-only middleware that injects JWT claims from the X-Test-Sub header.
+
+    In tests, instead of sending a real JWT:
+        headers={"X-Test-Sub": "test-sub-123", "X-Test-Email": "user@example.com"}
+
+    The claims are injected into request.state.jwt_claims so that
+    get_current_user() works without the JWTAuthMiddleware.
+    """
+
+    async def dispatch(self, request: Request, call_next) -> Response:
+        sub = request.headers.get("X-Test-Sub")
+        if sub and request.url.path.startswith("/api/v1/"):
+            email = request.headers.get("X-Test-Email", f"{sub}@example.com")
+            name = request.headers.get("X-Test-Name", "Test User")
+            request.state.jwt_claims = {
+                "sub": sub,
+                "email": email,
+                "name": name,
+                "groups": [],
+            }
+        return await call_next(request)
+
+
 @pytest_asyncio.fixture
 async def api_app(db_session: AsyncSession):
-    """Create a test FastAPI app with the DB session overridden."""
+    """Create a test FastAPI app with the DB session overridden.
+
+    The real JWTAuthMiddleware is skipped because _InjectClaimsMiddleware
+    populates request.state.jwt_claims before the route handler runs.
+    """
     services = _make_mock_services()
     app = create_app(services)
+
+    # Inject claims middleware — added after create_app so it runs *before*
+    # JWTAuthMiddleware in the Starlette middleware stack (LIFO execution order).
+    app.add_middleware(_InjectClaimsMiddleware)
 
     # Override get_session to use the per-test transactional session
     async def _override_get_session():
@@ -55,6 +91,19 @@ async def client(api_app) -> AsyncClient:
         yield c
 
 
-def auth_headers(email: str = "testuser@example.com") -> dict[str, str]:
-    """Helper to build auth headers for API requests."""
-    return {"X-User-Email": email}
+def auth_headers(
+    email: str = "testuser@example.com",
+    sub: str | None = None,
+    name: str = "Test User",
+) -> dict[str, str]:
+    """Helper to build test auth headers.
+
+    Instead of a real JWT, tests use X-Test-Sub / X-Test-Email headers
+    which are picked up by _InjectClaimsMiddleware.
+    """
+    resolved_sub = sub or email.split("@")[0].replace(".", "-")
+    return {
+        "X-Test-Sub": resolved_sub,
+        "X-Test-Email": email,
+        "X-Test-Name": name,
+    }
