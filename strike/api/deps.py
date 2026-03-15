@@ -47,8 +47,10 @@ async def get_current_user(
     if not sub:
         raise HTTPException(status_code=401, detail="Token missing 'sub' claim")
 
-    email: str = claims.get("email", "").strip().lower()
-    display_name: str | None = claims.get("name") or claims.get("preferred_username")
+    # JumpCloud puts profile claims inside "ext" in the JWT access token
+    ext: dict = claims.get("ext", {})
+    email: str = ext.get("email", "").strip().lower()
+    display_name: str | None = ext.get("name") or ext.get("preferred_username")
 
     user_repo = UserRepository(session)
 
@@ -76,7 +78,13 @@ async def get_current_user(
             user.display_name = display_name
             await session.flush()
 
-    # Store groups on request.state for group-based authorization (coding features)
-    request.state.user_groups = claims.get("groups", [])
+    # Store groups on request.state for group-based authorization (coding features).
+    # JumpCloud sends userGroup as a string (1 group) or list (multiple groups).
+    raw_group = ext.get("userGroup")
+    request.state.user_groups = (
+        raw_group if isinstance(raw_group, list)
+        else [raw_group] if isinstance(raw_group, str)
+        else []
+    )
 
     return user
