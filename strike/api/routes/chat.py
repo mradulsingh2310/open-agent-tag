@@ -126,7 +126,7 @@ async def chat(
                 sdk_manager=services.sdk_manager,
                 mcp_server=services.mcp_server,
                 worktree_root=(
-                    str(services.worktree_manager.worktree_root)
+                    str(services.worktree_manager.WORKTREE_ROOT)
                     if services.worktree_manager
                     else None
                 ),
