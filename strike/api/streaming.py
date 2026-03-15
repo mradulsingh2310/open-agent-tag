@@ -63,19 +63,26 @@ class AISDKStreamFormatter:
         self._started = False
 
     def format_start(self, conversation_id: int | None = None) -> list[str]:
-        """Emit the initial start event.
+        """Emit the initial start event followed by an optional conversation-id event.
 
-        If *conversation_id* is provided it is included so the frontend
-        can learn the ID for newly-created conversations.
+        The AI SDK chunk schema is strict — the `start` event only accepts
+        `{ type, messageId }`. Extra keys cause a validation error that silently
+        drops the entire stream.
+
+        We send conversationId as a separate `data-conversation-id` custom data
+        event immediately after `start`. The frontend's `onData` handler picks
+        it up just like any other data-* event.
         """
         self._started = True
-        payload: dict[str, Any] = {
-            "type": "start",
-            "messageId": self._message_id,
-        }
+        lines = [_sse_line({"type": "start", "messageId": self._message_id})]
         if conversation_id is not None:
-            payload["conversationId"] = str(conversation_id)
-        return [_sse_line(payload)]
+            lines.append(
+                _sse_line({
+                    "type": "data-conversation-id",
+                    "data": {"conversationId": str(conversation_id)},
+                })
+            )
+        return lines
 
     def format_event(self, event: RunnerEvent) -> list[str]:
         """Convert a single RunnerEvent to SSE lines."""
