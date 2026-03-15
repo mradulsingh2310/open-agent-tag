@@ -27,6 +27,7 @@ from strike.agents.events import (
     ToolEnd,
     ToolStart,
 )
+from strike.agents.sdk_hooks import _unwrap_call_tool
 from strike.db.models.enums import MessageRole, PartType
 from strike.db.repositories.conversation_repo import ConversationRepository
 from strike.db.repositories.message_repo import MessageRepository
@@ -206,20 +207,21 @@ class AISDKStreamFormatter:
     # ── Tool events ───────────────────────────────────────────────────
 
     def _format_tool_start(self, event: ToolStart) -> list[str]:
+        short_name, effective_input = _unwrap_call_tool(event.tool_name, event.tool_input)
         return [
             _sse_line(
                 {
                     "type": "tool-input-start",
                     "toolCallId": event.call_id,
-                    "toolName": event.tool_name,
+                    "toolName": short_name,
                 }
             ),
             _sse_line(
                 {
                     "type": "tool-input-available",
                     "toolCallId": event.call_id,
-                    "toolName": event.tool_name,
-                    "input": event.tool_input,
+                    "toolName": short_name,
+                    "input": effective_input,
                 }
             ),
         ]
@@ -479,6 +481,7 @@ class MessagePersister:
         _, repo = await self._ensure_session()
         assert self._assistant_message_id is not None
         self._part_sequence += 1
+        short_name, effective_input = _unwrap_call_tool(event.tool_name, event.tool_input)
         await repo.add_part(
             message_id=self._assistant_message_id,
             conversation_id=self._conversation_id,
@@ -486,8 +489,8 @@ class MessagePersister:
             part_type=PartType.TOOL,
             data={
                 "call_id": event.call_id,
-                "tool_name": event.tool_name,
-                "tool_input": event.tool_input,
+                "tool_name": short_name,
+                "tool_input": effective_input,
                 "status": "running",
                 "subagent_name": event.subagent_name,
             },

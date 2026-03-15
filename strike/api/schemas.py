@@ -100,8 +100,6 @@ class ConversationListItem(BaseModel):
     created_at: datetime
     updated_at: datetime
 
-    model_config = {"ser_json_inf_nan": "constants"}
-
     @field_serializer("id")
     @classmethod
     def serialize_id(cls, v: int) -> str:
