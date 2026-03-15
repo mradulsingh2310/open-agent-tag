@@ -53,6 +53,10 @@ class StrikeSettings(BaseSettings):
     api_host: str = "0.0.0.0"
     api_port: int = 8000
 
+    # CORS — extra origins beyond localhost (e.g. ngrok tunnels)
+    # Set as a JSON array in .env: CORS_ALLOWED_ORIGINS=["https://your-tunnel.ngrok-free.app"]
+    cors_allowed_origins: list[str] = []
+
     # Title generation
     title_generation_model: str = "claude-haiku-4-5-20251001"
 

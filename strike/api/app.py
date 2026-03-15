@@ -53,12 +53,13 @@ def create_app(services: AppServices) -> FastAPI:
     app.state.services = services
 
     # ── CORS (outermost — must handle preflight before auth) ──────────
+    # allow_origin_regex covers all localhost/127.0.0.1 variants on any port.
+    # allow_origins picks up any extra origins from CORS_ALLOWED_ORIGINS env
+    # var (e.g. ngrok tunnels). Both lists are checked by CORSMiddleware.
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=[
-            "http://localhost:3000",  # Next.js dev
-            "http://localhost:5173",  # Vite/Electron dev
-        ],
+        allow_origin_regex=r"http://(localhost|127\.0\.0\.1)(:\d+)?",
+        allow_origins=strike_settings.cors_allowed_origins,
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
