@@ -327,6 +327,7 @@ class MessagePersister:
             conversation_id=self._conversation_id,
             role=MessageRole.ASSISTANT,
             sequence=seq,
+            user_id=0,
         )
         self._assistant_message_id = msg.id
         self._part_sequence = 0
@@ -410,7 +411,7 @@ class MessagePersister:
                 conversation_id=self._conversation_id,
                 sequence=self._part_sequence,
                 part_type=PartType.TEXT,
-                data={"text": "\n".join(self._text_buffer)},
+                data={"text": "".join(self._text_buffer)},
             )
 
         # Update message metadata with Result fields
@@ -450,7 +451,7 @@ class MessagePersister:
                 conversation_id=self._conversation_id,
                 sequence=self._part_sequence,
                 part_type=PartType.TEXT,
-                data={"text": "\n".join(self._text_buffer)},
+                data={"text": "".join(self._text_buffer)},
             )
 
         # Write error part

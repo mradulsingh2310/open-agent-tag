@@ -9,7 +9,7 @@ import base64
 from datetime import datetime
 from typing import Any, Generic, TypeVar
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_serializer
 
 from strike.db.models.enums import (
     AccessRole,
@@ -69,6 +69,11 @@ class UserResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
 
+    @field_serializer("id")
+    @classmethod
+    def serialize_id(cls, v: int) -> str:
+        return str(v)
+
 
 class UserUpdate(BaseModel):
     """Request schema for PATCH /users/me."""
@@ -95,6 +100,13 @@ class ConversationListItem(BaseModel):
     created_at: datetime
     updated_at: datetime
 
+    model_config = {"ser_json_inf_nan": "constants"}
+
+    @field_serializer("id")
+    @classmethod
+    def serialize_id(cls, v: int) -> str:
+        return str(v)
+
 
 class ConversationResponse(BaseModel):
     """Response schema for a single conversation (without messages)."""
@@ -109,6 +121,11 @@ class ConversationResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
 
+    @field_serializer("id", "owner_id")
+    @classmethod
+    def serialize_ids(cls, v: int) -> str:
+        return str(v)
+
 
 class ConversationDetailResponse(BaseModel):
     """Response schema for GET /conversations/{id} — metadata + messages."""
@@ -121,6 +138,11 @@ class ConversationDetailResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
     messages: list[MessageResponse] = []
+
+    @field_serializer("id", "owner_id")
+    @classmethod
+    def serialize_ids(cls, v: int) -> str:
+        return str(v)
 
 
 # ── Message schemas ───────────────────────────────────────────────────────────
@@ -135,6 +157,11 @@ class PartResponse(BaseModel):
     data: dict[str, Any]
     created_at: datetime
 
+    @field_serializer("id")
+    @classmethod
+    def serialize_id(cls, v: int) -> str:
+        return str(v)
+
 
 class MessageResponse(BaseModel):
     """Response schema for a message with its parts."""
@@ -148,6 +175,16 @@ class MessageResponse(BaseModel):
     parts: list[PartResponse] = []
     created_at: datetime
     updated_at: datetime
+
+    @field_serializer("id", "conversation_id")
+    @classmethod
+    def serialize_ids(cls, v: int) -> str:
+        return str(v)
+
+    @field_serializer("user_id")
+    @classmethod
+    def serialize_user_id(cls, v: int | None) -> str | None:
+        return str(v) if v is not None else None
 
 
 # ── Chat schemas ──────────────────────────────────────────────────────────────
