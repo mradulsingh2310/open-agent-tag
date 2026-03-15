@@ -157,7 +157,7 @@ class Result(RunnerEvent):
     round_count: int = 0
     last_model: str = "unknown"
     # Raw usage dict from the last assistant message
-    usage: dict[str, int] | None = None
+    usage: dict[str, Any] | None = None
     # Formatted HUD text (context %, cost, turns) — pre-built for convenience
     hud_text: str = ""
 

@@ -42,15 +42,23 @@ async def chat(
     """
     services = request.app.state.services
 
+    # ── Extract message text (supports both simple and AI SDK format) ─
+    try:
+        user_message = body.resolve_message_text()
+    except ValueError:
+        raise HTTPException(status_code=422, detail="No message text found in request")
+
+    resolved_conv_id = body.resolve_conversation_id()
+
     # ── Resolve or create conversation ────────────────────────────────
     conv_repo = ConversationRepository(session)
 
-    if body.conversation_id is not None:
-        conversation = await conv_repo.get_by_id(body.conversation_id)
+    if resolved_conv_id is not None:
+        conversation = await conv_repo.get_by_id(resolved_conv_id)
         if conversation is None:
             raise HTTPException(status_code=404, detail="Conversation not found")
 
-        role = await conv_repo.check_access(body.conversation_id, user.id)
+        role = await conv_repo.check_access(resolved_conv_id, user.id)
         if role is None:
             raise HTTPException(status_code=403, detail="Access denied")
     else:
@@ -69,14 +77,14 @@ async def chat(
         conversation_id=conversation_id,
         model=body.model,
         plan_mode=body.plan_mode,
-        new_conversation=body.conversation_id is None,
+        new_conversation=resolved_conv_id is None,
     )
 
     # ── Build runner flags ────────────────────────────────────────────
     flags = MessageFlags(
         plan_mode=body.plan_mode,
         model=body.model,
-        raw_query=body.message,
+        raw_query=user_message,
     )
 
     # ── Set user context for tool dispatch (memory, etc.) ────────────
@@ -101,18 +109,18 @@ async def chat(
 
         try:
             # Create user message (committed immediately)
-            await persister.create_user_message(body.message)
+            await persister.create_user_message(user_message)
 
             # Create assistant message row (flushed, not committed)
             await persister.create_assistant_message()
 
-            # Emit SSE start
-            for line in formatter.format_start():
+            # Emit SSE start (include conversation_id for new conversations)
+            for line in formatter.format_start(conversation_id=conversation_id):
                 yield line
 
             # Run the agent and stream events
             async for event in run_agent(
-                user_query=body.message,
+                user_query=user_message,
                 flags=flags,
                 config=services.config,
                 sdk_manager=services.sdk_manager,
@@ -143,7 +151,7 @@ async def chat(
                     if needs_title and accumulated_text:
                         try:
                             title = await services.title_generator.generate(
-                                user_message=body.message,
+                                user_message=user_message,
                                 assistant_response=accumulated_text,
                             )
                             # Update title in DB

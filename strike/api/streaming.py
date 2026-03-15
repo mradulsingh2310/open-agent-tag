@@ -62,10 +62,20 @@ class AISDKStreamFormatter:
         self._text_block_open = False
         self._started = False
 
-    def format_start(self) -> list[str]:
-        """Emit the initial start event."""
+    def format_start(self, conversation_id: int | None = None) -> list[str]:
+        """Emit the initial start event.
+
+        If *conversation_id* is provided it is included so the frontend
+        can learn the ID for newly-created conversations.
+        """
         self._started = True
-        return [_sse_line({"type": "start", "messageId": self._message_id})]
+        payload: dict[str, Any] = {
+            "type": "start",
+            "messageId": self._message_id,
+        }
+        if conversation_id is not None:
+            payload["conversationId"] = str(conversation_id)
+        return [_sse_line(payload)]
 
     def format_event(self, event: RunnerEvent) -> list[str]:
         """Convert a single RunnerEvent to SSE lines."""

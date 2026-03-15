@@ -153,13 +153,87 @@ class MessageResponse(BaseModel):
 # ── Chat schemas ──────────────────────────────────────────────────────────────
 
 
-class ChatRequest(BaseModel):
-    """Request schema for POST /chat."""
+class UIMessagePart(BaseModel):
+    """A single part of a UI message (AI SDK format)."""
 
-    message: str = Field(..., min_length=1, max_length=100_000)
-    conversation_id: int | None = None  # Omit to create new conversation
+    type: str
+    text: str | None = None
+    # Additional fields vary by part type — ignored for now
+
+
+class UIMessage(BaseModel):
+    """A UI message from the AI SDK DefaultChatTransport."""
+
+    id: str | None = None
+    role: str
+    parts: list[UIMessagePart] = []
+    # Fallback: some transports send content instead of parts
+    content: str | None = None
+
+
+class ChatRequest(BaseModel):
+    """Request schema for POST /chat.
+
+    Accepts two formats:
+    1. Simple: ``{ message: "text", conversation_id: 123 }``
+    2. AI SDK: ``{ messages: [...UIMessage], conversationId: "123" }``
+
+    The AI SDK format comes from ``DefaultChatTransport`` in ``@ai-sdk/react``.
+    """
+
+    # ── Simple format (original) ──────────────────────────────────────
+    message: str | None = Field(None, max_length=100_000)
+    conversation_id: int | None = None
+
+    # ── AI SDK format (from DefaultChatTransport) ─────────────────────
+    messages: list[UIMessage] | None = None
+    conversationId: str | None = None  # camelCase from JS
+
+    # ── Shared fields ─────────────────────────────────────────────────
     model: str | None = None  # Equivalent to Slack --model
     plan_mode: bool = False  # Equivalent to Slack --plan
+
+    def resolve_message_text(self) -> str:
+        """Extract the user message text from either format.
+
+        Raises ValueError if no message text can be extracted.
+        """
+        # Simple format takes priority
+        if self.message:
+            return self.message
+
+        # AI SDK format: extract text from last user message's parts
+        if self.messages:
+            # Find the last user message
+            for msg in reversed(self.messages):
+                if msg.role == "user":
+                    # Check parts first
+                    for part in msg.parts:
+                        if part.type == "text" and part.text:
+                            return part.text
+                    # Fallback to content field
+                    if msg.content:
+                        return msg.content
+            # If no user message found, try last message regardless of role
+            last = self.messages[-1]
+            for part in last.parts:
+                if part.type == "text" and part.text:
+                    return part.text
+            if last.content:
+                return last.content
+
+        raise ValueError("No message text found in request")
+
+    def resolve_conversation_id(self) -> int | None:
+        """Resolve conversation ID from either format."""
+        if self.conversation_id is not None:
+            return self.conversation_id
+        if self.conversationId is not None:
+            try:
+                return int(self.conversationId)
+            except (ValueError, TypeError):
+                return None
+        return None
 
 
 # Fix forward reference in ConversationDetailResponse

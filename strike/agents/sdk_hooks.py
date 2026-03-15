@@ -427,10 +427,7 @@ def build_tool_logging_hook() -> Callable:
 
         if tool_response is not None:
             result_str = str(tool_response)
-            if log.isEnabledFor(logging.DEBUG):
-                log.debug("Tool result: %s -> %s", short_name, result_str)
-            else:
-                log.info("Tool result: %s -> %s", short_name, result_str[:200])
+            log.info("Tool result: %s -> %s", short_name, result_str)
         else:
             log.info("Tool call: %s(%s)", short_name, tool_input)
 
