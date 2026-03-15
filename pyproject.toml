@@ -36,6 +36,7 @@ dependencies = [
     "asyncpg>=0.29.0",
     # Structured logging
     "structlog>=24.0.0",
+    "python-jose[cryptography]>=3.5.0",
 ]
 
 [project.optional-dependencies]
