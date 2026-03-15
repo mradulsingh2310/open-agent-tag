@@ -10,6 +10,9 @@ import uvicorn
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from strike.api.auth.jwks import JWKSCache
+from strike.api.auth.jwt_validator import JWTValidator
+from strike.api.middleware.auth import JWTAuthMiddleware
 from strike.common.config.settings import strike_settings
 
 if TYPE_CHECKING:
@@ -23,11 +26,19 @@ async def lifespan(app: FastAPI):
     """Application lifespan — startup and shutdown hooks."""
     log.info("api.startup", host=strike_settings.api_host, port=strike_settings.api_port)
     yield
+    # Clean up JWKS HTTP client on shutdown
+    jwks_cache: JWKSCache | None = getattr(app.state, "jwks_cache", None)
+    if jwks_cache is not None:
+        await jwks_cache.close()
     log.info("api.shutdown")
 
 
 def create_app(services: AppServices) -> FastAPI:
     """Create the FastAPI application.
+
+    Middleware order (outermost → innermost):
+    1. CORSMiddleware  — handles preflight before auth sees the request
+    2. JWTAuthMiddleware — validates Bearer token on /api/v1/* routes
 
     Args:
         services: Shared application services (created in main.py).
@@ -41,7 +52,7 @@ def create_app(services: AppServices) -> FastAPI:
     # Store services on app.state for access in dependencies/routes
     app.state.services = services
 
-    # CORS for frontend dev servers
+    # ── CORS (outermost — must handle preflight before auth) ──────────
     app.add_middleware(
         CORSMiddleware,
         allow_origins=[
@@ -53,7 +64,22 @@ def create_app(services: AppServices) -> FastAPI:
         allow_headers=["*"],
     )
 
-    # Mount routes
+    # ── JWT Auth middleware ───────────────────────────────────────────
+    jwks_cache = JWKSCache(
+        jwks_url=strike_settings.jumpcloud_jwks_url,
+        ttl_seconds=3600,
+    )
+    jwt_validator = JWTValidator(
+        jwks_cache=jwks_cache,
+        issuer=strike_settings.jumpcloud_issuer,
+        audience=strike_settings.jumpcloud_audience,
+    )
+    app.add_middleware(JWTAuthMiddleware, jwt_validator=jwt_validator)
+
+    # Keep reference for cleanup in lifespan
+    app.state.jwks_cache = jwks_cache
+
+    # ── Routes ────────────────────────────────────────────────────────
     from strike.api.routes import router
 
     app.include_router(router, prefix="/api/v1")

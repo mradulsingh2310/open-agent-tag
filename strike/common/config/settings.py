@@ -56,6 +56,12 @@ class StrikeSettings(BaseSettings):
     # Title generation
     title_generation_model: str = "claude-haiku-4-5-20251001"
 
+    # JumpCloud OIDC
+    jumpcloud_issuer: str = "https://oauth.id.jumpcloud.com/"
+    jumpcloud_jwks_url: str = "https://oauth.id.jumpcloud.com/.well-known/jwks.json"
+    jumpcloud_audience: str = "strike-api"
+    jumpcloud_engineering_group: str = ""
+
 
 strike_settings = StrikeSettings()
 
