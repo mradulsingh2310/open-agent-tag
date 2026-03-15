@@ -52,7 +52,7 @@ async def test_engine(database_url):
             "conversationstatus": ("active", "completed", "archived"),
             "accessrole": ("owner", "participant", "viewer"),
             "messagerole": ("user", "assistant"),
-            "parttype": (
+            "messagetype": (
                 "text",
                 "reasoning",
                 "tool",
@@ -96,7 +96,6 @@ async def test_engine(database_url):
             "conversations",
             "conversation_access",
             "messages",
-            "parts",
             "session_data",
             "memories",
         ):

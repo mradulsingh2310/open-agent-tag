@@ -28,7 +28,7 @@ from strike.db.models.enums import (
     ConversationSource,
     ConversationStatus,
     MessageRole,
-    PartType,
+    MessageType,
 )
 from strike.db.repositories.conversation_repo import ConversationRepository
 from strike.db.repositories.message_repo import MessageRepository
@@ -140,13 +140,11 @@ class TestResolveSlackConversation:
         assert db_user_id is not None
         assert conv_id is not None
 
-        # Verify user was created
         user_repo = UserRepository(db_session)
         user = await user_repo.get_by_email("newuser@example.com")
         assert user is not None
         assert user.id == db_user_id
 
-        # Verify conversation was created
         conv_repo = ConversationRepository(db_session)
         conv = await conv_repo.get_by_id(conv_id)
         assert conv is not None
@@ -246,7 +244,6 @@ class TestSlackSessionPersistence:
             db_user_id=user.id,
         )
 
-        # Verify messages in DB
         msg_repo = MessageRepository(db_session)
         messages = await msg_repo.get_conversation_history(conv.id, limit=10)
         assert len(messages) == 2
@@ -254,21 +251,19 @@ class TestSlackSessionPersistence:
         user_msg = messages[0]
         assert user_msg.role == MessageRole.USER
         assert user_msg.user_id == user.id
-        assert len(user_msg.parts) == 1
-        assert user_msg.parts[0].type == PartType.TEXT
-        assert user_msg.parts[0].data["text"] == "Test persistence from Slack"
+        assert user_msg.type == MessageType.TEXT
+        assert user_msg.text == "Test persistence from Slack"
 
         assistant_msg = messages[1]
         assert assistant_msg.role == MessageRole.ASSISTANT
-        text_parts = [p for p in assistant_msg.parts if p.type == PartType.TEXT]
-        assert len(text_parts) == 1
-        assert text_parts[0].data["text"] == "Hello from Slack!"
+        assert assistant_msg.type == MessageType.TEXT
+        assert assistant_msg.text == "Hello from Slack!"
         assert assistant_msg.metadata_ is not None
         assert assistant_msg.metadata_["last_model"] == "claude-sonnet-4-6"
 
     @patch("strike.handlers.agent_runner.run_agent")
     @patch("strike.handlers.agent_runner._set_status", new_callable=AsyncMock)
-    async def test_persists_tool_parts(self, mock_status, mock_run, db_session, user_factory):
+    async def test_persists_tool_messages(self, mock_status, mock_run, db_session, user_factory):
         from strike.handlers.agent_runner import run_agent_session
 
         mock_run.side_effect = _mock_run_agent_with_tools
@@ -304,12 +299,11 @@ class TestSlackSessionPersistence:
 
         msg_repo = MessageRepository(db_session)
         messages = await msg_repo.get_conversation_history(conv.id, limit=10)
-        assistant_msg = messages[1]
-
-        tool_parts = [p for p in assistant_msg.parts if p.type == PartType.TOOL]
-        assert len(tool_parts) == 1
-        assert tool_parts[0].data["tool_name"] == "Read"
-        assert tool_parts[0].data["status"] == "completed"
+        tool_msgs = [m for m in messages if m.type == MessageType.TOOL]
+        assert len(tool_msgs) == 1
+        tool_data = json.loads(tool_msgs[0].text)
+        assert tool_data["tool_name"] == "Read"
+        assert tool_data["status"] == "completed"
 
     @patch("strike.handlers.agent_runner.run_agent")
     @patch("strike.handlers.agent_runner._set_status", new_callable=AsyncMock)
@@ -351,14 +345,13 @@ class TestSlackSessionPersistence:
 
         msg_repo = MessageRepository(db_session)
         messages = await msg_repo.get_conversation_history(conv.id, limit=10)
-        assistant_msg = messages[1]
-
-        text_parts = [p for p in assistant_msg.parts if p.type == PartType.TEXT]
-        error_parts = [p for p in assistant_msg.parts if p.type == PartType.ERROR]
-        assert len(text_parts) == 1
-        assert text_parts[0].data["text"] == "Starting..."
-        assert len(error_parts) == 1
-        assert "Agent failed" in error_parts[0].data["message"]
+        text_msgs = [m for m in messages if m.type == MessageType.TEXT and m.role == MessageRole.ASSISTANT]
+        error_msgs = [m for m in messages if m.type == MessageType.ERROR]
+        assert len(text_msgs) == 1
+        assert text_msgs[0].text == "Starting..."
+        assert len(error_msgs) == 1
+        error_data = json.loads(error_msgs[0].text)
+        assert "Agent failed" in error_data["message"]
 
     @patch("strike.handlers.agent_runner.run_agent")
     @patch("strike.handlers.agent_runner._set_status", new_callable=AsyncMock)
@@ -397,7 +390,6 @@ class TestSlackSessionPersistence:
             db_user_id=user.id,
         )
 
-        # No messages should be persisted
         msg_repo = MessageRepository(db_session)
         messages = await msg_repo.get_conversation_history(conv.id, limit=10)
         assert len(messages) == 0

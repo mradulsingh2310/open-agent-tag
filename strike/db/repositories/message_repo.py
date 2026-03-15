@@ -1,14 +1,14 @@
-"""Message & Part repository — CRUD for messages and their content parts."""
+"""Message repository — CRUD for flat messages (no parts table)."""
 
 from __future__ import annotations
 
+import json
+
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
-from strike.db.models.enums import MessageRole, PartType
+from strike.db.models.enums import MessageRole, MessageType
 from strike.db.models.message import Message
-from strike.db.models.part import Part
 
 
 class MessageRepository:
@@ -20,64 +20,47 @@ class MessageRepository:
         conversation_id: int,
         role: MessageRole,
         sequence: int,
-        user_id: int | None = None,
+        msg_type: MessageType,
+        user_id: int,
+        text: str | None = None,
+        call_id: str | None = None,
         metadata: dict | None = None,
     ) -> Message:
         msg = Message(
             conversation_id=conversation_id,
             role=role,
             sequence=sequence,
+            type=msg_type,
             user_id=user_id,
+            text=text,
+            call_id=call_id,
             metadata_=metadata,
         )
         self.session.add(msg)
         await self.session.flush()
         return msg
 
-    async def add_part(
+    async def update_tool_message(
         self,
-        message_id: int,
         conversation_id: int,
-        sequence: int,
-        part_type: PartType,
-        data: dict,
-    ) -> Part:
-        part = Part(
-            message_id=message_id,
-            conversation_id=conversation_id,
-            sequence=sequence,
-            type=part_type,
-            data=data,
-        )
-        self.session.add(part)
-        await self.session.flush()
-        return part
-
-    async def update_part(self, part_id: int, data: dict) -> Part:
-        part = await self.session.get(Part, part_id)
-        if part is None:
-            raise ValueError(f"Part {part_id} not found")
-        part.data = data
-        await self.session.flush()
-        return part
-
-    async def update_part_by_call_id(
-        self, conversation_id: int, call_id: str, data_update: dict
-    ) -> Part | None:
-        """Find a tool part by its ``data->call_id`` and merge *data_update* into its data."""
-        stmt = select(Part).where(
-            Part.conversation_id == conversation_id,
-            Part.type == PartType.TOOL,
-            Part.data["call_id"].astext == call_id,
+        call_id: str,
+        data_update: dict,
+    ) -> Message | None:
+        """Find a tool message by call_id, merge data_update into its JSON text."""
+        stmt = select(Message).where(
+            Message.conversation_id == conversation_id,
+            Message.type == MessageType.TOOL,
+            Message.call_id == call_id,
         )
         result = await self.session.execute(stmt)
-        part = result.scalar_one_or_none()
-        if part is None:
+        msg = result.scalar_one_or_none()
+        if msg is None:
             return None
-        merged = {**part.data, **data_update}
-        part.data = merged
+        existing = json.loads(msg.text) if msg.text else {}
+        merged = {**existing, **data_update}
+        msg.text = json.dumps(merged)
         await self.session.flush()
-        return part
+        return msg
 
     async def get_conversation_history(
         self,
@@ -85,18 +68,14 @@ class MessageRepository:
         limit: int = 50,
         before_sequence: int | None = None,
     ) -> list[Message]:
-        """Return messages with nested parts, cursor-paginated by sequence."""
-        stmt = (
-            select(Message)
-            .options(selectinload(Message.parts))
-            .where(Message.conversation_id == conversation_id)
-        )
+        """Return messages, cursor-paginated by sequence."""
+        stmt = select(Message).where(Message.conversation_id == conversation_id)
         if before_sequence is not None:
             stmt = stmt.where(Message.sequence < before_sequence)
         stmt = stmt.order_by(Message.sequence.asc()).limit(limit)
 
         result = await self.session.execute(stmt)
-        return list(result.scalars().unique().all())
+        return list(result.scalars().all())
 
     async def get_next_sequence(self, conversation_id: int) -> int:
         """Return ``MAX(sequence) + 1``, or ``1`` if no messages exist."""

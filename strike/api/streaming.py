@@ -2,7 +2,7 @@
 
 AISDKStreamFormatter: converts RunnerEvents to Vercel AI SDK v1 UI Message
     Stream SSE format.
-MessagePersister: dual-writes messages + parts to PostgreSQL during streaming.
+MessagePersister: writes flat message rows to PostgreSQL during streaming.
 """
 
 from __future__ import annotations
@@ -28,8 +28,7 @@ from strike.agents.events import (
     ToolStart,
 )
 from strike.agents.sdk_hooks import _unwrap_call_tool
-from strike.db.models.enums import MessageRole, PartType
-from strike.db.repositories.conversation_repo import ConversationRepository
+from strike.db.models.enums import MessageRole, MessageType
 from strike.db.repositories.message_repo import MessageRepository
 
 log = structlog.get_logger("strike.api.streaming")
@@ -259,17 +258,16 @@ class AISDKStreamFormatter:
 
 
 class MessagePersister:
-    """Persists messages and parts to PostgreSQL during streaming.
+    """Persists flat message rows to PostgreSQL during streaming.
 
     Creates its own DB session from the factory for explicit commit control.
-    Accumulates text in memory — writes a single text part on finalize.
+    Accumulates text in memory — writes a single text message on finalize.
 
     Lifecycle:
       1. create_user_message() → commit
-      2. create_assistant_message() → flush (no commit yet)
-      3. handle_event() for each runner event → tool parts written immediately
-      4. finalize() on Result → writes text part + metadata → commit
-      5. handle_error() on Error → writes error part → commit
+      2. handle_event() for each runner event → tool/status/etc messages written immediately
+      3. finalize() on Result → writes text message + metadata → commit
+      4. handle_error() on Error → writes partial text + error message → commit
     """
 
     def __init__(
@@ -286,10 +284,8 @@ class MessagePersister:
         self._msg_repo: MessageRepository | None = None
 
         # State
-        self._assistant_message_id: int | None = None
         self._text_buffer: list[str] = []
-        self._part_sequence: int = 0
-        self._user_message_id: int | None = None
+        self._next_sequence: int | None = None  # lazy-loaded, then incremented locally
 
     async def _ensure_session(self) -> tuple[AsyncSession, MessageRepository]:
         if self._session is None:
@@ -298,41 +294,52 @@ class MessagePersister:
             self._msg_repo = MessageRepository(self._session)
         return self._session, self._msg_repo  # type: ignore[return-value]
 
+    async def _get_next_seq(self) -> int:
+        """Get the next sequence number. First call queries DB, subsequent calls increment locally."""
+        if self._next_sequence is None:
+            _, repo = await self._ensure_session()
+            self._next_sequence = await repo.get_next_sequence(self._conversation_id)
+        else:
+            self._next_sequence += 1
+        return self._next_sequence
+
     async def create_user_message(self, text: str) -> int:
-        """Create the user message with a text part. Commits immediately."""
+        """Create the user message row. Commits immediately."""
         session, repo = await self._ensure_session()
-        seq = await repo.get_next_sequence(self._conversation_id)
+        seq = await self._get_next_seq()
 
         msg = await repo.create_message(
             conversation_id=self._conversation_id,
             role=MessageRole.USER,
             sequence=seq,
+            msg_type=MessageType.TEXT,
             user_id=self._user_id,
-        )
-        await repo.add_part(
-            message_id=msg.id,
-            conversation_id=self._conversation_id,
-            sequence=1,
-            part_type=PartType.TEXT,
-            data={"text": text},
+            text=text,
         )
         await session.commit()
-        self._user_message_id = msg.id
         return msg.id
 
-    async def create_assistant_message(self) -> int:
-        """Create the assistant message row. Flushes but does NOT commit."""
-        session, repo = await self._ensure_session()
-        seq = await repo.get_next_sequence(self._conversation_id)
+    async def _write_message(
+        self,
+        msg_type: MessageType,
+        text: str | None = None,
+        call_id: str | None = None,
+        metadata: dict | None = None,
+    ) -> int:
+        """Create an assistant message row."""
+        _, repo = await self._ensure_session()
+        seq = await self._get_next_seq()
 
         msg = await repo.create_message(
             conversation_id=self._conversation_id,
             role=MessageRole.ASSISTANT,
             sequence=seq,
-            user_id=0,
+            msg_type=msg_type,
+            user_id=self._user_id,
+            text=text,
+            call_id=call_id,
+            metadata=metadata,
         )
-        self._assistant_message_id = msg.id
-        self._part_sequence = 0
         return msg.id
 
     async def handle_event(self, event: RunnerEvent) -> None:
@@ -341,52 +348,78 @@ class MessagePersister:
             self._text_buffer.append(event.text)
 
         elif isinstance(event, ToolStart):
-            await self._write_tool_part(event)
+            short_name, effective_input = _unwrap_call_tool(event.tool_name, event.tool_input)
+            await self._write_message(
+                MessageType.TOOL,
+                text=json.dumps({
+                    "call_id": event.call_id,
+                    "tool_name": short_name,
+                    "tool_input": effective_input,
+                    "status": "running",
+                    "subagent_name": event.subagent_name,
+                }),
+                call_id=event.call_id,
+            )
 
         elif isinstance(event, ToolEnd):
-            await self._update_tool_part(event)
+            _, repo = await self._ensure_session()
+            await repo.update_tool_message(
+                conversation_id=self._conversation_id,
+                call_id=event.call_id,
+                data_update={
+                    "status": "error" if event.is_error else "completed",
+                    "output": event.output,
+                },
+            )
 
         elif isinstance(event, SubagentSpawn):
-            await self._write_subtask_part(event)
+            await self._write_message(
+                MessageType.SUBTASK,
+                text=json.dumps({
+                    "call_id": event.call_id,
+                    "agent_type": event.agent_type,
+                    "description": event.task_description,
+                }),
+            )
 
         elif isinstance(event, AgentStatus):
-            await self._write_generic_part(
-                PartType.AGENT_STATUS,
-                {
+            await self._write_message(
+                MessageType.AGENT_STATUS,
+                text=json.dumps({
                     "agent_id": event.agent_id,
                     "agent_name": event.agent_name,
                     "status": event.status,
                     "progress": event.progress,
                     "current_tool": event.current_tool,
-                },
+                }),
             )
 
         elif isinstance(event, FileDiff):
-            await self._write_generic_part(
-                PartType.FILE_DIFF,
-                {
+            await self._write_message(
+                MessageType.FILE_DIFF,
+                text=json.dumps({
                     "path": event.path,
                     "status": event.status,
                     "language": event.language,
                     "hunks": event.hunks,
                     "additions": event.additions,
                     "deletions": event.deletions,
-                },
+                }),
             )
 
         elif isinstance(event, StepStart):
-            await self._write_generic_part(
-                PartType.STEP_START,
-                {
+            await self._write_message(
+                MessageType.STEP_START,
+                text=json.dumps({
                     "step_number": event.step_number,
                     "snapshot": event.snapshot,
-                },
+                }),
             )
 
         elif isinstance(event, StepFinish):
-            await self._write_generic_part(
-                PartType.STEP_FINISH,
-                {
+            await self._write_message(
+                MessageType.STEP_FINISH,
+                text=json.dumps({
                     "step_number": event.step_number,
                     "reason": event.reason,
                     "snapshot": event.snapshot,
@@ -397,26 +430,13 @@ class MessagePersister:
                     "tokens_cache_read": event.tokens_cache_read,
                     "tokens_cache_write": event.tokens_cache_write,
                     "files_changed": event.files_changed,
-                },
+                }),
             )
 
     async def finalize(self, result: Result) -> None:
-        """Write accumulated text part + message metadata, then commit."""
+        """Write accumulated text message + metadata, then commit."""
         session, repo = await self._ensure_session()
-        assert self._assistant_message_id is not None
 
-        # Write accumulated text as a single part
-        if self._text_buffer:
-            self._part_sequence += 1
-            await repo.add_part(
-                message_id=self._assistant_message_id,
-                conversation_id=self._conversation_id,
-                sequence=self._part_sequence,
-                part_type=PartType.TEXT,
-                data={"text": "".join(self._text_buffer)},
-            )
-
-        # Update message metadata with Result fields
         metadata = {
             "context_tokens": result.context_tokens,
             "total_cost_usd": result.total_cost_usd,
@@ -428,42 +448,36 @@ class MessagePersister:
         if result.sdk_session_id:
             metadata["sdk_session_id"] = result.sdk_session_id
 
-        await repo.update_message_metadata(self._assistant_message_id, metadata)
+        # Write accumulated text as a single text message with metadata
+        text = "".join(self._text_buffer) if self._text_buffer else None
+        await self._write_message(
+            MessageType.TEXT,
+            text=text,
+            metadata=metadata,
+        )
         await session.commit()
 
         log.info(
             "chat.persister.finalized",
             conversation_id=self._conversation_id,
-            assistant_message_id=self._assistant_message_id,
             text_length=sum(len(t) for t in self._text_buffer),
-            parts=self._part_sequence,
         )
 
     async def handle_error(self, error: Error) -> None:
-        """Write partial text + error part, then commit."""
-        session, repo = await self._ensure_session()
-        if self._assistant_message_id is None:
-            return
+        """Write partial text + error message, then commit."""
+        session, _ = await self._ensure_session()
 
         # Write any accumulated text
         if self._text_buffer:
-            self._part_sequence += 1
-            await repo.add_part(
-                message_id=self._assistant_message_id,
-                conversation_id=self._conversation_id,
-                sequence=self._part_sequence,
-                part_type=PartType.TEXT,
-                data={"text": "".join(self._text_buffer)},
+            await self._write_message(
+                MessageType.TEXT,
+                text="".join(self._text_buffer),
             )
 
-        # Write error part
-        self._part_sequence += 1
-        await repo.add_part(
-            message_id=self._assistant_message_id,
-            conversation_id=self._conversation_id,
-            sequence=self._part_sequence,
-            part_type=PartType.ERROR,
-            data={"message": error.message, "recoverable": error.recoverable},
+        # Write error message
+        await self._write_message(
+            MessageType.ERROR,
+            text=json.dumps({"message": error.message, "recoverable": error.recoverable}),
         )
 
         await session.commit()
@@ -474,65 +488,3 @@ class MessagePersister:
             await self._session_ctx.__aexit__(None, None, None)
             self._session_ctx = None
             self._session = None
-
-    # ── Internal helpers ──────────────────────────────────────────────
-
-    async def _write_tool_part(self, event: ToolStart) -> None:
-        _, repo = await self._ensure_session()
-        assert self._assistant_message_id is not None
-        self._part_sequence += 1
-        short_name, effective_input = _unwrap_call_tool(event.tool_name, event.tool_input)
-        await repo.add_part(
-            message_id=self._assistant_message_id,
-            conversation_id=self._conversation_id,
-            sequence=self._part_sequence,
-            part_type=PartType.TOOL,
-            data={
-                "call_id": event.call_id,
-                "tool_name": short_name,
-                "tool_input": effective_input,
-                "status": "running",
-                "subagent_name": event.subagent_name,
-            },
-        )
-
-    async def _update_tool_part(self, event: ToolEnd) -> None:
-        _, repo = await self._ensure_session()
-        await repo.update_part_by_call_id(
-            conversation_id=self._conversation_id,
-            call_id=event.call_id,
-            data_update={
-                "status": "error" if event.is_error else "completed",
-                "output": event.output,
-            },
-        )
-
-    async def _write_subtask_part(self, event: SubagentSpawn) -> None:
-        _, repo = await self._ensure_session()
-        assert self._assistant_message_id is not None
-        self._part_sequence += 1
-        await repo.add_part(
-            message_id=self._assistant_message_id,
-            conversation_id=self._conversation_id,
-            sequence=self._part_sequence,
-            part_type=PartType.SUBTASK,
-            data={
-                "call_id": event.call_id,
-                "agent_type": event.agent_type,
-                "description": event.task_description,
-            },
-        )
-
-    async def _write_generic_part(self, part_type: PartType, data: dict) -> None:
-        """Write a part with arbitrary data. Used for new event types."""
-        _, repo = await self._ensure_session()
-        if self._assistant_message_id is None:
-            return
-        self._part_sequence += 1
-        await repo.add_part(
-            message_id=self._assistant_message_id,
-            conversation_id=self._conversation_id,
-            sequence=self._part_sequence,
-            part_type=part_type,
-            data=data,
-        )

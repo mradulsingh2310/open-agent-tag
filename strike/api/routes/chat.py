@@ -111,9 +111,6 @@ async def chat(
             # Create user message (committed immediately)
             await persister.create_user_message(user_message)
 
-            # Create assistant message row (flushed, not committed)
-            await persister.create_assistant_message()
-
             # Emit SSE start (include conversation_id for new conversations)
             for line in formatter.format_start(conversation_id=conversation_id):
                 yield line

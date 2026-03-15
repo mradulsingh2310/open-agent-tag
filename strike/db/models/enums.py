@@ -28,7 +28,7 @@ class MessageRole(str, Enum):
     ASSISTANT = "assistant"
 
 
-class PartType(str, Enum):
+class MessageType(str, Enum):
     TEXT = "text"
     REASONING = "reasoning"
     TOOL = "tool"

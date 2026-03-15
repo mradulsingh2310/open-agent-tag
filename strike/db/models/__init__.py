@@ -8,11 +8,10 @@ from strike.db.models.enums import (
     ConversationSource,
     ConversationStatus,
     MessageRole,
-    PartType,
+    MessageType,
 )
 from strike.db.models.memory import Memory
 from strike.db.models.message import Message
-from strike.db.models.part import Part
 from strike.db.models.session_data import SessionData
 from strike.db.models.user import User
 
@@ -24,12 +23,11 @@ __all__ = [
     "Conversation",
     "ConversationAccess",
     "Message",
-    "Part",
     "SessionData",
     "Memory",
     "ConversationSource",
     "ConversationStatus",
     "AccessRole",
     "MessageRole",
-    "PartType",
+    "MessageType",
 ]

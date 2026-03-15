@@ -16,7 +16,7 @@ from strike.db.models.enums import (
     ConversationSource,
     ConversationStatus,
     MessageRole,
-    PartType,
+    MessageType,
 )
 
 T = TypeVar("T")
@@ -146,31 +146,18 @@ class ConversationDetailResponse(BaseModel):
 # ── Message schemas ───────────────────────────────────────────────────────────
 
 
-class PartResponse(BaseModel):
-    """Response schema for a message part."""
-
-    id: int
-    sequence: int
-    type: PartType
-    data: dict[str, Any]
-    created_at: datetime
-
-    @field_serializer("id")
-    @classmethod
-    def serialize_id(cls, v: int) -> str:
-        return str(v)
-
-
 class MessageResponse(BaseModel):
-    """Response schema for a message with its parts."""
+    """Response schema for a flat message row."""
 
     id: int
     conversation_id: int
-    user_id: int | None = None
+    user_id: int
     sequence: int
     role: MessageRole
+    type: MessageType
+    text: str | None = None
+    call_id: str | None = None
     metadata: dict[str, Any] | None = Field(None, alias="metadata_")
-    parts: list[PartResponse] = []
     created_at: datetime
     updated_at: datetime
 
@@ -181,8 +168,8 @@ class MessageResponse(BaseModel):
 
     @field_serializer("user_id")
     @classmethod
-    def serialize_user_id(cls, v: int | None) -> str | None:
-        return str(v) if v is not None else None
+    def serialize_user_id(cls, v: int) -> str:
+        return str(v)
 
 
 # ── Chat schemas ──────────────────────────────────────────────────────────────

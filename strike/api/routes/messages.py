@@ -10,7 +10,6 @@ from strike.api.deps import get_current_user
 from strike.api.schemas import (
     MessageResponse,
     PaginatedResponse,
-    PartResponse,
 )
 from strike.db.engine import get_session
 from strike.db.models.user import User
@@ -61,12 +60,8 @@ async def list_messages(
     has_more = len(messages) > limit
     data = messages[:limit]
 
-    # For messages, the cursor is the first message's sequence (since they're ASC ordered
-    # and we paginate backwards with before_sequence)
     next_cursor = None
     if has_more and data:
-        # The next page should fetch messages before the first message's sequence
-        # (since messages are ordered ASC, the "older" messages have lower sequences)
         next_cursor = str(data[0].sequence)
 
     return PaginatedResponse(
@@ -77,17 +72,10 @@ async def list_messages(
                 user_id=m.user_id,
                 sequence=m.sequence,
                 role=m.role,
+                type=m.type,
+                text=m.text,
+                call_id=m.call_id,
                 metadata_=m.metadata_,
-                parts=[
-                    PartResponse(
-                        id=p.id,
-                        sequence=p.sequence,
-                        type=p.type,
-                        data=p.data,
-                        created_at=p.created_at,
-                    )
-                    for p in m.parts
-                ],
                 created_at=m.created_at,
                 updated_at=m.updated_at,
             )

@@ -230,7 +230,6 @@ async def run_agent_session(
         if persister:
             try:
                 await persister.create_user_message(user_query)
-                await persister.create_assistant_message()
             except Exception:
                 log.exception(
                     "slack_runner.persist_setup_failed",

@@ -5,7 +5,6 @@ from __future__ import annotations
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
 from strike.api.deps import get_current_user
 from strike.api.schemas import (
@@ -15,7 +14,6 @@ from strike.api.schemas import (
     ConversationResponse,
     MessageResponse,
     PaginatedResponse,
-    PartResponse,
     decode_cursor,
     encode_cursor,
 )
@@ -135,7 +133,7 @@ async def get_conversation(
     if conv is None:
         raise HTTPException(status_code=404, detail="Conversation not found")
 
-    # Fetch first 50 messages with parts
+    # Fetch first 50 messages
     msg_repo = MessageRepository(session)
     messages = await msg_repo.get_conversation_history(
         conversation_id=conversation_id,
@@ -157,17 +155,10 @@ async def get_conversation(
                 user_id=m.user_id,
                 sequence=m.sequence,
                 role=m.role,
+                type=m.type,
+                text=m.text,
+                call_id=m.call_id,
                 metadata_=m.metadata_,
-                parts=[
-                    PartResponse(
-                        id=p.id,
-                        sequence=p.sequence,
-                        type=p.type,
-                        data=p.data,
-                        created_at=p.created_at,
-                    )
-                    for p in m.parts
-                ],
                 created_at=m.created_at,
                 updated_at=m.updated_at,
             )

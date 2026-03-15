@@ -31,7 +31,7 @@ from strike.agents.events import (
 from strike.api.app import create_app
 from strike.api.deps import get_session_factory
 from strike.db.engine import get_session
-from strike.db.models.enums import ConversationSource, MessageRole, PartType
+from strike.db.models.enums import ConversationSource, MessageRole, MessageType
 from strike.db.repositories.conversation_repo import ConversationRepository
 from strike.db.repositories.message_repo import MessageRepository
 from strike.services.app_services import AppServices
@@ -363,7 +363,7 @@ class TestChatConversation:
 
 
 class TestChatPersistence:
-    """Test that messages and parts are persisted correctly."""
+    """Test that messages are persisted correctly as flat rows."""
 
     @patch("strike.api.routes.chat.run_agent")
     async def test_persists_user_and_assistant_messages(self, mock_run, chat_client, db_session):
@@ -375,7 +375,6 @@ class TestChatPersistence:
             headers=auth_headers("persist@example.com"),
         )
         assert resp.status_code == 200
-        # Verify stream completed
         events = parse_sse_events(resp.text)
         types = [e.get("type") if isinstance(e, dict) else e for e in events]
         assert "finish" in types
@@ -396,23 +395,19 @@ class TestChatPersistence:
 
         user_msg = messages[0]
         assert user_msg.role == MessageRole.USER
-        assert len(user_msg.parts) == 1
-        assert user_msg.parts[0].type == PartType.TEXT
-        assert user_msg.parts[0].data["text"] == "Test persistence"
+        assert user_msg.type == MessageType.TEXT
+        assert user_msg.text == "Test persistence"
 
         assistant_msg = messages[1]
         assert assistant_msg.role == MessageRole.ASSISTANT
-        # Text part with accumulated text
-        text_parts = [p for p in assistant_msg.parts if p.type == PartType.TEXT]
-        assert len(text_parts) == 1
-        assert text_parts[0].data["text"] == "Hello, world!"
-        # Metadata should have result info
+        assert assistant_msg.type == MessageType.TEXT
+        assert assistant_msg.text == "Hello, world!"
         assert assistant_msg.metadata_ is not None
         assert assistant_msg.metadata_["last_model"] == "claude-sonnet-4-6"
         assert assistant_msg.metadata_["total_cost_usd"] == 0.01
 
     @patch("strike.api.routes.chat.run_agent")
-    async def test_persists_tool_parts(self, mock_run, chat_client, db_session):
+    async def test_persists_tool_messages(self, mock_run, chat_client, db_session):
         mock_run.side_effect = _mock_run_agent_with_tools
 
         resp = await chat_client.post(
@@ -431,13 +426,12 @@ class TestChatPersistence:
         convs = await conv_repo.list_for_user(user.id, limit=10)
 
         messages = await msg_repo.get_conversation_history(convs[0].id, limit=10)
-        assistant_msg = messages[1]
-
-        tool_parts = [p for p in assistant_msg.parts if p.type == PartType.TOOL]
-        assert len(tool_parts) == 1
-        assert tool_parts[0].data["tool_name"] == "Read"
-        assert tool_parts[0].data["status"] == "completed"
-        assert tool_parts[0].data["output"] == "file contents here"
+        tool_msgs = [m for m in messages if m.type == MessageType.TOOL]
+        assert len(tool_msgs) == 1
+        tool_data = json.loads(tool_msgs[0].text)
+        assert tool_data["tool_name"] == "Read"
+        assert tool_data["status"] == "completed"
+        assert tool_data["output"] == "file contents here"
 
     @patch("strike.api.routes.chat.run_agent")
     async def test_persists_error_with_partial(self, mock_run, chat_client, db_session):
@@ -459,15 +453,14 @@ class TestChatPersistence:
         convs = await conv_repo.list_for_user(user.id, limit=10)
 
         messages = await msg_repo.get_conversation_history(convs[0].id, limit=10)
-        assistant_msg = messages[1]
-
-        # Should have partial text + error
-        text_parts = [p for p in assistant_msg.parts if p.type == PartType.TEXT]
-        error_parts = [p for p in assistant_msg.parts if p.type == PartType.ERROR]
-        assert len(text_parts) == 1
-        assert text_parts[0].data["text"] == "Starting..."
-        assert len(error_parts) == 1
-        assert "Something went wrong" in error_parts[0].data["message"]
+        # user msg + partial text + error = 3 messages
+        text_msgs = [m for m in messages if m.type == MessageType.TEXT and m.role == MessageRole.ASSISTANT]
+        error_msgs = [m for m in messages if m.type == MessageType.ERROR]
+        assert len(text_msgs) == 1
+        assert text_msgs[0].text == "Starting..."
+        assert len(error_msgs) == 1
+        error_data = json.loads(error_msgs[0].text)
+        assert "Something went wrong" in error_data["message"]
 
 
 # ── Validation tests ─────────────────────────────────────────────────────
@@ -611,14 +604,12 @@ class TestChatNewEventTypes:
         assert "data-step-start" in types
         assert "data-step-finish" in types
 
-        # Verify step-start has correct shape
         step_starts = [
             e for e in events if isinstance(e, dict) and e.get("type") == "data-step-start"
         ]
         assert len(step_starts) == 2
         assert step_starts[0]["data"]["stepNumber"] == 1
 
-        # Verify step-finish has cost data
         step_finishes = [
             e for e in events if isinstance(e, dict) and e.get("type") == "data-step-finish"
         ]
@@ -644,7 +635,6 @@ class TestChatNewEventTypes:
         assert len(status_events) == 3
         statuses = [e["data"]["status"] for e in status_events]
         assert statuses == ["thinking", "tool_calling", "done"]
-        # tool_calling should have currentTool
         assert status_events[1]["data"]["currentTool"] == "Grep"
 
     @patch("strike.api.routes.chat.run_agent")
@@ -662,14 +652,13 @@ class TestChatNewEventTypes:
         diff_events = [
             e for e in events if isinstance(e, dict) and e.get("type") == "data-file-diff"
         ]
-        # FileDiff is derived from ToolEnd for Edit tool
         assert len(diff_events) == 1
         assert diff_events[0]["data"]["path"] == "/app/main.py"
         assert diff_events[0]["data"]["status"] == "modified"
         assert diff_events[0]["data"]["hunks"] is not None
 
     @patch("strike.api.routes.chat.run_agent")
-    async def test_new_events_persisted_as_parts(self, mock_run, chat_client, db_session):
+    async def test_new_events_persisted_as_messages(self, mock_run, chat_client, db_session):
         mock_run.side_effect = _mock_run_agent_with_steps
 
         resp = await chat_client.post(
@@ -687,20 +676,18 @@ class TestChatNewEventTypes:
         conv_repo = ConversationRepository(db_session)
         convs = await conv_repo.list_for_user(user.id, limit=10)
 
-        messages = await msg_repo.get_conversation_history(convs[0].id, limit=10)
-        assistant_msg = messages[1]
+        messages = await msg_repo.get_conversation_history(convs[0].id, limit=50)
 
-        # Check that step parts are persisted
-        step_start_parts = [p for p in assistant_msg.parts if p.type == PartType.STEP_START]
-        step_finish_parts = [p for p in assistant_msg.parts if p.type == PartType.STEP_FINISH]
-        file_diff_parts = [p for p in assistant_msg.parts if p.type == PartType.FILE_DIFF]
+        step_start_msgs = [m for m in messages if m.type == MessageType.STEP_START]
+        step_finish_msgs = [m for m in messages if m.type == MessageType.STEP_FINISH]
+        file_diff_msgs = [m for m in messages if m.type == MessageType.FILE_DIFF]
 
-        assert len(step_start_parts) == 2
-        assert len(step_finish_parts) == 2
-        assert len(file_diff_parts) == 1
-        assert step_start_parts[0].data["step_number"] == 1
-        assert step_finish_parts[0].data["reason"] == "tool_use"
-        assert file_diff_parts[0].data["path"] == "/app/main.py"
+        assert len(step_start_msgs) == 2
+        assert len(step_finish_msgs) == 2
+        assert len(file_diff_msgs) == 1
+        assert json.loads(step_start_msgs[0].text)["step_number"] == 1
+        assert json.loads(step_finish_msgs[0].text)["reason"] == "tool_use"
+        assert json.loads(file_diff_msgs[0].text)["path"] == "/app/main.py"
 
 
 # ── Title Generation Tests ───────────────────────────────────────────────
@@ -710,7 +697,6 @@ class TestChatNewEventTypes:
 def chat_app_with_title(db_session: AsyncSession):
     """Chat app fixture with a mocked TitleGenerator on services."""
     services = _make_mock_services()
-    # Add a mock title generator
     title_gen = AsyncMock()
     title_gen.generate = AsyncMock(return_value="Test Conversation Title")
     services.title_generator = title_gen
@@ -757,14 +743,12 @@ class TestTitleGeneration:
         assert resp.status_code == 200
         events = parse_sse_events(resp.text)
 
-        # Should contain a title update event
         title_events = [
             e for e in events if isinstance(e, dict) and e.get("type") == "data-title-update"
         ]
         assert len(title_events) == 1
         assert title_events[0]["data"]["title"] == "Test Conversation Title"
 
-        # Title update should come before finish
         title_idx = events.index(title_events[0])
         finish_events = [e for e in events if isinstance(e, dict) and e.get("type") == "finish"]
         assert len(finish_events) == 1
@@ -778,7 +762,6 @@ class TestTitleGeneration:
         app, title_gen = chat_app_with_title
         mock_run.side_effect = _mock_run_agent_simple
 
-        # Create a conversation WITH a title already
         user = await user_factory(email="notitle@example.com")
         conv_repo = ConversationRepository(db_session)
         conv = await conv_repo.create(owner_id=user.id, source=ConversationSource.WEB)
@@ -796,7 +779,6 @@ class TestTitleGeneration:
         assert resp.status_code == 200
         events = parse_sse_events(resp.text)
 
-        # No title update event
         title_events = [
             e for e in events if isinstance(e, dict) and e.get("type") == "data-title-update"
         ]
@@ -822,7 +804,6 @@ class TestTitleGeneration:
         assert resp.status_code == 200
         events = parse_sse_events(resp.text)
 
-        # Stream should complete normally — no title event, but finish + [DONE] present
         title_events = [
             e for e in events if isinstance(e, dict) and e.get("type") == "data-title-update"
         ]
