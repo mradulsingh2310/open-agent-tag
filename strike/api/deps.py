@@ -25,30 +25,58 @@ async def get_current_user(
     request: Request,
     session: AsyncSession = Depends(get_session),
 ) -> User:
-    """Authenticate the current user via X-User-Email header.
+    """Resolve the authenticated user from JWT claims.
 
-    Auto-creates the user on first request (display_name stays NULL).
-    Uses the same session as the endpoint — flush() only, no commit.
-    The auto-commit in get_session handles persistence.
+    JWT claims are set on ``request.state.jwt_claims`` by JWTAuthMiddleware
+    before the route handler runs.
+
+    Flow:
+    1. Read verified claims from request.state
+    2. Look up user by ``jumpcloud_sub`` (stable across email changes)
+    3. Not found → auto-create user from claims (JIT provisioning);
+       also links to an existing Slack user if email matches
+    4. Found → optionally sync ``display_name`` if it changed in JumpCloud
+    5. Attach ``groups`` to request.state for downstream authorization
+    6. Return User ORM object
     """
-    email = request.headers.get("X-User-Email")
-    if not email:
-        raise HTTPException(
-            status_code=401,
-            detail="X-User-Email header is required",
-        )
+    claims = getattr(request.state, "jwt_claims", None)
+    if not claims:
+        raise HTTPException(status_code=401, detail="Not authenticated")
 
-    email = email.strip().lower()
-    if not email:
-        raise HTTPException(
-            status_code=401,
-            detail="X-User-Email header must not be empty",
-        )
+    sub: str = claims.get("sub", "")
+    if not sub:
+        raise HTTPException(status_code=401, detail="Token missing 'sub' claim")
+
+    email: str = claims.get("email", "").strip().lower()
+    display_name: str | None = claims.get("name") or claims.get("preferred_username")
 
     user_repo = UserRepository(session)
-    user, created = await user_repo.create_or_get_by_email(email)
 
-    if created:
-        log.info("api.user.auto_created", email=email, user_id=user.id)
+    # Primary lookup: stable JumpCloud subject identifier
+    user = await user_repo.get_by_jumpcloud_sub(sub)
+
+    if user is None:
+        # JIT provisioning — create from JWT claims.
+        # create_or_get_by_email also links with an existing Slack user if the
+        # email already exists in the DB.
+        user, created = await user_repo.create_or_get_by_email(
+            email=email,
+            display_name=display_name,
+            jumpcloud_sub=sub,
+        )
+        if not created and user.jumpcloud_sub is None:
+            # Existing user (came in via Slack) — link jumpcloud_sub now
+            user = await user_repo.link_jumpcloud_sub(user.id, sub)
+            log.info("api.user.jumpcloud_linked", user_id=user.id, email=email)
+        elif created:
+            log.info("api.user.jit_created", user_id=user.id, email=email)
+    else:
+        # Sync display_name if it changed in JumpCloud
+        if display_name and user.display_name != display_name:
+            user.display_name = display_name
+            await session.flush()
+
+    # Store groups on request.state for group-based authorization (coding features)
+    request.state.user_groups = claims.get("groups", [])
 
     return user
