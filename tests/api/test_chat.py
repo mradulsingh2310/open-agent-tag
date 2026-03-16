@@ -530,21 +530,34 @@ class TestChatValidation:
 
 
 async def _mock_run_agent_with_steps(**kwargs) -> AsyncGenerator[RunnerEvent, None]:
-    """Mock with step boundaries, agent status, and file diff."""
+    """Mock with step boundaries, agent status, and file diff.
+
+    Emits tool events via current_tool_emitter (as real SDK hooks do)
+    so that tool SSE events reach the hook_sse_queue.
+    """
+    from strike.common.sse_emitter import current_tool_emitter
+
     yield StepStart(step_number=1, snapshot="abc123def456")
     yield TextDelta(text="Let me edit that file.")
-    yield ToolStart(
+
+    tool_start = ToolStart(
         call_id="call_edit",
         tool_name="Edit",
         tool_input={"file_path": "/app/main.py", "old_string": "x = 1", "new_string": "x = 2"},
     )
-    yield ToolEnd(
+    emitter = current_tool_emitter.get()
+    await emitter(tool_start)
+    yield tool_start
+
+    tool_end = ToolEnd(
         call_id="call_edit",
         tool_name="Edit",
         tool_input={"file_path": "/app/main.py", "old_string": "x = 1", "new_string": "x = 2"},
         output="File edited successfully",
         is_error=False,
     )
+    await emitter(tool_end)
+    yield tool_end
     yield StepFinish(
         step_number=1,
         reason="tool_use",

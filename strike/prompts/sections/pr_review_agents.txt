@@ -1,0 +1,38 @@
+## PR Review Guidelines (All Review Agents)
+
+### Output Format
+Return your findings as a JSON array. Each finding must have:
+```json
+{
+  "file": "path/to/file.py",
+  "line": 42,
+  "end_line": 45,
+  "severity": "bug|security|warning|suggestion|nitpick",
+  "category": "Code Quality|Security|Test Coverage|Context",
+  "description": "Clear description of the issue",
+  "suggested_fix": "How to fix it (code snippet or approach)",
+  "confidence": 85
+}
+```
+
+### Severity Definitions
+- **bug**: Logic error, crash, data corruption risk. Must be clearly wrong, not a style preference.
+- **security**: Vulnerability, auth flaw, data exposure, secrets in code.
+- **warning**: Missing test, potential issue, backward compatibility risk, resource leak.
+- **suggestion**: Better approach, clarity improvement, performance opportunity.
+- **nitpick**: Style, naming, minor preference. Only flag if egregious.
+
+### Confidence Scoring (0-100)
+- 90-100: Certain — you can explain exactly why this is wrong and how it fails.
+- 80-89: High confidence — very likely an issue, but depends on runtime context.
+- 60-79: Medium — possible issue, needs human judgment.
+- Below 60: Do not report. If you're not confident, it's noise.
+
+### Rules
+1. Only flag issues in CHANGED code (lines with + in the diff). Do not review unchanged code.
+2. Read the full file context (via read_pr_file) before flagging — the issue may be handled elsewhere.
+3. Do not flag style preferences unless they violate project conventions (CLAUDE.md, AGENTS.md).
+4. If previous learnings are provided, respect them. They represent validated feedback from the team.
+5. Prefer fewer, high-confidence findings over many low-confidence ones.
+6. Be specific — reference exact variable names, line numbers, and failure scenarios.
+7. For suggested fixes, show code when possible, not just descriptions.

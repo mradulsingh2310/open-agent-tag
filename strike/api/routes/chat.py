@@ -222,6 +222,18 @@ async def chat(
                         if isinstance(event, Result):
                             await persister.finalize(event)
 
+                            # Flush remaining hook SSE before emitting finish/[DONE]
+                            hook_task.cancel()
+                            await asyncio.gather(hook_task, return_exceptions=True)
+                            while not merge_queue.empty():
+                                leftover = merge_queue.get_nowait()
+                                if leftover is None:
+                                    agent_done = True
+                                else:
+                                    ltag, lpayload = leftover
+                                    if ltag == "hook_sse":
+                                        yield lpayload
+
                             # Generate title before emitting finish/[DONE]
                             if needs_title and accumulated_text:
                                 try:
@@ -255,8 +267,10 @@ async def chat(
                             yield line
 
             finally:
-                hook_task.cancel()
-                agent_task.cancel()
+                if not hook_task.done():
+                    hook_task.cancel()
+                if not agent_task.done():
+                    agent_task.cancel()
                 await asyncio.gather(hook_task, agent_task, return_exceptions=True)
 
         except Exception:

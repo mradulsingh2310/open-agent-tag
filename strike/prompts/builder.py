@@ -38,7 +38,9 @@ def build_system_prompt(config: Settings, *, is_web: bool = False) -> str:
         orchestrator_prompt.format(company_name=config.company_name, repo_lines=repo_lines),
     ]
 
-    if not is_web:
+    if is_web:
+        sections.append(_read("web_formatting.txt"))
+    else:
         sections.append(_read("slack_formatting.txt"))
 
     sections.extend([

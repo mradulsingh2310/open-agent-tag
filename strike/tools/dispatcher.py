@@ -217,6 +217,56 @@ class ToolDispatcher:
             path=inp["path"],
         )
 
+    async def _handle_get_pr_files_list(self, inp: dict) -> str:
+        if not self._github:
+            return "PR tools not available — GITHUB_TOKEN is not configured."
+        import json
+
+        files = await self._github.get_pr_files_list(
+            repo=inp["repo"],
+            pr_number=inp["pr_number"],
+        )
+        if not files:
+            return f"No files found in PR #{inp['pr_number']}."
+        summary = []
+        for f in files:
+            summary.append({
+                "filename": f["filename"],
+                "status": f.get("status", "unknown"),
+                "additions": f.get("additions", 0),
+                "deletions": f.get("deletions", 0),
+            })
+        return json.dumps(summary, indent=2)
+
+    async def _handle_post_pr_review(self, inp: dict) -> str:
+        if not self._github:
+            return "PR tools not available — GITHUB_TOKEN is not configured."
+        return await self._github.post_review(
+            repo=inp["repo"],
+            pr_number=inp["pr_number"],
+            body=inp["body"],
+            event=inp["event"],
+            comments=inp["comments"],
+        )
+
+    async def _handle_get_pr_review_comments(self, inp: dict) -> str:
+        if not self._github:
+            return "PR tools not available — GITHUB_TOKEN is not configured."
+        return await self._github.get_review_comments(
+            repo=inp["repo"],
+            pr_number=inp["pr_number"],
+        )
+
+    async def _handle_reply_to_pr_comment(self, inp: dict) -> str:
+        if not self._github:
+            return "PR tools not available — GITHUB_TOKEN is not configured."
+        return await self._github.reply_to_review_comment(
+            repo=inp["repo"],
+            pr_number=inp["pr_number"],
+            comment_id=inp["comment_id"],
+            body=inp["body"],
+        )
+
     # ── Slack context tools ──────────────────────────────────────────
 
     _SLACK_UNAVAILABLE = "Slack context tools not available — SLACK_USER_TOKEN not configured."

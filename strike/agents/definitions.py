@@ -449,6 +449,12 @@ LUCID_EXPLORER = AgentDefinition(
 )
 
 # ---------------------------------------------------------------------------
+# PR Review agents (imported from dedicated module)
+# ---------------------------------------------------------------------------
+
+from strike.agents.review_definitions import ALL_REVIEW_AGENTS
+
+# ---------------------------------------------------------------------------
 # Registry — all sub-agents available to the orchestrator
 # ---------------------------------------------------------------------------
 
@@ -463,4 +469,5 @@ ALL_SUB_AGENTS: dict[str, AgentDefinition] = {
     "planning-agent": PLANNING_AGENT,
     "observability-agent": OBSERVABILITY_AGENT,
     "lucid-explorer": LUCID_EXPLORER,
+    **ALL_REVIEW_AGENTS,
 }

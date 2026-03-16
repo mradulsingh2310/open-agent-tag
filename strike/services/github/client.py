@@ -90,6 +90,22 @@ class GitHubClientBase:
             log.error("GitHub API %s returned %d: %s", path, resp.status, body[:300])
             return resp.status, body, headers
 
+    @retry()
+    async def _api_post(self, path: str, json_body: dict | list | None = None) -> tuple[int, Any, dict[str, str]]:
+        """POST to GitHub API, returning (status, json_body, headers)."""
+        session = await self._get_session()
+        url = f"https://api.github.com{path}"
+        async with session.post(url, json=json_body) as resp:
+            headers = dict(resp.headers)
+            if resp.status == 429:
+                retry_after = float(resp.headers.get("Retry-After", 5))
+                raise RateLimitError(f"GitHub 429 on {path}", retry_after=retry_after)
+            if resp.status in (200, 201):
+                return resp.status, await resp.json(), headers
+            body = await resp.text()
+            log.error("GitHub API POST %s returned %d: %s", path, resp.status, body[:300])
+            return resp.status, body, headers
+
     def _format_error(self, status: int, body: Any, headers: dict[str, str]) -> str:
         if status == 401:
             return "GitHub authentication failed. Check that GITHUB_TOKEN is valid."
