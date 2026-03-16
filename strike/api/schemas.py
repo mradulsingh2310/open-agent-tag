@@ -214,6 +214,8 @@ class ChatRequest(BaseModel):
     # ── Shared fields ─────────────────────────────────────────────────
     model: str | None = None  # Equivalent to Slack --model
     plan_mode: bool = False  # Equivalent to Slack --plan
+    thinking: bool | None = None  # Enable extended thinking
+    thinking_budget: str | None = None  # "low" | "medium" | "high"
 
     def resolve_message_text(self) -> str:
         """Extract the user message text from either format.

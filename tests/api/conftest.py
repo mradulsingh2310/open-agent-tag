@@ -50,12 +50,13 @@ class _InjectClaimsMiddleware(BaseHTTPMiddleware):
         sub = request.headers.get("X-Test-Sub")
         if sub and request.url.path.startswith("/api/v1/"):
             email = request.headers.get("X-Test-Email", f"{sub}@example.com")
-            name = request.headers.get("X-Test-Name", "Test User")
+            ext: dict = {"email": email}
+            name = request.headers.get("X-Test-Name")
+            if name:
+                ext["name"] = name
             request.state.jwt_claims = {
                 "sub": sub,
-                "email": email,
-                "name": name,
-                "groups": [],
+                "ext": ext,
             }
         return await call_next(request)
 
@@ -94,7 +95,7 @@ async def client(api_app) -> AsyncClient:
 def auth_headers(
     email: str = "testuser@example.com",
     sub: str | None = None,
-    name: str = "Test User",
+    name: str | None = None,
 ) -> dict[str, str]:
     """Helper to build test auth headers.
 
@@ -102,8 +103,10 @@ def auth_headers(
     which are picked up by _InjectClaimsMiddleware.
     """
     resolved_sub = sub or email.split("@")[0].replace(".", "-")
-    return {
+    headers = {
         "X-Test-Sub": resolved_sub,
         "X-Test-Email": email,
-        "X-Test-Name": name,
     }
+    if name is not None:
+        headers["X-Test-Name"] = name
+    return headers

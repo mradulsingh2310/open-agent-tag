@@ -23,11 +23,12 @@ def _read(name: str) -> str:
     return (_SECTIONS_DIR / name).read_text()
 
 
-def build_system_prompt(config: Settings) -> str:
+def build_system_prompt(config: Settings, *, is_web: bool = False) -> str:
     """Assemble the orchestrator system prompt.
 
     Args:
         config: Application settings (repos, company name, etc.).
+        is_web: If True, omit Slack-specific formatting instructions.
     """
     repo_lines = "\n".join(f"  - **{r.name}**: {r.description}" for r in config.repos)
 
@@ -35,12 +36,17 @@ def build_system_prompt(config: Settings) -> str:
 
     sections = [
         orchestrator_prompt.format(company_name=config.company_name, repo_lines=repo_lines),
-        _read("slack_formatting.txt"),
+    ]
+
+    if not is_web:
+        sections.append(_read("slack_formatting.txt"))
+
+    sections.extend([
         _read("queued_messages.txt"),
         _read("batching.txt"),
         _read("ask_user_question.txt"),
         build_tool_catalog(),
-    ]
+    ])
 
     return "\n\n".join(sections)
 

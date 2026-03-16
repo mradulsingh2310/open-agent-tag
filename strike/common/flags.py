@@ -31,6 +31,7 @@ class MessageFlags:
     repo: str | None = None
     branch: str | None = None
     pr_number: int | None = None
+    thinking_budget: str | None = None  # "low" | "medium" | "high"
     raw_query: str = ""
 
 

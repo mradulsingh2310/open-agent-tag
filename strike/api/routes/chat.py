@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import AsyncGenerator
 
 import structlog
@@ -9,12 +10,13 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from strike.agents.events import Error, Result, TextDelta, ToolEnd
+from strike.agents.events import Error, Result, TextDelta, ToolEnd, ToolStart
 from strike.agents.runner import derive_file_diff, run_agent
 from strike.api.deps import get_current_user, get_session_factory
 from strike.api.schemas import ChatRequest
 from strike.api.streaming import AISDKStreamFormatter, MessagePersister
 from strike.common.context import current_user_id
+from strike.common.sse_emitter import current_tool_emitter
 from strike.common.flags import MessageFlags
 from strike.db.engine import get_session
 from strike.db.models.enums import ConversationSource, ConversationStatus
@@ -84,8 +86,21 @@ async def chat(
     flags = MessageFlags(
         plan_mode=body.plan_mode,
         model=body.model,
+        thinking=body.thinking if body.thinking is not None else False,
+        thinking_budget=body.thinking_budget,
         raw_query=user_message,
     )
+
+    # Persist user's model preference for "last used" behavior
+    if body.model or body.thinking is not None:
+        if body.model:
+            user.preferred_model = body.model
+        if body.thinking is not None:
+            user.preferred_thinking_enabled = body.thinking
+        if body.thinking_budget:
+            user.preferred_thinking_budget = body.thinking_budget
+        session.add(user)
+        await session.commit()
 
     # ── Set user context for tool dispatch (memory, etc.) ────────────
     current_user_id.set(user.id)
@@ -107,15 +122,35 @@ async def chat(
         )
         accumulated_text = ""
 
-        try:
-            # Create user message (committed immediately)
-            await persister.create_user_message(user_message)
+        # ── ContextVar emitter: hooks push SSE lines here ──────────
+        hook_sse_queue: asyncio.Queue[str] = asyncio.Queue()
 
-            # Emit SSE start (include conversation_id for new conversations)
-            for line in formatter.format_start(conversation_id=conversation_id):
-                yield line
+        async def _web_tool_emitter(event):
+            """Hook callback: format event to SSE and push to queue."""
+            for line in formatter.format_event(event):
+                await hook_sse_queue.put(line)
 
-            # Run the agent and stream events
+        token = current_tool_emitter.set(_web_tool_emitter)
+
+        # ── Dual-generator merge infrastructure ────────────────────
+        merge_queue: asyncio.Queue[tuple[str, object] | None] = asyncio.Queue()
+
+        async def _hook_sse_pump():
+            """Pump hook SSE lines into merge queue."""
+            while True:
+                try:
+                    line = await asyncio.wait_for(hook_sse_queue.get(), timeout=0.05)
+                    await merge_queue.put(("hook_sse", line))
+                except asyncio.TimeoutError:
+                    continue
+                except asyncio.CancelledError:
+                    # Drain remaining items
+                    while not hook_sse_queue.empty():
+                        await merge_queue.put(("hook_sse", hook_sse_queue.get_nowait()))
+                    return
+
+        async def _agent_event_pump():
+            """Pump agent events into merge queue."""
             async for event in run_agent(
                 user_query=user_message,
                 flags=flags,
@@ -136,59 +171,93 @@ async def chat(
                 set_status=None,
                 is_web=True,
             ):
-                # Accumulate text for title generation
-                if needs_title and isinstance(event, TextDelta):
-                    accumulated_text += event.text
+                await merge_queue.put(("agent_event", event))
+            await merge_queue.put(None)  # sentinel: agent done
 
-                # Persist the event
-                if isinstance(event, Result):
-                    await persister.finalize(event)
+        try:
+            # Create user message (committed immediately)
+            await persister.create_user_message(user_message)
 
-                    # Generate title before emitting finish/[DONE]
-                    if needs_title and accumulated_text:
-                        try:
-                            title = await services.title_generator.generate(
-                                user_message=user_message,
-                                assistant_response=accumulated_text,
-                            )
-                            # Update title in DB
-                            async with session_factory() as title_session:
-                                title_repo = ConversationRepository(title_session)
-                                await title_repo.update_title(conversation_id, title)
-                                await title_session.commit()
+            # Emit SSE start (include conversation_id for new conversations)
+            for line in formatter.format_start(conversation_id=conversation_id):
+                yield line
 
-                            # Emit title SSE event before finish
-                            for line in formatter.format_title_update(title):
-                                yield line
+            # Launch both pumps
+            hook_task = asyncio.create_task(_hook_sse_pump())
+            agent_task = asyncio.create_task(_agent_event_pump())
 
-                            log.info(
-                                "chat.title_generated",
-                                conversation_id=conversation_id,
-                                title=title,
-                            )
-                        except Exception:
-                            log.exception(
-                                "chat.title_generation_failed",
-                                conversation_id=conversation_id,
-                            )
-                            # Title failure is non-fatal — continue to finish
+            agent_done = False
+            try:
+                while not agent_done:
+                    item = await merge_queue.get()
+                    if item is None:
+                        # Agent stream finished
+                        agent_done = True
+                        continue
 
-                elif isinstance(event, Error):
-                    await persister.handle_error(event)
-                else:
-                    await persister.handle_event(event)
+                    tag, payload = item
 
-                # Format and yield SSE lines
-                for line in formatter.format_event(event):
-                    yield line
+                    if tag == "hook_sse":
+                        # SSE line from hook — yield directly (already formatted)
+                        yield payload
+                    elif tag == "agent_event":
+                        event = payload
 
-                # Derive FileDiff from file-modifying ToolEnd events
-                if isinstance(event, ToolEnd):
-                    file_diff = derive_file_diff(event)
-                    if file_diff:
-                        await persister.handle_event(file_diff)
-                        for line in formatter.format_event(file_diff):
+                        # Accumulate text for title generation
+                        if needs_title and isinstance(event, TextDelta):
+                            accumulated_text += event.text
+
+                        # Tool events: persist to DB but skip SSE (hooks already emitted)
+                        if isinstance(event, (ToolStart, ToolEnd)):
+                            await persister.handle_event(event)
+                            if isinstance(event, ToolEnd):
+                                file_diff = derive_file_diff(event)
+                                if file_diff:
+                                    await persister.handle_event(file_diff)
+                                    for line in formatter.format_event(file_diff):
+                                        yield line
+                            continue
+
+                        # Persist the event
+                        if isinstance(event, Result):
+                            await persister.finalize(event)
+
+                            # Generate title before emitting finish/[DONE]
+                            if needs_title and accumulated_text:
+                                try:
+                                    title = await services.title_generator.generate(
+                                        user_message=user_message,
+                                        assistant_response=accumulated_text,
+                                    )
+                                    async with session_factory() as title_session:
+                                        title_repo = ConversationRepository(title_session)
+                                        await title_repo.update_title(conversation_id, title)
+                                        await title_session.commit()
+                                    for line in formatter.format_title_update(title):
+                                        yield line
+                                    log.info(
+                                        "chat.title_generated",
+                                        conversation_id=conversation_id,
+                                        title=title,
+                                    )
+                                except Exception:
+                                    log.exception(
+                                        "chat.title_generation_failed",
+                                        conversation_id=conversation_id,
+                                    )
+                        elif isinstance(event, Error):
+                            await persister.handle_error(event)
+                        else:
+                            await persister.handle_event(event)
+
+                        # Format and yield SSE lines for non-tool events
+                        for line in formatter.format_event(event):
                             yield line
+
+            finally:
+                hook_task.cancel()
+                agent_task.cancel()
+                await asyncio.gather(hook_task, agent_task, return_exceptions=True)
 
         except Exception:
             log.exception(
@@ -196,7 +265,6 @@ async def chat(
                 conversation_id=conversation_id,
                 user_id=user.id,
             )
-            # Try to persist what we have
             try:
                 await persister.handle_error(
                     Error(message="Internal server error during streaming")
@@ -204,10 +272,10 @@ async def chat(
             except Exception:
                 log.exception("chat.persist_error_failed")
 
-            # Send error SSE
             for line in formatter.format_event(Error(message="Internal server error")):
                 yield line
         finally:
+            current_tool_emitter.reset(token)
             await persister.close()
 
     return StreamingResponse(

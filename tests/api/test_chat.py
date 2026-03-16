@@ -79,8 +79,13 @@ class _FakeSessionFactory:
 @pytest_asyncio.fixture
 async def chat_app(db_session: AsyncSession):
     """Create a test FastAPI app for chat tests."""
+    from tests.api.conftest import _InjectClaimsMiddleware
+
     services = _make_mock_services()
     app = create_app(services)
+
+    # Inject claims middleware — runs before JWTAuthMiddleware (LIFO)
+    app.add_middleware(_InjectClaimsMiddleware)
 
     async def _override_get_session():
         yield db_session
@@ -105,7 +110,7 @@ async def chat_client(chat_app) -> AsyncClient:
 
 def auth_headers(email: str = "chatuser@example.com") -> dict[str, str]:
     sub = email.split("@")[0].replace(".", "-")
-    return {"X-Test-Sub": sub, "X-Test-Email": email, "X-Test-Name": "Chat User"}
+    return {"X-Test-Sub": sub, "X-Test-Email": email}
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────
@@ -143,20 +148,34 @@ async def _mock_run_agent_simple(**kwargs) -> AsyncGenerator[RunnerEvent, None]:
 
 
 async def _mock_run_agent_with_tools(**kwargs) -> AsyncGenerator[RunnerEvent, None]:
-    """Mock with tool calls."""
+    """Mock with tool calls.
+
+    Emits tool events via current_tool_emitter (as real SDK hooks do)
+    so that tool SSE events reach the hook_sse_queue.
+    """
+    from strike.common.sse_emitter import current_tool_emitter
+
     yield TextDelta(text="Let me check that.")
-    yield ToolStart(
+
+    tool_start = ToolStart(
         call_id="call_123",
         tool_name="Read",
         tool_input={"path": "/foo/bar.py"},
     )
-    yield ToolEnd(
+    emitter = current_tool_emitter.get()
+    await emitter(tool_start)
+    yield tool_start
+
+    tool_end = ToolEnd(
         call_id="call_123",
         tool_name="Read",
         tool_input={"path": "/foo/bar.py"},
         output="file contents here",
         is_error=False,
     )
+    await emitter(tool_end)
+    yield tool_end
+
     yield TextDelta(text="Here's what I found.")
     yield Result(
         sdk_session_id="sdk-test-456",
@@ -696,12 +715,15 @@ class TestChatNewEventTypes:
 @pytest.fixture
 def chat_app_with_title(db_session: AsyncSession):
     """Chat app fixture with a mocked TitleGenerator on services."""
+    from tests.api.conftest import _InjectClaimsMiddleware
+
     services = _make_mock_services()
     title_gen = AsyncMock()
     title_gen.generate = AsyncMock(return_value="Test Conversation Title")
     services.title_generator = title_gen
 
     app = create_app(services)
+    app.add_middleware(_InjectClaimsMiddleware)
 
     async def _override_get_session():
         yield db_session

@@ -208,7 +208,7 @@ class TestDeleteConversation:
         user_repo = UserRepository(db_session)
         participant, _ = await user_repo.create_or_get_by_email("del-participant@example.com")
         conv_repo = ConversationRepository(db_session)
-        await conv_repo.add_participant(conv_id, participant.id, AccessRole.PARTICIPANT)
+        await conv_repo.add_participant(int(conv_id), participant.id, AccessRole.PARTICIPANT)
         await db_session.flush()
 
         # Participant gets 403

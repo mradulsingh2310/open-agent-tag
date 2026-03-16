@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from enum import Enum
+
 # ── Default models ────────────────────────────────────────────────────
 DEFAULT_MODEL = "claude-haiku-4-5-20251001"
 DEFAULT_VISION_MODEL = "claude-sonnet-4-6"
@@ -42,6 +45,64 @@ def get_context_window_size(model: str) -> int:
 def is_anthropic_model(model: str) -> bool:
     """Check if a model is a native Anthropic model."""
     return model.startswith("claude-")
+
+
+class ThinkingBudget(str, Enum):
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+
+
+@dataclass
+class ModelInfo:
+    """Metadata for a single available model."""
+
+    id: str
+    name: str
+    provider: str
+    description: str
+    supports_thinking: bool = True
+    max_tokens: int = 200_000
+    is_default: bool = False
+
+
+AVAILABLE_MODELS: list[ModelInfo] = [
+    ModelInfo(
+        id="claude-sonnet-4-6",
+        name="Sonnet 4.6",
+        provider="Anthropic",
+        description="Most efficient for everyday tasks",
+        supports_thinking=True,
+        max_tokens=200_000,
+        is_default=True,
+    ),
+    ModelInfo(
+        id="claude-opus-4-6",
+        name="Opus 4.6",
+        provider="Anthropic",
+        description="Most powerful for complex tasks",
+        supports_thinking=True,
+        max_tokens=200_000,
+    ),
+    ModelInfo(
+        id="claude-haiku-4-5-20251001",
+        name="Haiku 4.5",
+        provider="Anthropic",
+        description="Fastest responses, great for simple tasks",
+        supports_thinking=True,
+        max_tokens=200_000,
+    ),
+    ModelInfo(
+        id="moonshotai/kimi-k2.5",
+        name="Kimi K2.5",
+        provider="Moonshot AI",
+        description="Open-source alternative via proxy",
+        supports_thinking=True,
+        max_tokens=131_072,
+    ),
+]
+
+DEFAULT_WEB_MODEL = "claude-sonnet-4-6"
 
 
 def build_model_env(model: str, proxy_port: int) -> dict[str, str]:

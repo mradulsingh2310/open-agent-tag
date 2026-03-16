@@ -58,7 +58,9 @@ async def list_messages(
     )
 
     has_more = len(messages) > limit
-    data = messages[:limit]
+    # After DESC+reverse, the extra row from n+1 is the oldest (first).
+    # Drop it to keep only the newest `limit` messages.
+    data = messages[-limit:] if has_more else messages
 
     next_cursor = None
     if has_more and data:

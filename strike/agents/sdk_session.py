@@ -119,6 +119,22 @@ class SDKSessionManager:
         self._lock = asyncio.Lock()
         self._store = session_store
 
+    @staticmethod
+    def _is_session_alive(session: SDKSession) -> bool:
+        """Check whether the SDK client's subprocess is still running."""
+        client = session.client
+        if client._query is None:
+            return False
+        transport = getattr(client._query, "_transport", None)
+        if transport is None:
+            return False
+        if not getattr(transport, "_ready", False):
+            return False
+        process = getattr(transport, "_process", None)
+        if process is None or process.returncode is not None:
+            return False
+        return True
+
     async def _resolve_resume_id(self, session_key: str, *, is_web: bool = False) -> str | None:
         """Look up the CLI session ID to resume, checking DB if available.
 
@@ -164,7 +180,12 @@ class SDKSessionManager:
         async with self._lock:
             if thread_ts in self._sessions:
                 session = self._sessions[thread_ts]
-                if flags.model and flags.model != session.model_override:
+                if not self._is_session_alive(session):
+                    log.warning("Cached session dead, evicting: %s", thread_ts)
+                    dead = self._sessions.pop(thread_ts)
+                    # Preserve sdk_session_id for resume on re-create
+                    old_session = dead
+                elif flags.model and flags.model != session.model_override:
                     # Atomically remove so no other coroutine can reference it
                     old_session = self._sessions.pop(thread_ts)
                 else:

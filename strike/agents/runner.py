@@ -27,6 +27,7 @@ from typing import Any, AsyncGenerator
 import structlog
 
 from claude_agent_sdk import ClaudeAgentOptions, CLIConnectionError, CLIJSONDecodeError
+from claude_agent_sdk._errors import ProcessError
 from claude_agent_sdk.types import (
     AssistantMessage,
     ResultMessage,
@@ -56,6 +57,8 @@ from strike.common.flags import MessageFlags
 from strike.common.formatting.hud import format_context_hud
 from strike.common.llm_settings import MODEL_ALIASES, build_model_env, get_context_window_size
 from strike.prompts.builder import build_system_prompt, get_plan_mode_prefix
+from strike.db.models.enums import MessageRole, MessageType
+from strike.db.repositories.message_repo import MessageRepository
 from strike.db.repositories.session_data_repo import PostgresSessionStore
 from strike.services.snapshot import SnapshotService
 from strike.services.worktree import WorktreeManager
@@ -70,6 +73,48 @@ _AGENT_BACKOFF_BASE = 2.0
 # ---------------------------------------------------------------------------
 # Pure helpers (no side effects, no Slack)
 # ---------------------------------------------------------------------------
+
+
+def _serialize_tool_output(tool_response: Any) -> str | None:
+    """Serialize tool output to a clean text string for the frontend.
+
+    Extracts readable text from Claude SDK content block format.
+    No truncation — the frontend handles display/collapse of long outputs.
+    """
+    if tool_response is None:
+        return None
+
+    if isinstance(tool_response, str):
+        return tool_response
+
+    # Content block list: [{"type": "text", "text": "..."}]
+    if isinstance(tool_response, list):
+        texts = [
+            block.get("text", "")
+            for block in tool_response
+            if isinstance(block, dict) and block.get("type") == "text"
+        ]
+        if texts:
+            return "\n".join(texts)
+
+    # Dict with content array: {"content": [{"type": "text", "text": "..."}]}
+    if isinstance(tool_response, dict):
+        content = tool_response.get("content")
+        if isinstance(content, list):
+            texts = [
+                block.get("text", "")
+                for block in content
+                if isinstance(block, dict) and block.get("type") == "text"
+            ]
+            if texts:
+                return "\n".join(texts)
+
+    # Fallback: JSON serialize (not Python repr)
+    import json
+    try:
+        return json.dumps(tool_response, default=str)
+    except (TypeError, ValueError):
+        return str(tool_response)
 
 
 def resolve_model(flags: MessageFlags, config: Settings) -> str:
@@ -97,6 +142,7 @@ def build_options(
     tool_end_queue: asyncio.Queue[ToolEnd] | None = None,
     cwd_override: str | None = None,
     thread_ts: str | None = None,
+    is_web: bool = False,
 ) -> ClaudeAgentOptions:
     """Build ClaudeAgentOptions for a new SDK session.
 
@@ -108,7 +154,7 @@ def build_options(
     from claude_agent_sdk.types import SandboxSettings
 
     model = resolve_model(flags, config)
-    system_prompt = build_system_prompt(config)
+    system_prompt = build_system_prompt(config, is_web=is_web)
 
     hooks = build_hooks(
         set_status=set_status,
@@ -119,8 +165,9 @@ def build_options(
         can_code=can_code,
     )
 
-    # Inject tool_end bridge hook into PostToolUse if queue provided
+    # Inject tool start/end bridge hooks if queue provided
     if tool_end_queue is not None:
+        _inject_tool_start_hook(hooks, tool_end_queue)
         _inject_tool_end_hook(hooks, tool_end_queue)
 
     # Resolve CWD
@@ -181,6 +228,13 @@ def build_options(
     model_env = build_model_env(model, config.proxy_port)
     env.update(model_env)
 
+    # Pass thinking configuration to the Claude agent
+    if flags.thinking:
+        env["CLAUDE_THINKING_ENABLED"] = "1"
+    if flags.thinking_budget:
+        budget_map = {"low": "low", "medium": "medium", "high": "high"}
+        env["CLAUDE_THINKING_BUDGET"] = budget_map.get(flags.thinking_budget, "medium")
+
     return ClaudeAgentOptions(
         mcp_servers={"strike": mcp_server},
         allowed_tools=allowed,
@@ -200,6 +254,57 @@ def build_options(
     )
 
 
+def _inject_tool_start_hook(
+    hooks: dict[str, list],
+    queue: asyncio.Queue[RunnerEvent],
+) -> None:
+    """Add a PreToolUse hook that creates ToolStart events and emits them via ContextVar.
+
+    This fires when a tool is about to execute — before the SDK runs it —
+    giving the SSE stream a real-time ToolStart event instead of waiting
+    for the next AssistantMessage boundary.
+    """
+    from claude_agent_sdk import HookMatcher
+    from claude_agent_sdk.types import HookInput, HookContext, HookJSONOutput
+    from strike.common.sse_emitter import current_tool_emitter
+
+    async def _tool_start_hook(
+        input_data: HookInput,
+        tool_use_id: str | None,
+        context: HookContext,
+    ) -> HookJSONOutput:
+        if not tool_use_id:
+            return {}
+
+        tool_name = input_data.get("tool_name", "")
+        tool_input = input_data.get("tool_input", {})
+
+        from strike.common.context import current_subagent
+
+        subagent = current_subagent.get(None) or ""
+
+        event = ToolStart(
+            call_id=tool_use_id,
+            tool_name=tool_name,
+            tool_input=tool_input,
+            subagent_name=subagent,
+        )
+
+        # Emit SSE immediately via ContextVar callback (web only)
+        emitter = current_tool_emitter.get()
+        await emitter(event)
+
+        # Also enqueue for the generator (DB persistence + FileDiff derivation)
+        queue.put_nowait(event)
+        return {}
+
+    if "PreToolUse" in hooks:
+        existing_matcher = hooks["PreToolUse"][0]
+        existing_matcher.hooks.append(_tool_start_hook)
+    else:
+        hooks["PreToolUse"] = [HookMatcher(hooks=[_tool_start_hook])]
+
+
 def _inject_tool_end_hook(
     hooks: dict[str, list],
     queue: asyncio.Queue[RunnerEvent],
@@ -207,10 +312,12 @@ def _inject_tool_end_hook(
     """Add a PostToolUse hook that puts ToolEnd events into the queue.
 
     This bridges the SDK hook system into the async-generator event stream.
+    Also emits SSE immediately via ContextVar callback for real-time streaming.
     """
     from claude_agent_sdk import HookMatcher
     from claude_agent_sdk.types import HookInput, HookContext, HookJSONOutput
     from strike.agents.sdk_hooks import _unwrap_call_tool, format_tool_status
+    from strike.common.sse_emitter import current_tool_emitter
 
     async def _tool_end_hook(
         input_data: HookInput,
@@ -240,10 +347,15 @@ def _inject_tool_end_hook(
             call_id=tool_use_id,
             tool_name=tool_name,
             tool_input=tool_input,
-            output=str(tool_response)[:500] if tool_response is not None else None,
+            output=_serialize_tool_output(tool_response),
             is_error=is_error,
             subagent_name=subagent,
         )
+
+        # Emit SSE immediately via ContextVar callback (web only)
+        emitter = current_tool_emitter.get()
+        await emitter(event)
+
         queue.put_nowait(event)
         return {}
 
@@ -282,6 +394,37 @@ def _inject_subagent_stop_hook(
         hooks["SubagentStop"][0].hooks.append(_subagent_stop_hook)
     else:
         hooks["SubagentStop"] = [HookMatcher(hooks=[_subagent_stop_hook])]
+
+
+# ---------------------------------------------------------------------------
+# Conversation history fallback for fresh sessions
+# ---------------------------------------------------------------------------
+
+
+async def _load_conversation_context(
+    session_factory,
+    conversation_id: int,
+    limit: int = 20,
+) -> str:
+    """Load recent TEXT messages from DB and format as conversation context.
+
+    Used when a session cannot be resumed (stale sdk_session_id) so the
+    agent still has prior conversation history.
+    """
+    async with session_factory() as db_session:
+        repo = MessageRepository(db_session)
+        messages = await repo.get_conversation_history(conversation_id, limit=limit)
+
+    # Filter to text-only messages
+    text_msgs = [m for m in messages if m.type == MessageType.TEXT and m.text]
+    if not text_msgs:
+        return ""
+
+    parts: list[str] = []
+    for msg in text_msgs:
+        role = "User" if msg.role == MessageRole.USER else "Assistant"
+        parts.append(f"{role}: {msg.text}")
+    return "\n\n".join(parts)
 
 
 # ---------------------------------------------------------------------------
@@ -423,11 +566,12 @@ async def run_agent(
             delay = _AGENT_BACKOFF_BASE**attempt
             await asyncio.sleep(delay)
 
-        except CLIConnectionError:
+        except (CLIConnectionError, ProcessError) as exc:
             log.warning(
                 "run_agent.dead_subprocess",
                 session_id=session_id,
                 attempt=attempt,
+                error_type=type(exc).__name__,
             )
             await sdk_manager.evict_dead(session_id)
 
@@ -446,6 +590,7 @@ async def run_agent(
                 session_id=session_id,
                 attempt=attempt,
             )
+            await sdk_manager.evict_dead(session_id)
             if attempt == _AGENT_MAX_RETRIES:
                 yield Error(
                     message="Sorry, I hit an error while processing your request. Please try again.",
@@ -498,6 +643,7 @@ async def _run_single_attempt(
             set_status=set_status,
             tool_end_queue=hook_event_queue,
             thread_ts=session_id,
+            is_web=is_web,
         )
 
     if is_proceed and worktree_root and worktree_manager:
@@ -543,6 +689,7 @@ async def _run_single_attempt(
                 set_status=set_status,
                 tool_end_queue=tool_end_queue,
                 thread_ts=session_id,
+                is_web=is_web,
             )
 
         session = await sdk_manager.create_fresh_session(
@@ -592,6 +739,27 @@ async def _run_single_attempt(
     query_to_send = user_query
     if flags.plan_mode and session.plan_mode:
         query_to_send = get_plan_mode_prefix() + "\n\n" + user_query
+
+    # ----- History fallback for fresh web sessions -----
+    if (
+        is_web
+        and not session.sdk_session_id
+        and conversation_id
+        and session_store
+    ):
+        history = await _load_conversation_context(
+            session_store._session_factory, conversation_id
+        )
+        if history:
+            query_to_send = (
+                f"<conversation_history>\n{history}\n</conversation_history>"
+                f"\n\n{query_to_send}"
+            )
+            log.info(
+                "run_agent.history_fallback",
+                session_id=session_id,
+                history_len=len(history),
+            )
 
     await session.client.query(query_to_send)
 
@@ -782,13 +950,8 @@ async def _iter_response(
                             agent_type=agent_type,
                             task_description=block.input.get("description", ""),
                         )
-                    else:
-                        yield ToolStart(
-                            call_id=block.id,
-                            tool_name=block.name,
-                            tool_input=block.input,
-                            subagent_name=subagent_name,
-                        )
+                    # ToolStart is now emitted by PreToolUse hook (real-time),
+                    # not here at AssistantMessage boundary
 
             if text_parts:
                 yield TextDelta(

@@ -5,6 +5,7 @@ from fastapi import APIRouter
 from strike.api.routes.chat import router as chat_router
 from strike.api.routes.conversations import router as conversations_router
 from strike.api.routes.messages import router as messages_router
+from strike.api.routes.models import router as models_router
 from strike.api.routes.users import router as users_router
 
 router = APIRouter()
@@ -12,3 +13,4 @@ router.include_router(chat_router, tags=["chat"])
 router.include_router(users_router, prefix="/users", tags=["users"])
 router.include_router(conversations_router, prefix="/conversations", tags=["conversations"])
 router.include_router(messages_router, prefix="/conversations", tags=["messages"])
+router.include_router(models_router, tags=["models"])

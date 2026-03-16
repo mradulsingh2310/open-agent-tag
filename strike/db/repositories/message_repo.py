@@ -68,14 +68,23 @@ class MessageRepository:
         limit: int = 50,
         before_sequence: int | None = None,
     ) -> list[Message]:
-        """Return messages, cursor-paginated by sequence."""
+        """Return messages, cursor-paginated by sequence.
+
+        Fetches the *latest* `limit` messages (ordered DESC) then returns
+        them in ascending order so the UI renders oldest→newest.
+        When `before_sequence` is provided, fetches the latest messages
+        *before* that sequence number (for scrolling up / loading older).
+        """
         stmt = select(Message).where(Message.conversation_id == conversation_id)
         if before_sequence is not None:
             stmt = stmt.where(Message.sequence < before_sequence)
-        stmt = stmt.order_by(Message.sequence.asc()).limit(limit)
+        # DESC to grab the most recent slice, then reverse for ASC display
+        stmt = stmt.order_by(Message.sequence.desc()).limit(limit)
 
         result = await self.session.execute(stmt)
-        return list(result.scalars().all())
+        rows = list(result.scalars().all())
+        rows.reverse()
+        return rows
 
     async def get_next_sequence(self, conversation_id: int) -> int:
         """Return ``MAX(sequence) + 1``, or ``1`` if no messages exist."""
