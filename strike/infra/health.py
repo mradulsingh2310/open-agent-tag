@@ -162,6 +162,12 @@ async def start_health_server(
     release_notes_generator=None,
     github_client=None,
     config=None,
+    bot_username: str = "",
+    review_session_manager=None,
+    worktree_manager=None,
+    git_ops=None,
+    mcp_server=None,
+    repo_manager=None,
 ) -> web.AppRunner:
     app = web.Application()
     app.router.add_get("/strike/health", _health)
@@ -172,6 +178,12 @@ async def start_health_server(
     app["release_notes_generator"] = release_notes_generator
     app["github_client"] = github_client
     app["config"] = config
+    app["bot_username"] = bot_username
+    app["review_session_manager"] = review_session_manager
+    app["worktree_manager"] = worktree_manager
+    app["git_ops"] = git_ops
+    app["mcp_server"] = mcp_server
+    app["repo_manager"] = repo_manager
 
     runner = web.AppRunner(app)
     await runner.setup()
