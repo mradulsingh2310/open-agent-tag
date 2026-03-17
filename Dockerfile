@@ -41,8 +41,8 @@ RUN curl -fsSL https://packages.adoptium.net/artifactory/api/gpg/key/public \
     && apt-get update && apt-get install -y --no-install-recommends temurin-21-jdk \
     && rm -rf /var/lib/apt/lists/*
 
-# ── Maven 3.9.12 ────────────────────────────────────────────────
-ARG MAVEN_VERSION=3.9.12
+# ── Maven 3.9.14 ────────────────────────────────────────────────
+ARG MAVEN_VERSION=3.9.14
 RUN curl -fsSL "https://dlcdn.apache.org/maven/maven-3/${MAVEN_VERSION}/binaries/apache-maven-${MAVEN_VERSION}-bin.tar.gz" \
         | tar -xz -C /opt \
     && ln -s "/opt/apache-maven-${MAVEN_VERSION}/bin/mvn" /usr/local/bin/mvn
