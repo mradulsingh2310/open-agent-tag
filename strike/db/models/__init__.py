@@ -1,5 +1,6 @@
 """Barrel imports for all database models."""
 
+from strike.db.models.active_branch import ConversationActiveBranch
 from strike.db.models.base import Base, SnowflakeIDMixin, TimestampMixin
 from strike.db.models.conversation import Conversation
 from strike.db.models.conversation_access import ConversationAccess
@@ -12,6 +13,7 @@ from strike.db.models.enums import (
 )
 from strike.db.models.memory import Memory
 from strike.db.models.message import Message
+from strike.db.models.message_branch import MessageBranch
 from strike.db.models.session_data import SessionData
 from strike.db.models.user import User
 
@@ -23,6 +25,8 @@ __all__ = [
     "Conversation",
     "ConversationAccess",
     "Message",
+    "MessageBranch",
+    "ConversationActiveBranch",
     "SessionData",
     "Memory",
     "ConversationSource",
