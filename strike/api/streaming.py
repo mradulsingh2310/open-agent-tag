@@ -303,8 +303,10 @@ class MessagePersister:
             self._next_sequence += 1
         return self._next_sequence
 
-    async def create_user_message(self, text: str) -> int:
-        """Create the user message row. Commits immediately."""
+    async def create_user_message(
+        self, text: str, file_parts: list[dict] | None = None
+    ) -> int:
+        """Create the user message row + optional file part rows. Commits immediately."""
         session, repo = await self._ensure_session()
         seq = await self._get_next_seq()
 
@@ -316,6 +318,17 @@ class MessagePersister:
             user_id=self._user_id,
             text=text,
         )
+        if file_parts:
+            for fp in file_parts:
+                seq = await self._get_next_seq()
+                await repo.create_message(
+                    conversation_id=self._conversation_id,
+                    role=MessageRole.USER,
+                    sequence=seq,
+                    msg_type=MessageType.FILE,
+                    user_id=self._user_id,
+                    text=json.dumps(fp),
+                )
         await session.commit()
         return msg.id
 

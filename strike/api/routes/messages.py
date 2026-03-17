@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,9 +14,11 @@ from strike.api.schemas import (
     PaginatedResponse,
 )
 from strike.db.engine import get_session
+from strike.db.models.enums import MessageType
 from strike.db.models.user import User
 from strike.db.repositories.conversation_repo import ConversationRepository
 from strike.db.repositories.message_repo import MessageRepository
+from strike.lib.uploadcare import generate_signed_url
 
 log = structlog.get_logger("strike.api.routes.messages")
 
@@ -66,8 +70,19 @@ async def list_messages(
     if has_more and data:
         next_cursor = str(data[0].sequence)
 
-    return PaginatedResponse(
-        data=[
+    response_data = []
+    for m in data:
+        text = m.text
+        # Inject signed URLs for file messages
+        if m.type == MessageType.FILE and text:
+            try:
+                file_data = json.loads(text)
+                if file_data.get("uploadcare_uuid"):
+                    file_data["url"] = generate_signed_url(file_data["uploadcare_uuid"])
+                    text = json.dumps(file_data)
+            except (json.JSONDecodeError, RuntimeError):
+                pass  # If signing fails, serve without URL
+        response_data.append(
             MessageResponse(
                 id=m.id,
                 conversation_id=m.conversation_id,
@@ -75,14 +90,16 @@ async def list_messages(
                 sequence=m.sequence,
                 role=m.role,
                 type=m.type,
-                text=m.text,
+                text=text,
                 call_id=m.call_id,
                 metadata_=m.metadata_,
                 created_at=m.created_at,
                 updated_at=m.updated_at,
             )
-            for m in data
-        ],
+        )
+
+    return PaginatedResponse(
+        data=response_data,
         next_cursor=next_cursor,
         has_more=has_more,
     )

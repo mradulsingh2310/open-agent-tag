@@ -50,6 +50,7 @@ async def chat(
     except ValueError:
         raise HTTPException(status_code=422, detail="No message text found in request")
 
+    file_parts = body.resolve_file_parts()
     resolved_conv_id = body.resolve_conversation_id()
 
     # ── Resolve or create conversation ────────────────────────────────
@@ -175,8 +176,10 @@ async def chat(
             await merge_queue.put(None)  # sentinel: agent done
 
         try:
-            # Create user message (committed immediately)
-            await persister.create_user_message(user_message)
+            # Create user message + file parts (committed immediately)
+            await persister.create_user_message(
+                user_message, file_parts=file_parts or None
+            )
 
             # Emit SSE start (include conversation_id for new conversations)
             for line in formatter.format_start(conversation_id=conversation_id):

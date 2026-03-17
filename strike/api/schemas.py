@@ -180,7 +180,11 @@ class UIMessagePart(BaseModel):
 
     type: str
     text: str | None = None
-    # Additional fields vary by part type — ignored for now
+    # File part fields (present when type="file")
+    mediaType: str | None = None
+    filename: str | None = None
+    uploadcareUuid: str | None = None  # camelCase from JS
+    size: int | None = None
 
 
 class UIMessage(BaseModel):
@@ -247,6 +251,24 @@ class ChatRequest(BaseModel):
                 return last.content
 
         raise ValueError("No message text found in request")
+
+    def resolve_file_parts(self) -> list[dict]:
+        """Extract file parts from the last user message."""
+        if not self.messages:
+            return []
+        for msg in reversed(self.messages):
+            if msg.role == "user":
+                return [
+                    {
+                        "filename": p.filename,
+                        "mime": p.mediaType,
+                        "uploadcare_uuid": p.uploadcareUuid,
+                        "size": p.size,
+                    }
+                    for p in msg.parts
+                    if p.type == "file" and p.uploadcareUuid
+                ]
+        return []
 
     def resolve_conversation_id(self) -> int | None:
         """Resolve conversation ID from either format."""

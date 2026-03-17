@@ -46,6 +46,11 @@ class StrikeSettings(BaseSettings):
     database_max_overflow: int = 10
     database_schema: str = "strike_schema"
 
+    # Lakebase (Databricks Postgres) — set lakebase_enabled=true to use OAuth token auth
+    lakebase_enabled: bool = False
+    lakebase_endpoint: str = ""  # e.g. projects/strike-dev/branches/production/endpoints/primary
+    databricks_host: str = ""  # e.g. https://dbc-4150879c-a740.cloud.databricks.com
+
     # Snowflake ID
     snowflake_instance_id: int = 1
 

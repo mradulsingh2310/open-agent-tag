@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,10 +20,11 @@ from strike.api.schemas import (
     encode_cursor,
 )
 from strike.db.engine import get_session
-from strike.db.models.enums import AccessRole
+from strike.db.models.enums import AccessRole, MessageType
 from strike.db.models.user import User
 from strike.db.repositories.conversation_repo import ConversationRepository
 from strike.db.repositories.message_repo import MessageRepository
+from strike.lib.uploadcare import generate_signed_url
 
 log = structlog.get_logger("strike.api.routes.conversations")
 
@@ -29,6 +32,20 @@ router = APIRouter()
 
 _DEFAULT_PAGE_SIZE = 50
 _DETAIL_MESSAGE_LIMIT = 50
+
+
+def _inject_file_url(msg) -> str | None:
+    """For FILE-type messages, inject a signed Uploadcare CDN URL into the JSON text."""
+    if msg.type != MessageType.FILE or not msg.text:
+        return msg.text
+    try:
+        file_data = json.loads(msg.text)
+        if file_data.get("uploadcare_uuid"):
+            file_data["url"] = generate_signed_url(file_data["uploadcare_uuid"])
+            return json.dumps(file_data)
+    except (json.JSONDecodeError, RuntimeError):
+        pass
+    return msg.text
 
 
 @router.get("", response_model=PaginatedResponse[ConversationListItem])
@@ -156,7 +173,7 @@ async def get_conversation(
                 sequence=m.sequence,
                 role=m.role,
                 type=m.type,
-                text=m.text,
+                text=_inject_file_url(m),
                 call_id=m.call_id,
                 metadata_=m.metadata_,
                 created_at=m.created_at,
