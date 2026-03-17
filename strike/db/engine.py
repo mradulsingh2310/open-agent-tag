@@ -6,6 +6,7 @@ import logging
 import ssl
 from collections.abc import AsyncIterator
 
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
     async_sessionmaker,
@@ -22,30 +23,7 @@ _connect_args: dict = {
 }
 
 if strike_settings.lakebase_enabled:
-    import asyncpg as _asyncpg
-
-    from strike.db.lakebase import LakebaseTokenProvider
-
     _connect_args["ssl"] = ssl.create_default_context()
-
-    _token_provider = LakebaseTokenProvider(
-        databricks_host=strike_settings.databricks_host,
-        endpoint=strike_settings.lakebase_endpoint,
-    )
-
-    async def _connect_with_token(*args, **kwargs):
-        """Wrap asyncpg.connect() to inject a fresh OAuth token."""
-        token = _token_provider.get_token()
-        kwargs["password"] = token
-        log.info(
-            "Injecting Lakebase token (len=%d, prefix=%s…) for user=%s",
-            len(token),
-            token[:8],
-            kwargs.get("user", "?"),
-        )
-        return await _asyncpg.connect(*args, **kwargs)
-
-    _connect_args["async_creator_fn"] = _connect_with_token
 
 # ── Engine ────────────────────────────────────────────────────────────
 engine = create_async_engine(
@@ -56,6 +34,28 @@ engine = create_async_engine(
     pool_recycle=3600,
     connect_args=_connect_args,
 )
+
+# ── Lakebase OAuth token injection ──────────────────────────────────────
+# Per Databricks docs, inject a fresh token per connection via do_connect.
+# Also override the username to match the token's `sub` claim (email for
+# users, client ID for service principals).
+if strike_settings.lakebase_enabled:
+    from strike.db.lakebase import LakebaseTokenProvider
+
+    _token_provider = LakebaseTokenProvider(
+        databricks_host=strike_settings.databricks_host,
+        endpoint=strike_settings.lakebase_endpoint,
+    )
+
+    @event.listens_for(engine.sync_engine, "do_connect")
+    def _inject_lakebase_token(dialect, conn_rec, cargs, cparams):
+        token = _token_provider.get_token()
+        cparams["password"] = token
+        if _token_provider.username:
+            cparams["user"] = _token_provider.username
+        log.info("Injected Lakebase token for user=%s", cparams.get("user", "?"))
+
+# ────────────────────────────────────────────────────────────────────────
 
 AsyncSessionFactory = async_sessionmaker(
     engine,

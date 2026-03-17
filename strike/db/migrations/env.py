@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import ssl
 from logging.config import fileConfig
 
 from alembic import context
-from sqlalchemy import pool, text
+from sqlalchemy import make_url, pool, text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from strike.common.config.settings import strike_settings
@@ -20,6 +21,35 @@ if config.config_file_name is not None:
 target_metadata = Base.metadata
 
 SCHEMA = strike_settings.database_schema
+
+
+def _build_migration_engine():
+    """Build a one-shot async engine for migrations.
+
+    For Lakebase: fetches a fresh OAuth token and bakes it into the URL
+    so asyncpg receives it through normal URL parsing (no async_creator_fn).
+    """
+    connect_args: dict = {
+        "server_settings": {"search_path": SCHEMA},
+    }
+
+    if strike_settings.lakebase_enabled:
+        from strike.db.lakebase import LakebaseTokenProvider
+
+        tp = LakebaseTokenProvider(
+            databricks_host=strike_settings.databricks_host,
+            endpoint=strike_settings.lakebase_endpoint,
+        )
+        token = tp.get_token()
+
+        url = make_url(strike_settings.database_url)
+        url = url.set(password=token, username=tp.username or url.username)
+        db_url = url.render_as_string(hide_password=False)
+        connect_args["ssl"] = ssl.create_default_context()
+    else:
+        db_url = strike_settings.database_url
+
+    return create_async_engine(db_url, poolclass=pool.NullPool, connect_args=connect_args)
 
 
 def run_migrations_offline() -> None:
@@ -52,10 +82,7 @@ def do_run_migrations(connection) -> None:
 
 async def run_async_migrations() -> None:
     """Run migrations in 'online' mode — connect to the database."""
-    connectable = create_async_engine(
-        strike_settings.database_url,
-        poolclass=pool.NullPool,
-    )
+    connectable = _build_migration_engine()
 
     async with connectable.connect() as connection:
         # Create the schema if it doesn't exist

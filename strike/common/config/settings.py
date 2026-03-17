@@ -49,6 +49,7 @@ class StrikeSettings(BaseSettings):
     # Lakebase (Databricks Postgres) — set lakebase_enabled=true to use OAuth token auth
     lakebase_enabled: bool = False
     lakebase_endpoint: str = ""  # e.g. projects/strike-dev/branches/production/endpoints/primary
+    lakebase_profile: str = ""  # Databricks CLI profile for Lakebase auth (leave empty for env-based auth)
     databricks_host: str = ""  # e.g. https://dbc-4150879c-a740.cloud.databricks.com
 
     # Snowflake ID
@@ -120,8 +121,11 @@ class Settings:
     figma_access_token: str
     figma_team_id: str
 
-    # GitHub
-    github_token: str = ""
+    # GitHub App
+    github_app_id: str = ""
+    github_app_private_key: str = ""
+    github_app_installation_id: str = ""
+    github_app_webhook_secret: str = ""
 
     # NVIDIA NIM proxy
     nvidia_api_key: str = ""
@@ -138,14 +142,9 @@ class Settings:
     claude_model: str = DEFAULT_MODEL
     claude_vision_model: str = DEFAULT_VISION_MODEL
     max_tool_rounds: int = 30
-    sync_interval_seconds: int = 900
-    stale_threshold_seconds: int = 300
 
     # Model pricing (USD per million tokens) — used for OTel cost metrics
     model_pricing: dict[str, dict[str, float]] = field(default_factory=dict)
-
-    # Webhook
-    webhook_secret: str = ""
 
     # Sandbox
     sandbox_enabled: bool = True
@@ -260,7 +259,10 @@ def load_config() -> Settings:
         confluence_api_token=_require_env("CONFLUENCE_API_TOKEN"),
         figma_access_token=_require_env("FIGMA_ACCESS_TOKEN"),
         figma_team_id=_require_env("FIGMA_TEAM_ID"),
-        github_token=os.getenv("GITHUB_TOKEN", ""),
+        github_app_id=os.getenv("GITHUB_APP_ID", ""),
+        github_app_private_key=os.getenv("GITHUB_APP_PRIVATE_KEY", ""),
+        github_app_installation_id=os.getenv("GITHUB_APP_INSTALLATION_ID", ""),
+        github_app_webhook_secret=os.getenv("GITHUB_APP_WEBHOOK_SECRET", ""),
         nvidia_api_key=os.getenv("NVIDIA_NIM_API_KEY", ""),
         proxy_port=int(os.getenv("PROXY_PORT", "8082")),
         default_proxy_model=os.getenv("DEFAULT_PROXY_MODEL", DEFAULT_PROXY_MODEL),
@@ -277,10 +279,7 @@ def load_config() -> Settings:
         claude_model=yaml_settings.get("claude_model", DEFAULT_MODEL),
         claude_vision_model=yaml_settings.get("claude_vision_model", DEFAULT_VISION_MODEL),
         max_tool_rounds=yaml_settings.get("max_tool_rounds", 30),
-        sync_interval_seconds=yaml_settings.get("sync_interval_seconds", 900),
-        stale_threshold_seconds=yaml_settings.get("stale_threshold_seconds", 300),
         model_pricing=yaml_settings.get("model_pricing", {}),
-        webhook_secret=os.getenv("STRIKE_WEBHOOK_SECRET", ""),
         allowed_coding_usergroup_id=os.getenv("ALLOWED_CODING_USERGROUP_ID", ""),
         changelog_model=yaml_settings.get("changelog_model", DEFAULT_CHANGELOG_MODEL),
         changelog_triage_model=yaml_settings.get(

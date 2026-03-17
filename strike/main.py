@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 
+from alembic import command as alembic_command
+from alembic.config import Config as AlembicConfig
 from dotenv import load_dotenv
+
+from strike.common.config import DATA_DIR, REPOS_DIR, load_config
 from strike.infra.health import start_health_server
 from strike.infra.telemetry import setup_otel
 from strike.infra.tracing import setup_mlflow_tracing
-from strike.common.config import DATA_DIR, REPOS_DIR, load_config
 
 load_dotenv()
 
@@ -46,12 +50,36 @@ async def _start() -> None:
     # Boot services
     from strike.services.confluence import ConfluenceClient
     from strike.services.figma import FigmaClient
-    from strike.services.github import GitHubClient
+    from strike.services.github import GitHubAppAuth, GitHubClient
     from strike.services.git_ops import GitOpsService
     from strike.services.repos import RepoManager
     from strike.services.worktree import WorktreeManager
 
-    repo_manager = RepoManager(config.repos, REPOS_DIR, github_token=config.github_token)
+    # ── GitHub App authentication ─────────────────────────────────────
+    github_app_auth = None
+    github_client = None
+    release_notes_generator = None
+    git_ops = None
+    bot_username = ""
+    token_provider = None
+
+    if config.github_app_id and config.github_app_private_key and config.github_app_installation_id:
+        github_app_auth = GitHubAppAuth(
+            app_id=config.github_app_id,
+            private_key=config.github_app_private_key,
+            installation_id=config.github_app_installation_id,
+        )
+        token_provider = github_app_auth.get_token
+        bot_username = await github_app_auth.get_bot_username()
+        log.info("GitHub App auth ready (bot=%s)", bot_username)
+
+        github_client = GitHubClient(config.repos, github_app_auth)
+        git_ops = GitOpsService(token_provider=token_provider)
+        log.info("GitHub PR client ready")
+    else:
+        log.warning("GitHub App credentials not set — GitHub features will be unavailable")
+
+    repo_manager = RepoManager(config.repos, REPOS_DIR, token_provider=token_provider)
     await repo_manager.sync_all()
     log.info("Repos synced")
 
@@ -63,6 +91,25 @@ async def _start() -> None:
             "Confluence client started but auth verification FAILED — "
             "Confluence tools will return errors until credentials are fixed"
         )
+
+    if github_client:
+        from strike.services.release_notes import ReleaseNotesGenerator
+        from strike.tools import ToolDispatcher
+
+        agent_dispatcher = ToolDispatcher(
+            repo_manager=repo_manager,
+            confluence_client=confluence_client,
+            figma_client=None,
+            memory=None,
+            github_client=github_client,
+        )
+        release_notes_generator = ReleaseNotesGenerator(
+            config=config,
+            github_client=github_client,
+            confluence_client=confluence_client,
+            agent_dispatcher=agent_dispatcher,
+        )
+        log.info("Release notes generator ready")
 
     figma_client = FigmaClient(config)
     log.info("Figma client ready")
@@ -87,39 +134,11 @@ async def _start() -> None:
     else:
         log.info("SLACK_USER_TOKEN not set — Slack context tools will be unavailable")
 
-    github_client = None
-    release_notes_generator = None
-    git_ops = None
-    if config.github_token:
-        github_client = GitHubClient(config.repos, config.github_token)
-        git_ops = GitOpsService(github_token=config.github_token)
-        log.info("GitHub PR client ready")
-
-        from strike.services.release_notes import ReleaseNotesGenerator
-        from strike.tools import ToolDispatcher
-
-        agent_dispatcher = ToolDispatcher(
-            repo_manager=repo_manager,
-            confluence_client=None,
-            figma_client=None,
-            memory=None,
-            github_client=github_client,
-        )
-        release_notes_generator = ReleaseNotesGenerator(
-            config=config,
-            github_client=github_client,
-            confluence_client=confluence_client,
-            agent_dispatcher=agent_dispatcher,
-        )
-        log.info("Release notes generator ready")
-    else:
-        log.warning("GITHUB_TOKEN not set — PR tools will be unavailable")
-
     # Worktree manager for coding workflow
     worktree_manager = WorktreeManager(
         base_repos=str(REPOS_DIR),
         worktree_root=str(WORKTREE_DIR),
-        github_token=config.github_token,
+        token_provider=token_provider,
     )
     log.info("Worktree manager ready (base=%s, root=%s)", REPOS_DIR, WORKTREE_DIR)
 
@@ -193,6 +212,12 @@ async def _start() -> None:
         strike_settings.title_generation_model,
     )
 
+    # Review session manager for webhook-triggered reviews
+    from strike.infra.review_session import WebhookReviewSessionManager
+
+    review_session_manager = WebhookReviewSessionManager()
+    log.info("Webhook review session manager ready")
+
     # Build AppServices container (shared between API and Slack)
     from strike.services.app_services import AppServices
 
@@ -217,10 +242,16 @@ async def _start() -> None:
 
     # Start health-check + webhook server (used by ECS Fargate)
     health_runner = await start_health_server(
-        webhook_secret=config.webhook_secret,
+        webhook_secret=config.github_app_webhook_secret,
         release_notes_generator=release_notes_generator,
         github_client=github_client,
         config=config,
+        bot_username=bot_username,
+        review_session_manager=review_session_manager,
+        worktree_manager=worktree_manager,
+        git_ops=git_ops,
+        mcp_server=mcp_server,
+        repo_manager=repo_manager,
     )
 
     # Start API server (always starts, regardless of Slack)
@@ -280,6 +311,12 @@ async def _start() -> None:
 
 
 def main() -> None:
+    # Run Alembic migrations before the event loop starts (idempotent)
+    alembic_ini = Path(__file__).resolve().parent / "db" / "migrations" / "alembic.ini"
+    alembic_cfg = AlembicConfig(str(alembic_ini))
+    alembic_command.upgrade(alembic_cfg, "head")
+    log.info("Database migrations applied")
+
     asyncio.run(_start())
 
 
