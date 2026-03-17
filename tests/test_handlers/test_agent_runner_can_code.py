@@ -115,7 +115,8 @@ class TestBuildOptionsWithCanCode:
 
         allowed = options.allowed_tools
         assert "mcp__strike__create_worktree" not in allowed
-        assert "mcp__strike__commit_and_pr" not in allowed
+        assert "mcp__strike__git_commit" not in allowed
+        assert "mcp__strike__git_create_pr" not in allowed
 
     def test_can_code_defaults_to_true(self):
         config = _make_config()

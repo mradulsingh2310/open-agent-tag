@@ -56,7 +56,8 @@ class TestBlockedInPlanMode:
         from strike.agents.sdk_hooks import _CALL_TOOL_BLOCKED_IN_PLAN_MODE
 
         assert "create_worktree" in _CALL_TOOL_BLOCKED_IN_PLAN_MODE
-        assert "commit_and_pr" in _CALL_TOOL_BLOCKED_IN_PLAN_MODE
+        assert "git_commit" in _CALL_TOOL_BLOCKED_IN_PLAN_MODE
+        assert "git_create_pr" in _CALL_TOOL_BLOCKED_IN_PLAN_MODE
 
 
 class TestFormatToolStatus:
@@ -149,8 +150,12 @@ class TestFormatToolStatus:
         assert "Setting up workspace" in result
         assert "zeus" in result
 
-    def test_commit_and_pr(self):
-        result = format_tool_status("commit_and_pr", {})
+    def test_git_commit(self):
+        result = format_tool_status("git_commit", {})
+        assert "Committing changes" in result
+
+    def test_git_create_pr(self):
+        result = format_tool_status("git_create_pr", {})
         assert "Creating pull request" in result
 
     def test_unknown_tool(self):
@@ -316,7 +321,7 @@ class TestBuildPlanModeGuard:
         result = await guard(
             {
                 "tool_name": "mcp__strike__call_tool",
-                "tool_input": {"tool_name": "commit_and_pr", "arguments": {}},
+                "tool_input": {"tool_name": "git_commit", "arguments": {}},
             },
             "tool_id_123",
             MagicMock(),
@@ -932,7 +937,7 @@ class TestHooksIntegration:
             )
 
         # call_tool wrapping blocked inner tools
-        for inner_name in ["create_worktree", "commit_and_pr"]:
+        for inner_name in ["create_worktree", "git_commit", "git_create_pr"]:
             result = await guard(
                 {
                     "tool_name": "mcp__strike__call_tool",
@@ -1147,7 +1152,8 @@ class TestBlockedForNonEngineers:
         from strike.agents.sdk_hooks import _CALL_TOOL_BLOCKED_IN_PLAN_MODE
 
         assert "create_worktree" in _CALL_TOOL_BLOCKED_IN_PLAN_MODE
-        assert "commit_and_pr" in _CALL_TOOL_BLOCKED_IN_PLAN_MODE
+        assert "git_commit" in _CALL_TOOL_BLOCKED_IN_PLAN_MODE
+        assert "git_create_pr" in _CALL_TOOL_BLOCKED_IN_PLAN_MODE
 
 
 class TestBuildTeamAuthGuard:
@@ -1253,7 +1259,7 @@ class TestBuildTeamAuthGuard:
         assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
 
     @pytest.mark.asyncio
-    async def test_blocks_commit_and_pr_via_call_tool_when_can_code_false(self):
+    async def test_blocks_git_commit_via_call_tool_when_can_code_false(self):
         session = MagicMock()
         session.can_code = False
         session_holder = [session]
@@ -1263,7 +1269,7 @@ class TestBuildTeamAuthGuard:
         result = await guard(
             {
                 "tool_name": "mcp__strike__call_tool",
-                "tool_input": {"tool_name": "commit_and_pr", "arguments": {}},
+                "tool_input": {"tool_name": "git_commit", "arguments": {}},
             },
             "tool_id_123",
             MagicMock(),
@@ -1677,14 +1683,19 @@ class TestFormatToolOutput:
         )
         assert "Listed 3 files" in result
 
-    def test_commit_and_pr_extracts_number(self):
+    def test_git_commit_output(self):
+        response = "Committed (verified): abc123def456"
+        result = format_tool_output("mcp__strike__git_commit", {}, response)
+        assert "Committed" in result
+
+    def test_git_create_pr_extracts_number(self):
         response = "Created PR #42 in zeus"
-        result = format_tool_output("mcp__strike__commit_and_pr", {}, response)
+        result = format_tool_output("mcp__strike__git_create_pr", {}, response)
         assert result == "Created PR #42"
 
-    def test_commit_and_pr_no_number(self):
+    def test_git_create_pr_no_number(self):
         response = "Pull request created successfully"
-        result = format_tool_output("mcp__strike__commit_and_pr", {}, response)
+        result = format_tool_output("mcp__strike__git_create_pr", {}, response)
         assert result == "Created pull request"
 
     def test_search_confluence(self):
