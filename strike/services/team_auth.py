@@ -15,7 +15,8 @@ CODING_TOOLS_BLOCKED_FOR_NON_ENGINEERS = {
     "Edit",
     "Bash",
     "mcp__strike__create_worktree",
-    "mcp__strike__commit_and_pr",
+    "mcp__strike__git_commit",
+    "mcp__strike__git_create_pr",
 }
 
 

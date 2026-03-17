@@ -25,6 +25,7 @@ class MessageRepository:
         text: str | None = None,
         call_id: str | None = None,
         metadata: dict | None = None,
+        branch_id: int | None = None,
     ) -> Message:
         msg = Message(
             conversation_id=conversation_id,
@@ -35,6 +36,7 @@ class MessageRepository:
             text=text,
             call_id=call_id,
             metadata_=metadata,
+            branch_id=branch_id,
         )
         self.session.add(msg)
         await self.session.flush()
@@ -45,6 +47,7 @@ class MessageRepository:
         conversation_id: int,
         call_id: str,
         data_update: dict,
+        branch_id: int | None = None,
     ) -> Message | None:
         """Find a tool message by call_id, merge data_update into its JSON text."""
         stmt = select(Message).where(
@@ -52,6 +55,10 @@ class MessageRepository:
             Message.type == MessageType.TOOL,
             Message.call_id == call_id,
         )
+        if branch_id is not None:
+            stmt = stmt.where(Message.branch_id == branch_id)
+        else:
+            stmt = stmt.where(Message.branch_id.is_(None))
         result = await self.session.execute(stmt)
         msg = result.scalar_one_or_none()
         if msg is None:
@@ -67,18 +74,18 @@ class MessageRepository:
         conversation_id: int,
         limit: int = 50,
         before_sequence: int | None = None,
+        branch_id: int | None = None,
     ) -> list[Message]:
         """Return messages, cursor-paginated by sequence.
 
         Fetches the *latest* `limit` messages (ordered DESC) then returns
         them in ascending order so the UI renders oldest→newest.
-        When `before_sequence` is provided, fetches the latest messages
-        *before* that sequence number (for scrolling up / loading older).
         """
         stmt = select(Message).where(Message.conversation_id == conversation_id)
+        if branch_id is not None:
+            stmt = stmt.where(Message.branch_id == branch_id)
         if before_sequence is not None:
             stmt = stmt.where(Message.sequence < before_sequence)
-        # DESC to grab the most recent slice, then reverse for ASC display
         stmt = stmt.order_by(Message.sequence.desc()).limit(limit)
 
         result = await self.session.execute(stmt)
@@ -86,12 +93,39 @@ class MessageRepository:
         rows.reverse()
         return rows
 
-    async def get_next_sequence(self, conversation_id: int) -> int:
-        """Return ``MAX(sequence) + 1``, or ``1`` if no messages exist."""
-        stmt = select(func.max(Message.sequence)).where(Message.conversation_id == conversation_id)
+    async def get_next_sequence(
+        self, conversation_id: int, branch_id: int | None = None
+    ) -> int:
+        """Return ``MAX(sequence) + 1``, scoped to (conversation_id, branch_id)."""
+        stmt = select(func.max(Message.sequence)).where(
+            Message.conversation_id == conversation_id
+        )
+        if branch_id is not None:
+            stmt = stmt.where(Message.branch_id == branch_id)
+        else:
+            stmt = stmt.where(Message.branch_id.is_(None))
         result = await self.session.execute(stmt)
         max_seq = result.scalar_one_or_none()
         return (max_seq or 0) + 1
+
+    async def get_messages_up_to_seq(
+        self,
+        conversation_id: int,
+        max_seq: int,
+        branch_id: int | None = None,
+    ) -> list[Message]:
+        """Load messages up to a given sequence, optionally on a specific branch."""
+        stmt = select(Message).where(
+            Message.conversation_id == conversation_id,
+            Message.sequence <= max_seq,
+        )
+        if branch_id is not None:
+            stmt = stmt.where(Message.branch_id == branch_id)
+        else:
+            stmt = stmt.where(Message.branch_id.is_(None))
+        stmt = stmt.order_by(Message.sequence)
+        result = await self.session.execute(stmt)
+        return list(result.scalars().all())
 
     async def update_message_metadata(self, message_id: int, metadata: dict) -> Message:
         msg = await self.session.get(Message, message_id)

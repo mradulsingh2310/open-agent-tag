@@ -225,6 +225,19 @@ async def run_agent_session(
             user_id=db_user_id,
         )
 
+    # Launch Slack heartbeat — re-sends typing status every 30s to keep
+    # Slack aware we're still working during long agent runs
+    heartbeat_cancel = asyncio.Event()
+
+    async def _slack_heartbeat():
+        while not heartbeat_cancel.is_set():
+            try:
+                await asyncio.wait_for(heartbeat_cancel.wait(), timeout=30)
+            except asyncio.TimeoutError:
+                await _set_status(client, channel, thread_ts, "is working...")
+
+    heartbeat_task = asyncio.create_task(_slack_heartbeat())
+
     try:
         # Persist user message before starting the agent
         if persister:
@@ -313,7 +326,11 @@ async def run_agent_session(
                     current_section = subagent_name
 
     finally:
+        heartbeat_cancel.set()
+        heartbeat_task.cancel()
+        await asyncio.gather(heartbeat_task, return_exceptions=True)
         if persister:
+            await persister.flush_uncommitted()
             await persister.close()
         unregister_stream(thread_ts)
         if stream and stream.is_active:

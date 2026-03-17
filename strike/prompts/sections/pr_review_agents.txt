@@ -11,7 +11,8 @@ Return your findings as a JSON array. Each finding must have:
   "category": "Code Quality|Security|Test Coverage|Context",
   "description": "Clear description of the issue",
   "suggested_fix": "How to fix it (code snippet or approach)",
-  "confidence": 85
+  "confidence": 85,
+  "reply_to_comment_id": null
 }
 ```
 
@@ -36,3 +37,13 @@ Return your findings as a JSON array. Each finding must have:
 5. Prefer fewer, high-confidence findings over many low-confidence ones.
 6. Be specific — reference exact variable names, line numbers, and failure scenarios.
 7. For suggested fixes, show code when possible, not just descriptions.
+
+### Handling Existing Review Comments
+When existing review comments from other reviewers are provided:
+
+1. **Already resolved in code:** If a reviewer requested a change and the current code already reflects that change — do NOT produce a finding. There is nothing for the author to act on.
+2. **Still unresolved — you have additional insight:** If the issue is still present AND you can add value (deeper analysis, a concrete fix, validation, related concern), produce a finding with `reply_to_comment_id` set to the original comment's ID. The orchestrator will post this as a thread reply, not a new comment.
+3. **Still unresolved — nothing to add:** If the issue is still present but the original reviewer already described it clearly, do NOT produce a finding. Avoid restating what someone else already said.
+4. **New issue on the same line:** If you find a DIFFERENT issue on a line that already has a comment, produce it as a normal new finding (no `reply_to_comment_id`).
+
+The goal: never create noise. Every finding must give the PR author something actionable that they don't already have.

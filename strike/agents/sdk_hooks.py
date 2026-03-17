@@ -111,7 +111,7 @@ def build_plan_mode_guard(
                 }
             }
 
-        # Block create_worktree/commit_and_pr routed through call_tool
+        # Block create_worktree/git_commit/git_create_pr routed through call_tool
         if tool_name == "mcp__strike__call_tool":
             inner_name, _ = _unwrap_call_tool(tool_name, tool_input)
             if inner_name in _CALL_TOOL_BLOCKED_IN_PLAN_MODE:
@@ -131,7 +131,7 @@ def build_plan_mode_guard(
     return guard
 
 
-_CALL_TOOL_BLOCKED_IN_PLAN_MODE: set[str] = {"create_worktree", "commit_and_pr"}
+_CALL_TOOL_BLOCKED_IN_PLAN_MODE: set[str] = {"create_worktree", "git_commit", "git_create_pr"}
 
 _BLOCKED_FOR_NON_ENGINEERS: set[str] = {
     "Write",
@@ -179,7 +179,7 @@ def build_team_auth_guard(
                 }
             }
 
-        # Block create_worktree/commit_and_pr routed through call_tool
+        # Block create_worktree/git_commit/git_create_pr routed through call_tool
         if tool_name == "mcp__strike__call_tool":
             inner_name, _ = _unwrap_call_tool(tool_name, tool_input)
             if inner_name in _CALL_TOOL_BLOCKED_IN_PLAN_MODE:
@@ -344,7 +344,10 @@ _TOOL_STATUS_MAP: dict[str, Callable[[dict[str, Any]], str]] = {
     "get_pr_diff": lambda inp: f"Reviewing changes in PR #{inp.get('pr_number', '')}...",
     "read_pr_file": lambda inp: f"Reading {inp.get('path', '')} from PR #{inp.get('pr_number', '')}...",
     "create_worktree": lambda inp: f"Setting up workspace for {inp.get('repo', '')}...",
-    "commit_and_pr": lambda _: "Creating pull request...",
+    "git_commit": lambda _: "Committing changes...",
+    "git_create_pr": lambda _: "Creating pull request...",
+    "git_pull": lambda _: "Pulling latest changes...",
+    "git_status": lambda _: "Checking status...",
     "fetch_slack_file": lambda _: "Downloading a file...",
     "ask_user_question": lambda _: "Waiting for your answer...",
     "Task": lambda inp: f"Delegating to {inp.get('subagent_type', 'subagent')}...",
@@ -560,7 +563,10 @@ def format_tool_output(
         path = tool_input.get("path", "")
         return f"Listed {file_count} files in {repo}/{path}"
 
-    if short == "commit_and_pr":
+    if short == "git_commit":
+        return f"Committed changes"
+
+    if short == "git_create_pr":
         import re as _re
 
         m = _re.search(r"#(\d+)", tool_response)

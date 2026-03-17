@@ -6,6 +6,7 @@ import asyncio
 import fnmatch
 import logging
 import time
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 from strike.common.config import RepoConfig
@@ -15,13 +16,23 @@ log = logging.getLogger("strike.repo_manager")
 MAX_SEARCH_RESULTS = 50
 MAX_FILE_LINES = 500
 
+TokenProvider = Callable[[], Awaitable[str]]
+
 
 class RepoManager:
-    def __init__(self, repos: list[RepoConfig], repos_dir: Path, github_token: str = "") -> None:
+    def __init__(
+        self,
+        repos: list[RepoConfig],
+        repos_dir: Path,
+        token_provider: TokenProvider,
+    ) -> None:
         self._repos = {r.name: r for r in repos}
         self._repos_dir = repos_dir
-        self._github_token = github_token
+        self._token_provider = token_provider
         self._last_pull: dict[str, float] = {}  # repo_name -> timestamp
+
+    async def _get_token(self) -> str:
+        return await self._token_provider()
 
     def _repo_path(self, name: str) -> Path:
         return self._repos_dir / name
@@ -48,12 +59,13 @@ class RepoManager:
 
     # ── Sync ──────────────────────────────────────────────────────────
 
-    def _clone_url(self, url: str) -> str:
+    async def _clone_url(self, url: str) -> str:
         """Inject token into HTTPS URL for authentication."""
-        if self._github_token and url.startswith("https://github.com/"):
+        token = await self._get_token()
+        if token and url.startswith("https://github.com/"):
             return url.replace(
                 "https://github.com/",
-                f"https://x-access-token:{self._github_token}@github.com/",
+                f"https://x-access-token:{token}@github.com/",
             )
         return url
 
@@ -67,14 +79,14 @@ class RepoManager:
         if path.exists():
             log.info("Pulling %s...", repo.name)
             # Update remote URL with token for authentication before pulling
-            auth_url = self._clone_url(repo.url)
+            auth_url = await self._clone_url(repo.url)
             await self._run_git(["git", "-C", str(path), "remote", "set-url", "origin", auth_url])
             await self._run_git(
                 ["git", "-C", str(path), "pull", "--ff-only", "origin", repo.branch]
             )
         else:
             log.info("Cloning %s...", repo.name)
-            clone_url = self._clone_url(repo.url)
+            clone_url = await self._clone_url(repo.url)
             await self._run_git(
                 ["git", "clone", "--depth=1", "-b", repo.branch, clone_url, str(path)]
             )
@@ -250,9 +262,10 @@ class RepoManager:
 
     def _safe_cmd_str(self, cmd: list[str]) -> str:
         """Redact tokens from command strings before logging."""
-        if self._github_token:
-            return " ".join(cmd).replace(self._github_token, "***")
-        return " ".join(cmd)
+        import re
+        joined = " ".join(cmd)
+        joined = re.sub(r"x-access-token:[^@]+@", "x-access-token:***@", joined)
+        return joined
 
     async def _run_git(self, cmd: list[str], timeout: int = 60) -> str:
         proc = await asyncio.create_subprocess_exec(

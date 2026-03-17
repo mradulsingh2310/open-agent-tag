@@ -131,18 +131,43 @@ def create_strike_mcp_server(
             )
             return _text_result(f"Worktree created at {path}. Work in this directory.")
 
-        # Handle git ops tool
-        if tool_name == "commit_and_pr":
+        # Handle git ops tools
+        if tool_name == "git_commit":
             if git_ops is None:
                 return _text_result("Git tools are not available.")
-            pr_url = await git_ops.commit_push_pr(
+            commit_sha = await git_ops.commit_via_api(
                 worktree_path=tool_args["worktree_path"],
-                commit_message=tool_args["commit_message"],
-                pr_title=tool_args["pr_title"],
-                pr_body=tool_args["pr_body"],
+                message=tool_args["commit_message"],
+            )
+            return _text_result(f"Committed (verified): {commit_sha}")
+
+        if tool_name == "git_create_pr":
+            if git_ops is None:
+                return _text_result("Git tools are not available.")
+            pr_url = await git_ops.create_pr_via_api(
+                worktree_path=tool_args["worktree_path"],
+                title=tool_args["pr_title"],
+                body=tool_args["pr_body"],
                 base=tool_args.get("base", "main"),
+                draft=tool_args.get("draft", False),
             )
             return _text_result(f"PR created: {pr_url}")
+
+        if tool_name == "git_pull":
+            if git_ops is None:
+                return _text_result("Git tools are not available.")
+            result = await git_ops.pull(
+                worktree_path=tool_args["worktree_path"],
+            )
+            return _text_result(result)
+
+        if tool_name == "git_status":
+            if git_ops is None:
+                return _text_result("Git tools are not available.")
+            status = await git_ops.get_status(
+                worktree_path=tool_args["worktree_path"],
+            )
+            return _text_result(status or "Working tree clean.")
 
         # Handle image tools (return image content blocks)
         if tool_name in _IMAGE_TOOLS:

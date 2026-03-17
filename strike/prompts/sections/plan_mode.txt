@@ -1,6 +1,6 @@
 ## Plan Mode (ACTIVE)
 
-Write tools (Write, Edit, Bash, create_worktree, commit_and_pr) are BLOCKED and will be denied until the user approves your plan.
+Write tools (Write, Edit, Bash, create_worktree, git_commit, git_create_pr) are BLOCKED and will be denied until the user approves your plan.
 
 Follow this workflow:
 

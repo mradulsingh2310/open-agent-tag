@@ -97,6 +97,9 @@ class AISDKStreamFormatter:
             lines.extend(self._format_tool_start(event))
 
         elif isinstance(event, ToolEnd):
+            # Close any open text block so tool-output-available
+            # doesn't arrive inside an unclosed text scope.
+            lines.extend(self._close_text_block())
             lines.extend(self._format_tool_end(event))
 
         elif isinstance(event, SubagentSpawn):
@@ -166,8 +169,14 @@ class AISDKStreamFormatter:
 
         elif isinstance(event, Result):
             lines.extend(self._close_text_block())
-            # Note: title update event is injected by the chat endpoint
-            # between the last event and finish/[DONE] — see format_title_update()
+            lines.append(_sse_line({
+                "type": "data-result",
+                "data": {
+                    "totalCostUsd": event.total_cost_usd,
+                    "lastModel": event.last_model,
+                    "roundCount": event.round_count,
+                },
+            }))
             lines.append(_sse_line({"type": "finish"}))
             lines.append(_sse_line("[DONE]"))
 
@@ -275,10 +284,12 @@ class MessagePersister:
         session_factory: async_sessionmaker,
         conversation_id: int,
         user_id: int,
+        branch_id: int | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._conversation_id = conversation_id
         self._user_id = user_id
+        self._branch_id = branch_id
         self._session: AsyncSession | None = None
         self._session_ctx = None  # context manager for cleanup
         self._msg_repo: MessageRepository | None = None
@@ -298,7 +309,9 @@ class MessagePersister:
         """Get the next sequence number. First call queries DB, subsequent calls increment locally."""
         if self._next_sequence is None:
             _, repo = await self._ensure_session()
-            self._next_sequence = await repo.get_next_sequence(self._conversation_id)
+            self._next_sequence = await repo.get_next_sequence(
+                self._conversation_id, branch_id=self._branch_id
+            )
         else:
             self._next_sequence += 1
         return self._next_sequence
@@ -317,6 +330,7 @@ class MessagePersister:
             msg_type=MessageType.TEXT,
             user_id=self._user_id,
             text=text,
+            branch_id=self._branch_id,
         )
         if file_parts:
             for fp in file_parts:
@@ -328,6 +342,7 @@ class MessagePersister:
                     msg_type=MessageType.FILE,
                     user_id=self._user_id,
                     text=json.dumps(fp),
+                    branch_id=self._branch_id,
                 )
         await session.commit()
         return msg.id
@@ -352,6 +367,7 @@ class MessagePersister:
             text=text,
             call_id=call_id,
             metadata=metadata,
+            branch_id=self._branch_id,
         )
         return msg.id
 
@@ -373,6 +389,9 @@ class MessagePersister:
                 }),
                 call_id=event.call_id,
             )
+            # Commit immediately so the "running" status survives disconnects
+            session, _ = await self._ensure_session()
+            await session.commit()
 
         elif isinstance(event, ToolEnd):
             _, repo = await self._ensure_session()
@@ -383,7 +402,11 @@ class MessagePersister:
                     "status": "error" if event.is_error else "completed",
                     "output": event.output,
                 },
+                branch_id=self._branch_id,
             )
+            # Commit immediately so tool result survives disconnects
+            session, _ = await self._ensure_session()
+            await session.commit()
 
         elif isinstance(event, SubagentSpawn):
             await self._write_message(
@@ -468,12 +491,14 @@ class MessagePersister:
             text=text,
             metadata=metadata,
         )
+        text_length = sum(len(t) for t in self._text_buffer)
+        self._text_buffer.clear()
         await session.commit()
 
         log.info(
             "chat.persister.finalized",
             conversation_id=self._conversation_id,
-            text_length=sum(len(t) for t in self._text_buffer),
+            text_length=text_length,
         )
 
     async def handle_error(self, error: Error) -> None:
@@ -486,6 +511,7 @@ class MessagePersister:
                 MessageType.TEXT,
                 text="".join(self._text_buffer),
             )
+            self._text_buffer.clear()
 
         # Write error message
         await self._write_message(
@@ -494,6 +520,20 @@ class MessagePersister:
         )
 
         await session.commit()
+
+    async def flush_uncommitted(self) -> None:
+        """Commit any pending writes. Called on unexpected stream termination."""
+        if self._session is not None:
+            try:
+                if self._text_buffer:
+                    await self._write_message(
+                        MessageType.TEXT,
+                        text="".join(self._text_buffer),
+                    )
+                    self._text_buffer.clear()
+                await self._session.commit()
+            except Exception:
+                log.exception("persister.flush_uncommitted_failed")
 
     async def close(self) -> None:
         """Close the DB session."""

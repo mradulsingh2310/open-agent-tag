@@ -58,6 +58,7 @@ PR_REVIEW_ORCHESTRATOR = AgentDefinition(
         "Glob",
         "Grep",
         "Bash",
+        "Task",
         "Skill",
         *_STRIKE_TOOLS,
     ],
@@ -311,8 +312,11 @@ VERIFICATION_REVIEWER = AgentDefinition(
         "3. Check if the 'previous code' already had this issue (not a regression — "
         "read the base version if needed)\n"
         "4. Verify the finding is actionable (not a style preference disguised as a bug)\n"
-        "5. Assign a confidence score (0-100)\n"
-        "6. Deduplicate: if multiple agents flagged the same issue, merge into one "
+        "5. If the finding references a previous reviewer's comment: verify the issue is "
+        "STILL PRESENT in the current code. If the code already addresses the comment, "
+        "DROP the finding entirely — do not post 'already resolved' confirmations\n"
+        "6. Assign a confidence score (0-100)\n"
+        "7. Deduplicate: if multiple agents flagged the same issue, merge into one "
         "finding with the best description\n\n"
         "## Output\n"
         "Return a JSON array of verified findings. Each finding should have all "
@@ -327,7 +331,9 @@ VERIFICATION_REVIEWER = AgentDefinition(
         "- 90-100: You verified the issue exists by reading the code. Clear bug/vulnerability.\n"
         "- 80-89: Very likely an issue, code confirms it but edge case might be handled elsewhere.\n"
         "- 60-79: Possible issue, reasonable finding but not certain.\n"
-        "- Below 60: Drop it. Not enough evidence.\n\n"
+        "- Below 60: Drop it. Not enough evidence.\n"
+        "- Already resolved: Drop it. Score 0. Never post a finding that says "
+        "'no action needed', 'already addressed', or 'already fixed'.\n\n"
         "- For clear communication, avoid using emojis"
         + _TRUNCATION_GUIDANCE
         + _BATCH_SUFFIX
@@ -370,7 +376,7 @@ REVIEW_FEEDBACK_LEARNER = AgentDefinition(
         "project conventions):\n"
         "   - Read the MD file\n"
         "   - Update/fix the rule that caused the wrong finding\n"
-        "   - Use `commit_and_pr` to submit the fix\n"
+        "   - Use `git_commit` then `git_create_pr` to submit the fix\n"
         "c. Reply acknowledging the feedback\n\n"
         "### If the feedback is invalid (Strike was right):\n"
         "- Reply explaining why the original finding is valid, with code evidence\n\n"

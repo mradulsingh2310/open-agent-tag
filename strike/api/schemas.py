@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import base64
 from datetime import datetime
-from typing import Any, Generic, TypeVar
+from typing import Any, Generic, Literal, TypeVar
 
 from pydantic import BaseModel, Field, field_serializer
 
@@ -158,6 +158,7 @@ class MessageResponse(BaseModel):
     text: str | None = None
     call_id: str | None = None
     metadata: dict[str, Any] | None = Field(None, alias="metadata_")
+    branch_id: int | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -170,6 +171,11 @@ class MessageResponse(BaseModel):
     @classmethod
     def serialize_user_id(cls, v: int) -> str:
         return str(v)
+
+    @field_serializer("branch_id")
+    @classmethod
+    def serialize_branch_id(cls, v: int | None) -> str | None:
+        return str(v) if v is not None else None
 
 
 # ── Chat schemas ──────────────────────────────────────────────────────────────
@@ -220,6 +226,7 @@ class ChatRequest(BaseModel):
     plan_mode: bool = False  # Equivalent to Slack --plan
     thinking: bool | None = None  # Enable extended thinking
     thinking_budget: str | None = None  # "low" | "medium" | "high"
+    branch_id: int | None = None  # Continue from a specific branch
 
     def resolve_message_text(self) -> str:
         """Extract the user message text from either format.
@@ -280,6 +287,58 @@ class ChatRequest(BaseModel):
             except (ValueError, TypeError):
                 return None
         return None
+
+
+# ── Regenerate schemas ─────────────────────────────────────────────────
+
+
+class RegenerateRequest(BaseModel):
+    """Request schema for POST /chat/{conversation_id}/regenerate."""
+
+    target_message_id: int
+    mode: Literal[
+        "try_again", "add_details", "more_concise",
+        "think_longer", "search_web", "custom",
+    ]
+    custom_instruction: str | None = None
+    model: str | None = None
+    thinking: bool | None = None
+    thinking_budget: str | None = None
+
+
+# ── Branch schemas ────────────────────────────────────────────────────
+
+
+class BranchInfo(BaseModel):
+    id: int | None = None
+    index: int
+    retry_mode: str | None = None
+    created_at: datetime | None = None
+
+    @field_serializer("id")
+    @classmethod
+    def serialize_id(cls, v: int | None) -> str | None:
+        return str(v) if v is not None else None
+
+
+class BranchPointResponse(BaseModel):
+    branch_point_seq: int
+    branches: list[BranchInfo]
+    active_branch_id: int | None = None
+
+    @field_serializer("active_branch_id")
+    @classmethod
+    def serialize_active_branch_id(cls, v: int | None) -> str | None:
+        return str(v) if v is not None else None
+
+
+class BranchPointsResponse(BaseModel):
+    branch_points: list[BranchPointResponse]
+
+
+class SetActiveBranchRequest(BaseModel):
+    branch_point_seq: int
+    branch_id: int | None = None
 
 
 # Fix forward reference in ConversationDetailResponse

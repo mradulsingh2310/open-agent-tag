@@ -25,7 +25,6 @@ import time
 from typing import Any, AsyncGenerator
 
 import structlog
-
 from claude_agent_sdk import ClaudeAgentOptions, CLIConnectionError, CLIJSONDecodeError
 from claude_agent_sdk._errors import ProcessError
 from claude_agent_sdk.types import (
@@ -56,10 +55,10 @@ from strike.common.cost import CostTracker
 from strike.common.flags import MessageFlags
 from strike.common.formatting.hud import format_context_hud
 from strike.common.llm_settings import MODEL_ALIASES, build_model_env, get_context_window_size
-from strike.prompts.builder import build_system_prompt, get_plan_mode_prefix
 from strike.db.models.enums import MessageRole, MessageType
 from strike.db.repositories.message_repo import MessageRepository
 from strike.db.repositories.session_data_repo import PostgresSessionStore
+from strike.prompts.builder import build_system_prompt, get_plan_mode_prefix
 from strike.services.snapshot import SnapshotService
 from strike.services.worktree import WorktreeManager
 
@@ -150,8 +149,9 @@ def build_options(
     API doesn't). `tool_end_queue` captures PostToolUse events for the runner
     to yield as ToolEnd events.
     """
-    from strike.agents.definitions import ALL_SUB_AGENTS
     from claude_agent_sdk.types import SandboxSettings
+
+    from strike.agents.definitions import ALL_SUB_AGENTS
 
     model = resolve_model(flags, config)
     system_prompt = build_system_prompt(config, is_web=is_web)
@@ -258,51 +258,12 @@ def _inject_tool_start_hook(
     hooks: dict[str, list],
     queue: asyncio.Queue[RunnerEvent],
 ) -> None:
-    """Add a PreToolUse hook that creates ToolStart events and emits them via ContextVar.
+    """No-op — ToolStart is now emitted from _iter_response at
+    AssistantMessage boundary so all tool calls appear in the UI
+    immediately, before sequential execution begins.
 
-    This fires when a tool is about to execute — before the SDK runs it —
-    giving the SSE stream a real-time ToolStart event instead of waiting
-    for the next AssistantMessage boundary.
+    Kept as a stub so callers don't need to change.
     """
-    from claude_agent_sdk import HookMatcher
-    from claude_agent_sdk.types import HookInput, HookContext, HookJSONOutput
-    from strike.common.sse_emitter import current_tool_emitter
-
-    async def _tool_start_hook(
-        input_data: HookInput,
-        tool_use_id: str | None,
-        context: HookContext,
-    ) -> HookJSONOutput:
-        if not tool_use_id:
-            return {}
-
-        tool_name = input_data.get("tool_name", "")
-        tool_input = input_data.get("tool_input", {})
-
-        from strike.common.context import current_subagent
-
-        subagent = current_subagent.get(None) or ""
-
-        event = ToolStart(
-            call_id=tool_use_id,
-            tool_name=tool_name,
-            tool_input=tool_input,
-            subagent_name=subagent,
-        )
-
-        # Emit SSE immediately via ContextVar callback (web only)
-        emitter = current_tool_emitter.get()
-        await emitter(event)
-
-        # Also enqueue for the generator (DB persistence + FileDiff derivation)
-        queue.put_nowait(event)
-        return {}
-
-    if "PreToolUse" in hooks:
-        existing_matcher = hooks["PreToolUse"][0]
-        existing_matcher.hooks.append(_tool_start_hook)
-    else:
-        hooks["PreToolUse"] = [HookMatcher(hooks=[_tool_start_hook])]
 
 
 def _inject_tool_end_hook(
@@ -315,7 +276,8 @@ def _inject_tool_end_hook(
     Also emits SSE immediately via ContextVar callback for real-time streaming.
     """
     from claude_agent_sdk import HookMatcher
-    from claude_agent_sdk.types import HookInput, HookContext, HookJSONOutput
+    from claude_agent_sdk.types import HookContext, HookInput, HookJSONOutput
+
     from strike.agents.sdk_hooks import _unwrap_call_tool, format_tool_status
     from strike.common.sse_emitter import current_tool_emitter
 
@@ -373,7 +335,7 @@ def _inject_subagent_stop_hook(
 ) -> None:
     """Add a SubagentStop hook that enqueues AgentStatus(done) events."""
     from claude_agent_sdk import HookMatcher
-    from claude_agent_sdk.types import HookInput, HookContext, HookJSONOutput
+    from claude_agent_sdk.types import HookContext, HookInput, HookJSONOutput
 
     async def _subagent_stop_hook(
         input_data: HookInput,
@@ -545,7 +507,7 @@ async def run_agent(
                         "Please retry with a shorter response. If a tool returned a large "
                         "result, summarize the key findings instead of including the full output."
                     )
-                    async for event in _iter_response(session, {}, flags, tracker, tool_end_queue):
+                    async for event in _iter_response(session, {}, flags, tracker, hook_event_queue):
                         yield event
                     continue
                 except CLIConnectionError:
@@ -858,12 +820,14 @@ async def _iter_response(
         tokens_cache_read = usage.get("cache_read_input_tokens", 0)
         tokens_cache_write = usage.get("cache_creation_input_tokens", 0)
 
-        # Per-step cost
+        # Per-step cost (cache-aware)
         cost = 0.0
         pricing = (model_pricing or {}).get(last_model)
         if pricing:
             cost = (
                 tokens_in * pricing.get("input", 0) / 1_000_000
+                + tokens_cache_read * pricing.get("cache_read", pricing.get("input", 0) * 0.1) / 1_000_000
+                + tokens_cache_write * pricing.get("cache_write", pricing.get("input", 0) * 1.25) / 1_000_000
                 + tokens_out * pricing.get("output", 0) / 1_000_000
             )
 
@@ -927,6 +891,7 @@ async def _iter_response(
             first_tool_name: str | None = None
 
             text_parts: list[str] = []
+            tool_blocks: list[ToolUseBlock] = []
             for block in msg.content:
                 if isinstance(block, ThinkingBlock) and flags.thinking:
                     yield TextDelta(
@@ -941,21 +906,33 @@ async def _iter_response(
                     if first_tool_name is None:
                         first_tool_name = block.name
                     log.info("run_agent.tool_call", tool_name=block.name, tool_input=block.input)
+                    tool_blocks.append(block)
 
-                    if block.name == "Task":
-                        agent_type = block.input.get("subagent_type", "subagent")
-                        subagent_map[block.id] = agent_type
-                        yield SubagentSpawn(
-                            call_id=block.id,
-                            agent_type=agent_type,
-                            task_description=block.input.get("description", ""),
-                        )
-                    # ToolStart is now emitted by PreToolUse hook (real-time),
-                    # not here at AssistantMessage boundary
-
+            # Yield text BEFORE tools so the SSE text block is properly
+            # closed by the first tool-input-start event.  This matches
+            # the protocol expectation: text-start → text-delta → text-end
+            # → tool-input-start → … → tool-output-available.
             if text_parts:
                 yield TextDelta(
                     text="\n".join(text_parts),
+                    subagent_name=subagent_name,
+                )
+
+            # Emit all ToolStarts at once so the UI shows every tool
+            # card immediately, before sequential execution begins.
+            for block in tool_blocks:
+                if block.name == "Task":
+                    agent_type = block.input.get("subagent_type", "subagent")
+                    subagent_map[block.id] = agent_type
+                    yield SubagentSpawn(
+                        call_id=block.id,
+                        agent_type=agent_type,
+                        task_description=block.input.get("description", ""),
+                    )
+                yield ToolStart(
+                    call_id=block.id,
+                    tool_name=block.name,
+                    tool_input=block.input,
                     subagent_name=subagent_name,
                 )
 

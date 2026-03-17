@@ -16,8 +16,8 @@ from strike.api.deps import get_current_user, get_session_factory
 from strike.api.schemas import ChatRequest
 from strike.api.streaming import AISDKStreamFormatter, MessagePersister
 from strike.common.context import current_user_id
-from strike.common.sse_emitter import current_tool_emitter
 from strike.common.flags import MessageFlags
+from strike.common.sse_emitter import current_tool_emitter
 from strike.db.engine import get_session
 from strike.db.models.enums import ConversationSource, ConversationStatus
 from strike.db.models.user import User
@@ -26,6 +26,28 @@ from strike.db.repositories.conversation_repo import ConversationRepository
 log = structlog.get_logger("strike.api.chat")
 
 router = APIRouter()
+
+
+async def _generate_title_bg(
+    title_generator,
+    user_message: str,
+    assistant_response: str,
+    conversation_id: int,
+    session_factory,
+):
+    """Background task: generate title and save to DB. Never blocks the stream."""
+    try:
+        title = await title_generator.generate(
+            user_message=user_message,
+            assistant_response=assistant_response,
+        )
+        async with session_factory() as session:
+            repo = ConversationRepository(session)
+            await repo.update_title(conversation_id, title)
+            await session.commit()
+        log.info("chat.title_generated_bg", conversation_id=conversation_id, title=title)
+    except Exception:
+        log.exception("chat.bg_title_failed", conversation_id=conversation_id)
 
 
 @router.post("/chat")
@@ -189,10 +211,18 @@ async def chat(
             hook_task = asyncio.create_task(_hook_sse_pump())
             agent_task = asyncio.create_task(_agent_event_pump())
 
+            _HEARTBEAT_INTERVAL = 15  # seconds
+
             agent_done = False
             try:
                 while not agent_done:
-                    item = await merge_queue.get()
+                    try:
+                        item = await asyncio.wait_for(
+                            merge_queue.get(), timeout=_HEARTBEAT_INTERVAL
+                        )
+                    except asyncio.TimeoutError:
+                        yield ": heartbeat\n\n"
+                        continue
                     if item is None:
                         # Agent stream finished
                         agent_done = True
@@ -210,10 +240,15 @@ async def chat(
                         if needs_title and isinstance(event, TextDelta):
                             accumulated_text += event.text
 
-                        # Tool events: persist to DB but skip SSE (hooks already emitted)
+                        # Tool events: emit SSE first, then persist
                         if isinstance(event, (ToolStart, ToolEnd)):
+                            if isinstance(event, ToolStart):
+                                # Yield SSE immediately — don't wait for DB write
+                                for line in formatter.format_event(event):
+                                    yield line
                             await persister.handle_event(event)
                             if isinstance(event, ToolEnd):
+                                # ToolEnd SSE is still emitted by PostToolUse hook path
                                 file_diff = derive_file_diff(event)
                                 if file_diff:
                                     await persister.handle_event(file_diff)
@@ -237,29 +272,15 @@ async def chat(
                                     if ltag == "hook_sse":
                                         yield lpayload
 
-                            # Generate title before emitting finish/[DONE]
+                            # Fire-and-forget title generation (no longer blocks finish/[DONE])
                             if needs_title and accumulated_text:
-                                try:
-                                    title = await services.title_generator.generate(
-                                        user_message=user_message,
-                                        assistant_response=accumulated_text,
-                                    )
-                                    async with session_factory() as title_session:
-                                        title_repo = ConversationRepository(title_session)
-                                        await title_repo.update_title(conversation_id, title)
-                                        await title_session.commit()
-                                    for line in formatter.format_title_update(title):
-                                        yield line
-                                    log.info(
-                                        "chat.title_generated",
-                                        conversation_id=conversation_id,
-                                        title=title,
-                                    )
-                                except Exception:
-                                    log.exception(
-                                        "chat.title_generation_failed",
-                                        conversation_id=conversation_id,
-                                    )
+                                asyncio.create_task(_generate_title_bg(
+                                    title_generator=services.title_generator,
+                                    user_message=user_message,
+                                    assistant_response=accumulated_text,
+                                    conversation_id=conversation_id,
+                                    session_factory=session_factory,
+                                ))
                         elif isinstance(event, Error):
                             await persister.handle_error(event)
                         else:
@@ -293,6 +314,7 @@ async def chat(
                 yield line
         finally:
             current_tool_emitter.reset(token)
+            await persister.flush_uncommitted()
             await persister.close()
 
     return StreamingResponse(

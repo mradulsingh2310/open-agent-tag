@@ -185,7 +185,7 @@ class ToolDispatcher:
 
     async def _handle_list_pull_requests(self, inp: dict) -> str:
         if not self._github:
-            return "PR tools not available — GITHUB_TOKEN is not configured."
+            return "PR tools not available — GitHub App is not configured."
         return await self._github.list_open_prs(
             repo=inp["repo"],
             keyword=inp.get("keyword"),
@@ -193,7 +193,7 @@ class ToolDispatcher:
 
     async def _handle_get_pull_request(self, inp: dict) -> str:
         if not self._github:
-            return "PR tools not available — GITHUB_TOKEN is not configured."
+            return "PR tools not available — GitHub App is not configured."
         return await self._github.get_pr(
             repo=inp["repo"],
             pr_number=inp["pr_number"],
@@ -201,7 +201,7 @@ class ToolDispatcher:
 
     async def _handle_get_pr_diff(self, inp: dict) -> str:
         if not self._github:
-            return "PR tools not available — GITHUB_TOKEN is not configured."
+            return "PR tools not available — GitHub App is not configured."
         return await self._github.get_pr_diff(
             repo=inp["repo"],
             pr_number=inp["pr_number"],
@@ -210,7 +210,7 @@ class ToolDispatcher:
 
     async def _handle_read_pr_file(self, inp: dict) -> str:
         if not self._github:
-            return "PR tools not available — GITHUB_TOKEN is not configured."
+            return "PR tools not available — GitHub App is not configured."
         return await self._github.read_pr_file(
             repo=inp["repo"],
             pr_number=inp["pr_number"],
@@ -219,7 +219,7 @@ class ToolDispatcher:
 
     async def _handle_get_pr_files_list(self, inp: dict) -> str:
         if not self._github:
-            return "PR tools not available — GITHUB_TOKEN is not configured."
+            return "PR tools not available — GitHub App is not configured."
         import json
 
         files = await self._github.get_pr_files_list(
@@ -240,7 +240,7 @@ class ToolDispatcher:
 
     async def _handle_post_pr_review(self, inp: dict) -> str:
         if not self._github:
-            return "PR tools not available — GITHUB_TOKEN is not configured."
+            return "PR tools not available — GitHub App is not configured."
         return await self._github.post_review(
             repo=inp["repo"],
             pr_number=inp["pr_number"],
@@ -251,7 +251,7 @@ class ToolDispatcher:
 
     async def _handle_get_pr_review_comments(self, inp: dict) -> str:
         if not self._github:
-            return "PR tools not available — GITHUB_TOKEN is not configured."
+            return "PR tools not available — GitHub App is not configured."
         return await self._github.get_review_comments(
             repo=inp["repo"],
             pr_number=inp["pr_number"],
@@ -259,7 +259,7 @@ class ToolDispatcher:
 
     async def _handle_reply_to_pr_comment(self, inp: dict) -> str:
         if not self._github:
-            return "PR tools not available — GITHUB_TOKEN is not configured."
+            return "PR tools not available — GitHub App is not configured."
         return await self._github.reply_to_review_comment(
             repo=inp["repo"],
             pr_number=inp["pr_number"],
@@ -317,7 +317,7 @@ class ToolDispatcher:
     async def _handle_fetch_changelog_pr_diff(self, inp: dict) -> str:
         """Fetch a PR diff, optionally filtered for monorepo app paths."""
         if not self._github:
-            return "PR tools not available — GITHUB_TOKEN is not configured."
+            return "PR tools not available — GitHub App is not configured."
 
         repo = inp["repo"]
         pr_number = inp["pr_number"]

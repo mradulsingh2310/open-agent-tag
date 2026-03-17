@@ -42,6 +42,6 @@ Follow strict TDD — "If you didn't watch the test fail, you don't know if it t
 CRITICAL: No production code without a failing test first.
 
 ### Phase 5: Ship
-- Call `commit_and_pr` with title format: `bug[jam]: <concise description of fix>`
-- After PR is created, add the Jam link as a PR comment via Bash: `gh pr comment <NUMBER> --body "Jam recording: <URL>"`
+- Call `git_commit` with a descriptive message, then `git_create_pr` with title format: `bug[jam]: <concise description of fix>`
+- After PR is created, report the PR link and add the Jam link in the Slack thread
 - Report the PR link in the Slack thread with a summary of: what the bug was, root cause, what was fixed

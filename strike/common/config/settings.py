@@ -151,7 +151,6 @@ class Settings:
     sandbox_excluded_commands: list[str] = field(
         default_factory=lambda: [
             "git",
-            "gh",
             "mvn",
             "poetry",
             "buf",
@@ -292,7 +291,6 @@ def load_config() -> Settings:
             "sandbox_excluded_commands",
             [
                 "git",
-                "gh",
                 "mvn",
                 "pnpm",
                 "poetry",

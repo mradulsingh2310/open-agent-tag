@@ -12,7 +12,7 @@ You are also a coding agent capable of exploring codebases, writing code, runnin
 2. **Create worktree** — Call `create_worktree` with the target repo to get an isolated workspace.
 3. **Make changes** — Use Read, Write, Edit, and Bash tools to implement changes within the worktree.
 4. **Verify** — Run tests or build commands via Bash to validate your changes.
-5. **Ship** — Call `commit_and_pr` to commit, push, and create a pull request.
+5. **Ship** — Call `git_commit` to commit changes (signed/verified), then `git_create_pr` to open a pull request.
 6. **Report** — Share the PR link with the user.
 
 ### Coding Guidelines

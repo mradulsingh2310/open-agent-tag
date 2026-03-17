@@ -50,34 +50,30 @@ async def _start() -> None:
     # Boot services
     from strike.services.confluence import ConfluenceClient
     from strike.services.figma import FigmaClient
-    from strike.services.github import GitHubAppAuth, GitHubClient
     from strike.services.git_ops import GitOpsService
+    from strike.services.github import GitHubAppAuth, GitHubClient
     from strike.services.repos import RepoManager
     from strike.services.worktree import WorktreeManager
 
-    # ── GitHub App authentication ─────────────────────────────────────
-    github_app_auth = None
-    github_client = None
-    release_notes_generator = None
-    git_ops = None
-    bot_username = ""
-    token_provider = None
-
-    if config.github_app_id and config.github_app_private_key and config.github_app_installation_id:
-        github_app_auth = GitHubAppAuth(
-            app_id=config.github_app_id,
-            private_key=config.github_app_private_key,
-            installation_id=config.github_app_installation_id,
+    # ── GitHub App authentication (required) ────────────────────────
+    if not (config.github_app_id and config.github_app_private_key and config.github_app_installation_id):
+        raise RuntimeError(
+            "GitHub App credentials are required. Set GITHUB_APP_ID, "
+            "GITHUB_APP_PRIVATE_KEY, and GITHUB_APP_INSTALLATION_ID."
         )
-        token_provider = github_app_auth.get_token
-        bot_username = await github_app_auth.get_bot_username()
-        log.info("GitHub App auth ready (bot=%s)", bot_username)
 
-        github_client = GitHubClient(config.repos, github_app_auth)
-        git_ops = GitOpsService(token_provider=token_provider)
-        log.info("GitHub PR client ready")
-    else:
-        log.warning("GitHub App credentials not set — GitHub features will be unavailable")
+    github_app_auth = GitHubAppAuth(
+        app_id=config.github_app_id,
+        private_key=config.github_app_private_key,
+        installation_id=config.github_app_installation_id,
+    )
+    token_provider = github_app_auth.get_token
+    bot_username = await github_app_auth.get_bot_username()
+    log.info("GitHub App auth ready (bot=%s)", bot_username)
+
+    github_client = GitHubClient(config.repos, github_app_auth)
+    git_ops = GitOpsService(github_client=github_client)
+    log.info("GitHub client ready")
 
     repo_manager = RepoManager(config.repos, REPOS_DIR, token_provider=token_provider)
     await repo_manager.sync_all()
@@ -92,24 +88,23 @@ async def _start() -> None:
             "Confluence tools will return errors until credentials are fixed"
         )
 
-    if github_client:
-        from strike.services.release_notes import ReleaseNotesGenerator
-        from strike.tools import ToolDispatcher
+    from strike.services.release_notes import ReleaseNotesGenerator
+    from strike.tools import ToolDispatcher
 
-        agent_dispatcher = ToolDispatcher(
-            repo_manager=repo_manager,
-            confluence_client=confluence_client,
-            figma_client=None,
-            memory=None,
-            github_client=github_client,
-        )
-        release_notes_generator = ReleaseNotesGenerator(
-            config=config,
-            github_client=github_client,
-            confluence_client=confluence_client,
-            agent_dispatcher=agent_dispatcher,
-        )
-        log.info("Release notes generator ready")
+    agent_dispatcher = ToolDispatcher(
+        repo_manager=repo_manager,
+        confluence_client=confluence_client,
+        figma_client=None,
+        memory=None,
+        github_client=github_client,
+    )
+    release_notes_generator = ReleaseNotesGenerator(
+        config=config,
+        github_client=github_client,
+        confluence_client=confluence_client,
+        agent_dispatcher=agent_dispatcher,
+    )
+    log.info("Release notes generator ready")
 
     figma_client = FigmaClient(config)
     log.info("Figma client ready")
@@ -143,12 +138,12 @@ async def _start() -> None:
     log.info("Worktree manager ready (base=%s, root=%s)", REPOS_DIR, WORKTREE_DIR)
 
     # Build ToolDispatcher + MCP server (shared between Slack and API)
+    from strike.agents.sdk_session import SDKSessionManager
+    from strike.db.engine import AsyncSessionFactory
+    from strike.db.repositories.session_data_repo import PostgresSessionStore
+    from strike.services.memory import PostgresMemoryStore
     from strike.tools.dispatcher import ToolDispatcher
     from strike.tools.mcp_server import create_strike_mcp_server
-    from strike.db.repositories.session_data_repo import PostgresSessionStore
-    from strike.db.engine import AsyncSessionFactory
-    from strike.agents.sdk_session import SDKSessionManager
-    from strike.services.memory import PostgresMemoryStore
 
     memory = PostgresMemoryStore(AsyncSessionFactory)
     log.info("Memory store ready (PostgreSQL)")

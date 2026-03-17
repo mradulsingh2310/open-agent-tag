@@ -43,10 +43,14 @@ class Message(Base, SnowflakeIDMixin, TimestampMixin):
     text: Mapped[str | None] = mapped_column(Text, nullable=True)
     call_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
     metadata_: Mapped[dict | None] = mapped_column("metadata", JSONB)
+    branch_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("message_branches.id", ondelete="CASCADE"), nullable=True
+    )
 
     # Relationships
     conversation = relationship("Conversation", back_populates="messages")
     user = relationship("User")
+    branch = relationship("MessageBranch", back_populates="messages")
 
     __table_args__ = (
         Index("ix_messages_conversation_sequence", "conversation_id", "sequence"),
@@ -56,4 +60,5 @@ class Message(Base, SnowflakeIDMixin, TimestampMixin):
             "call_id",
             postgresql_where=call_id.isnot(None),
         ),
+        Index("ix_messages_conv_branch_seq", "conversation_id", "branch_id", "sequence"),
     )

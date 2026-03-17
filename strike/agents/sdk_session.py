@@ -144,7 +144,9 @@ class SDKSessionManager:
         """
         if self._store:
             if is_web:
-                record = await self._store.lookup_by_conversation_id(int(session_key))
+                # Branch session keys are "{conv_id}_b_{branch_id}" — extract conv_id
+                conv_id_str = session_key.split("_b_")[0] if "_b_" in session_key else session_key
+                record = await self._store.lookup_by_conversation_id(int(conv_id_str))
             else:
                 record = await self._store.lookup_by_thread_ts(session_key)
             if record:

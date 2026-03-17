@@ -11,9 +11,12 @@ import logging
 import os
 import shutil
 import time
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 logger = logging.getLogger("strike.worktree")
+
+TokenProvider = Callable[[], Awaitable[str]]
 
 
 class WorktreeManager:
@@ -21,13 +24,17 @@ class WorktreeManager:
 
     def __init__(
         self,
+        *,
         base_repos: str = "/app/repos",
         worktree_root: str = "/app/worktrees",
-        github_token: str = "",
+        token_provider: TokenProvider,
     ) -> None:
         self.BASE_REPOS = base_repos
         self.WORKTREE_ROOT = worktree_root
-        self._github_token = github_token
+        self._token_provider = token_provider
+
+    async def _get_token(self) -> str:
+        return await self._token_provider()
 
     # ------------------------------------------------------------------
     # Internal helpers
@@ -69,7 +76,8 @@ class WorktreeManager:
 
     async def _ensure_auth_remote(self, cwd: str) -> None:
         """Update origin remote URL with GitHub token for authentication."""
-        if not self._github_token:
+        token = await self._get_token()
+        if not token:
             return
         # Get current remote URL
         rc, url, _ = await self._git("remote", "get-url", "origin", cwd=cwd)
@@ -80,7 +88,7 @@ class WorktreeManager:
         if url.startswith("https://github.com/") and "@github.com" not in url:
             auth_url = url.replace(
                 "https://github.com/",
-                f"https://x-access-token:{self._github_token}@github.com/",
+                f"https://x-access-token:{token}@github.com/",
             )
             await self._git("remote", "set-url", "origin", auth_url, cwd=cwd)
 

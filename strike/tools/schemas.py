@@ -83,7 +83,7 @@ _TOOL_GROUPS: dict[str, set[str]] = {
         "get_lucid_document_pages",
         "export_lucid_diagram",
     },
-    "worktree": {"create_worktree", "commit_and_pr"},
+    "worktree": {"create_worktree", "git_commit", "git_create_pr", "git_pull", "git_status"},
 }
 
 
@@ -212,11 +212,23 @@ _TOOL_SCHEMAS: dict[str, dict] = {
     ),
     # Worktree & Git tools
     "create_worktree": _schema(_REPO),
-    "commit_and_pr": _schema(
+    "git_commit": _schema(
         ("worktree_path", "string", "Absolute path to the git worktree directory."),
         ("commit_message", "string", "Git commit message summarising the changes."),
+    ),
+    "git_create_pr": _schema(
+        ("worktree_path", "string", "Absolute path to the git worktree directory."),
         ("pr_title", "string", "Title for the pull request."),
         ("pr_body", "string", "Markdown body / description for the pull request."),
+        ("base", "string", "Base branch for the PR (default: main)."),
+        ("draft", "boolean", "Whether to create a draft PR."),
+        required=["worktree_path", "pr_title", "pr_body"],
+    ),
+    "git_pull": _schema(
+        ("worktree_path", "string", "Absolute path to the git worktree directory."),
+    ),
+    "git_status": _schema(
+        ("worktree_path", "string", "Absolute path to the git worktree directory."),
     ),
 }
 
@@ -264,7 +276,10 @@ _TOOL_DESCRIPTIONS: dict[str, str] = {
     "get_lucid_document_pages": "List all pages in a Lucid document with their IDs and titles.",
     "export_lucid_diagram": "Export a Lucid diagram page as PNG for visual analysis.",
     "create_worktree": "Create an isolated git worktree for making code changes.",
-    "commit_and_pr": "Commit all changes, push the branch, and create a pull request.",
+    "git_commit": "Commit all changes via the GitHub API (commits are GPG-signed/verified).",
+    "git_create_pr": "Create a pull request via the GitHub API.",
+    "git_pull": "Fetch and merge latest changes from the remote branch.",
+    "git_status": "Show the working tree status (modified, added, deleted files).",
 }
 
 

@@ -13,14 +13,14 @@ from typing import Any
 from claude_agent_sdk.types import AssistantMessage, ResultMessage, TextBlock
 
 from strike.common.flags import MessageFlags, parse_message_flags
-from strike.common.formatting.hud import format_context_hud, _format_tokens
+from strike.common.formatting.hud import _format_tokens, format_context_hud
 from strike.common.llm_settings import get_context_window_size
 from strike.common.models import QueuedMessage
 from strike.common.session import get_session_manager
 from strike.db.models.enums import ConversationSource
 from strike.db.repositories.conversation_repo import ConversationRepository
 from strike.db.repositories.user_repo import UserRepository
-from strike.handlers.agent_runner import run_agent_session, _resolve_slack_user
+from strike.handlers.agent_runner import _resolve_slack_user, run_agent_session
 from strike.handlers.question_registry import QuestionRegistry
 from strike.handlers.slack_context import SlackAppContext
 from strike.handlers.slack_helpers import (
