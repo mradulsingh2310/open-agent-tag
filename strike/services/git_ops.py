@@ -1,21 +1,25 @@
-"""Git and GitHub CLI operations for the coding workflow.
+"""Git operations for the coding workflow — API-based commits and PRs.
 
-Provides commit, push, and PR creation capabilities used by the agent
-after making code changes in a git worktree.
+Creates commits via the GitHub Git Data API so they are automatically
+GPG-signed by the GitHub App identity ("Verified" badge).
 """
 
 from __future__ import annotations
 
 import asyncio
+import base64
 import logging
 import os
-from typing import Any
+import re
+
+from strike.services.github import FileChange, GitHubClient
+from strike.services.github.client import parse_github_url
 
 log = logging.getLogger("strike.git_ops")
 
 
 class GitOpsError(Exception):
-    """Raised when a git or gh CLI operation fails."""
+    """Raised when a git operation fails."""
 
     def __init__(self, command: str, stderr: str, returncode: int) -> None:
         self.command = command
@@ -25,10 +29,12 @@ class GitOpsError(Exception):
 
 
 class GitOpsService:
-    """Git and GitHub CLI operations for the coding workflow."""
+    """Git operations for the coding workflow using the GitHub REST API."""
 
-    def __init__(self, github_token: str = "") -> None:
-        self._github_token = github_token
+    def __init__(self, github_client: GitHubClient) -> None:
+        self._github = github_client
+
+    # ── Subprocess helpers ────────────────────────────────────────────
 
     async def _run(
         self,
@@ -64,29 +70,7 @@ class GitOpsService:
         """Run a git command."""
         return await self._run("git", *args, cwd=cwd)
 
-    async def _ensure_auth_remote(self, worktree_path: str) -> None:
-        """Update origin remote URL with GitHub token for authentication."""
-        if not self._github_token:
-            return
-        try:
-            url = await self._git("remote", "get-url", "origin", cwd=worktree_path)
-            if url.startswith("https://github.com/") and "@github.com" not in url:
-                auth_url = url.replace(
-                    "https://github.com/",
-                    f"https://x-access-token:{self._github_token}@github.com/",
-                )
-                await self._git("remote", "set-url", "origin", auth_url, cwd=worktree_path)
-        except GitOpsError:
-            pass  # If we can't get/set URL, proceed anyway
-
-    async def _gh(self, *args: str, cwd: str) -> str:
-        """Run a gh CLI command with GH_TOKEN set."""
-        env_extra = {}
-        if self._github_token:
-            env_extra["GH_TOKEN"] = self._github_token
-        return await self._run("gh", *args, cwd=cwd, env_extra=env_extra)
-
-    # -- Read operations ---------------------------------------------------
+    # ── Read operations ──────────────────────────────────────────────
 
     async def get_branch_name(self, worktree_path: str) -> str:
         """Return the current branch name of the worktree."""
@@ -100,80 +84,149 @@ class GitOpsService:
         """Return the current HEAD commit SHA."""
         return await self._git("rev-parse", "HEAD", cwd=worktree_path)
 
-    # -- Write operations --------------------------------------------------
-
     async def stage_all(self, worktree_path: str) -> None:
         """Stage all changes (new, modified, deleted)."""
         await self._git("add", "-A", cwd=worktree_path)
 
-    async def commit_changes(self, worktree_path: str, message: str) -> str:
-        """Stage all and commit. Returns the new commit SHA.
+    # ── Owner/repo extraction ────────────────────────────────────────
 
-        Raises GitOpsError if there is nothing to commit.
-        """
+    async def _get_owner_repo(self, worktree_path: str) -> tuple[str, str]:
+        """Extract (owner, repo) from the worktree's origin remote URL."""
+        url = await self._git("remote", "get-url", "origin", cwd=worktree_path)
+        # Strip any x-access-token auth from URL before parsing
+        clean_url = re.sub(r"x-access-token:[^@]+@", "", url)
+        return parse_github_url(clean_url)
+
+    # ── Collect changes from worktree ────────────────────────────────
+
+    async def _collect_changes(self, worktree_path: str) -> list[FileChange]:
+        """Read the worktree diff and build a list of FileChange objects."""
         await self.stage_all(worktree_path)
-        await self._git("commit", "-m", message, cwd=worktree_path)
-        sha = await self.get_current_sha(worktree_path)
-        log.info("Committed %s in %s", sha[:8], worktree_path)
-        return sha
+        porcelain = await self._git("status", "--porcelain", cwd=worktree_path)
 
-    async def push_branch(self, worktree_path: str, *, force: bool = False) -> None:
-        """Push the current branch to origin."""
-        await self._ensure_auth_remote(worktree_path)
+        if not porcelain:
+            return []
+
+        changes: list[FileChange] = []
+
+        for line in porcelain.splitlines():
+            if len(line) < 4:
+                continue
+
+            status_code = line[:2].strip()
+            file_path = line[3:]
+
+            # Handle renames: "R  old -> new"
+            if " -> " in file_path:
+                old_path, file_path = file_path.split(" -> ", 1)
+                # Delete the old path
+                changes.append(FileChange(path=old_path, content=None))
+
+            if status_code == "D":
+                changes.append(FileChange(path=file_path, content=None))
+                continue
+
+            # Read the file content
+            full_path = os.path.join(worktree_path, file_path)
+            if not os.path.isfile(full_path):
+                continue
+
+            # Detect file permissions
+            try:
+                ls_output = await self._git(
+                    "ls-files", "-s", file_path, cwd=worktree_path
+                )
+                mode = ls_output.split()[0] if ls_output else "100644"
+            except GitOpsError:
+                mode = "100644"
+
+            # Read content — try text first, fall back to binary
+            try:
+                with open(full_path, "r", encoding="utf-8") as f:
+                    content = f.read()
+                changes.append(
+                    FileChange(path=file_path, content=content, mode=mode)
+                )
+            except UnicodeDecodeError:
+                with open(full_path, "rb") as f:
+                    raw = f.read()
+                b64 = base64.b64encode(raw).decode("ascii")
+                changes.append(
+                    FileChange(
+                        path=file_path,
+                        content=b64,
+                        mode=mode,
+                        encoding="base64",
+                    )
+                )
+
+        return changes
+
+    # ── API-based commit ─────────────────────────────────────────────
+
+    async def commit_via_api(self, worktree_path: str, message: str) -> str:
+        """Commit all worktree changes via the GitHub Git Data API.
+
+        Returns the new commit SHA. The commit will be GPG-signed by the App.
+        After committing, syncs the local worktree to match remote.
+        """
+        owner, repo = await self._get_owner_repo(worktree_path)
         branch = await self.get_branch_name(worktree_path)
-        args = ["push", "origin", branch]
-        if force:
-            args.insert(1, "--force-with-lease")
-        await self._git(*args, cwd=worktree_path)
-        log.info("Pushed %s", branch)
+        parent_sha = await self.get_current_sha(worktree_path)
+        changes = await self._collect_changes(worktree_path)
 
-    async def commit_and_push(self, worktree_path: str, message: str) -> str:
-        """Commit all changes and push. Returns commit SHA."""
-        sha = await self.commit_changes(worktree_path, message)
-        await self.push_branch(worktree_path)
-        return sha
+        if not changes:
+            raise GitOpsError("git status", "nothing to commit, working tree clean", 1)
 
-    async def create_pr(
+        commit_sha = await self._github.commit_files_via_api(
+            owner=owner,
+            repo=repo,
+            branch=branch,
+            message=message,
+            changes=changes,
+            parent_sha=parent_sha,
+        )
+
+        # Sync local worktree to match remote after API commit
+        await self._git("fetch", "origin", branch, cwd=worktree_path)
+        await self._git("reset", "--hard", f"origin/{branch}", cwd=worktree_path)
+
+        log.info("Committed %s via API in %s/%s", commit_sha[:8], owner, repo)
+        return commit_sha
+
+    # ── API-based PR creation ────────────────────────────────────────
+
+    async def create_pr_via_api(
         self,
         worktree_path: str,
-        *,
         title: str,
         body: str,
         base: str = "main",
         draft: bool = False,
     ) -> str:
-        """Create a pull request via `gh pr create`. Returns the PR URL."""
-        args = [
-            "pr",
-            "create",
-            "--title",
-            title,
-            "--body",
-            body,
-            "--base",
-            base,
-        ]
-        if draft:
-            args.append("--draft")
+        """Create a pull request via the GitHub REST API. Returns the PR URL."""
+        owner, repo = await self._get_owner_repo(worktree_path)
+        branch = await self.get_branch_name(worktree_path)
 
-        pr_url = await self._gh(*args, cwd=worktree_path)
+        pr_data = await self._github.create_pull_request(
+            owner=owner,
+            repo=repo,
+            title=title,
+            body=body,
+            head=branch,
+            base=base,
+            draft=draft,
+        )
+
+        pr_url = pr_data["html_url"]
         log.info("Created PR: %s", pr_url)
         return pr_url
 
-    async def commit_push_pr(
-        self,
-        worktree_path: str,
-        *,
-        commit_message: str,
-        pr_title: str,
-        pr_body: str,
-        base: str = "main",
-    ) -> str:
-        """Full workflow: commit → push → create PR. Returns PR URL."""
-        await self.commit_and_push(worktree_path, commit_message)
-        return await self.create_pr(
-            worktree_path,
-            title=pr_title,
-            body=pr_body,
-            base=base,
-        )
+    # ── Pull ─────────────────────────────────────────────────────────
+
+    async def pull(self, worktree_path: str) -> str:
+        """Fetch and merge from remote. Returns status message."""
+        branch = await self.get_branch_name(worktree_path)
+        await self._git("fetch", "origin", branch, cwd=worktree_path)
+        result = await self._git("merge", f"origin/{branch}", "--ff-only", cwd=worktree_path)
+        return result or "Already up to date."
