@@ -38,6 +38,7 @@ from strike.common.config import Settings
 from strike.common.context import (
     current_thread_ts,
     current_slack_context,
+    current_conversation_id,
     current_user_id,
     SlackContext,
 )
@@ -168,6 +169,10 @@ async def run_agent_session(
         if resolved_id is not None:
             db_user_id = resolved_id
             current_user_id.set(db_user_id)
+
+    # Set conversation ID so MCP tools (e.g. register_pr_review) can access it
+    if conversation_id is not None:
+        current_conversation_id.set(conversation_id)
 
     log.info(
         "slack_runner.start",

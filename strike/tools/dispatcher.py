@@ -55,6 +55,7 @@ class ToolDispatcher:
         jam_client=None,
         grafana_client=None,
         lucid_client=None,
+        session_factory=None,
     ):
         self._repo_manager = repo_manager
         self._confluence = confluence_client
@@ -65,6 +66,7 @@ class ToolDispatcher:
         self._jam = jam_client
         self._grafana = grafana_client
         self._lucid = lucid_client
+        self._session_factory = session_factory
 
     @retry(max_retries=3, soft_fail=True)
     async def dispatch(self, tool_name: str, tool_input: dict[str, Any]) -> str | list[dict]:
@@ -266,6 +268,39 @@ class ToolDispatcher:
             comment_id=inp["comment_id"],
             body=inp["body"],
         )
+
+    async def _handle_register_pr_review(self, inp: dict) -> str:
+        if not self._github:
+            return "PR tools not available — GitHub App is not configured."
+        if not self._session_factory:
+            return "Database not available for PR review registration."
+
+        from strike.common.context import current_conversation_id, current_user_id, current_slack_context
+        from strike.db.models.enums import PRReviewIterationSource
+
+        conv_id = current_conversation_id.get()
+        user_id = current_user_id.get()
+
+        if not conv_id:
+            return "No active conversation — cannot register PR review."
+
+        slack_ctx = current_slack_context.get()
+        source = PRReviewIterationSource.SLACK if slack_ctx else PRReviewIterationSource.CHAT
+
+        async with self._session_factory() as session:
+            from strike.services.pr_review_service import PrReviewService
+
+            service = PrReviewService(session, self._github)
+            result = await service.register_review(
+                repo_name=inp["repo"],
+                pr_number=inp["pr_number"],
+                conversation_id=conv_id,
+                source=source,
+                user_id=user_id,
+            )
+            await session.commit()
+
+        return f"PR review registered. Iteration ID: {result['iteration_id']}"
 
     # ── Slack context tools ──────────────────────────────────────────
 

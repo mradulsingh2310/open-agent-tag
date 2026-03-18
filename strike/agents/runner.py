@@ -47,6 +47,7 @@ from strike.agents.events import (
     TextDelta,
     ToolEnd,
     ToolStart,
+    Waiting,
 )
 from strike.agents.sdk_hooks import build_hooks, format_tool_status
 from strike.agents.sdk_session import SDKSession, SDKSessionManager
@@ -65,8 +66,21 @@ from strike.services.worktree import WorktreeManager
 log = structlog.get_logger("strike.runner")
 
 _MODEL_ALIASES = MODEL_ALIASES
-_AGENT_MAX_RETRIES = 3
 _AGENT_BACKOFF_BASE = 2.0
+_AGENT_BACKOFF_CAP = 30  # max seconds between retries
+
+
+def _get_max_retries(elapsed_seconds: float) -> int:
+    """Dynamic retry budget based on session duration.
+
+    Long-running sessions get more retries because there's more
+    accumulated work worth protecting.
+    """
+    if elapsed_seconds > 7200:  # 2+ hours
+        return 8
+    if elapsed_seconds > 1800:  # 30+ min
+        return 5
+    return 3
 
 
 # ---------------------------------------------------------------------------
@@ -463,7 +477,13 @@ async def run_agent(
     session_holder: list[SDKSession | None] = [None]
     hook_event_queue: asyncio.Queue[RunnerEvent] = asyncio.Queue()
 
-    for attempt in range(_AGENT_MAX_RETRIES + 1):
+    max_retries = _get_max_retries(time.monotonic() - start_time)
+
+    for attempt in range(max_retries + 1):
+        # Recalculate max_retries each iteration — session may have become
+        # longer since the loop started (e.g. 29 min → 31 min mid-retry).
+        max_retries = _get_max_retries(time.monotonic() - start_time)
+
         try:
             async for event in _run_single_attempt(
                 user_query=user_query,
@@ -519,7 +539,7 @@ async def run_agent(
                     )
                     async for event in _iter_response(session, {}, flags, tracker, hook_event_queue):
                         yield event
-                    continue
+                    return  # buffer recovery succeeded — don't re-send user query
                 except CLIConnectionError:
                     log.warning(
                         "run_agent.buffer_recovery_subprocess_died",
@@ -529,13 +549,19 @@ async def run_agent(
                 except Exception:
                     log.exception("run_agent.buffer_recovery_failed")
 
-            if attempt == _AGENT_MAX_RETRIES:
+            if attempt >= max_retries:
                 yield Error(
                     message="Sorry, I hit an error while processing your request. Please try again.",
-                    recoverable=False,
+                    recoverable=True,
                 )
                 return
-            delay = _AGENT_BACKOFF_BASE**attempt
+            delay = min(_AGENT_BACKOFF_BASE ** attempt, _AGENT_BACKOFF_CAP)
+            yield Waiting(
+                reason="retrying",
+                retry_after_seconds=int(delay),
+                attempt=attempt + 1,
+                max_attempts=max_retries,
+            )
             await asyncio.sleep(delay)
 
         except (CLIConnectionError, ProcessError) as exc:
@@ -547,13 +573,19 @@ async def run_agent(
             )
             await sdk_manager.evict_dead(session_id)
 
-            if attempt == _AGENT_MAX_RETRIES:
+            if attempt >= max_retries:
                 yield Error(
                     message="Sorry, I hit an error while processing your request. Please try again.",
-                    recoverable=False,
+                    recoverable=True,
                 )
                 return
-            delay = _AGENT_BACKOFF_BASE**attempt
+            delay = min(_AGENT_BACKOFF_BASE ** attempt, _AGENT_BACKOFF_CAP)
+            yield Waiting(
+                reason="reconnecting",
+                retry_after_seconds=int(delay),
+                attempt=attempt + 1,
+                max_attempts=max_retries,
+            )
             await asyncio.sleep(delay)
 
         except Exception:
@@ -563,13 +595,19 @@ async def run_agent(
                 attempt=attempt,
             )
             await sdk_manager.evict_dead(session_id)
-            if attempt == _AGENT_MAX_RETRIES:
+            if attempt >= max_retries:
                 yield Error(
                     message="Sorry, I hit an error while processing your request. Please try again.",
                     recoverable=False,
                 )
                 return
-            delay = _AGENT_BACKOFF_BASE**attempt
+            delay = min(_AGENT_BACKOFF_BASE ** attempt, _AGENT_BACKOFF_CAP)
+            yield Waiting(
+                reason="retrying",
+                retry_after_seconds=int(delay),
+                attempt=attempt + 1,
+                max_attempts=max_retries,
+            )
             await asyncio.sleep(delay)
 
 

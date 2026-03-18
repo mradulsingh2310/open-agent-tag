@@ -10,7 +10,12 @@ from typing import Any
 
 from claude_agent_sdk import tool
 
-from strike.common.context import current_thread_ts, current_slack_context
+from strike.common.context import (
+    current_conversation_id,
+    current_question_emitter,
+    current_slack_context,
+    current_thread_ts,
+)
 
 
 _ASK_SCHEMA = {
@@ -84,18 +89,68 @@ def build_ask_user_tool():
 
         _log = logging.getLogger("strike.mcp.ask_user_question")
 
-        thread_ts = current_thread_ts.get()
         slack_ctx = current_slack_context.get()
 
         if slack_ctx is None:
+            # Web/desktop path — emit SSE event and wait for answer via REST
+            question_emitter = current_question_emitter.get()
+            conv_id = current_conversation_id.get()
+
+            if question_emitter is None or conv_id is None:
+                return {
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": "Error: No Slack or web context available. Cannot post questions.",
+                        }
+                    ]
+                }
+
+            questions = args.get("questions", [])
+            if not questions:
+                return {"content": [{"type": "text", "text": "Error: No questions provided."}]}
+
+            registry = QuestionRegistry.get_instance()
+            pq = registry.register(
+                thread_ts=str(conv_id),
+                questions=questions,
+                channel="web",
+            )
+
+            # Emit SSE event so the frontend shows the question popup
+            await question_emitter(questions, str(conv_id))
+
+            # Block until user answers or 5 min timeout
+            pq = await registry.wait_for_answer(str(conv_id), timeout=300)
+
+            if pq is None:
+                return {
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": "The questions timed out. Continue with your best judgment.",
+                        }
+                    ]
+                }
+
+            if pq.skipped:
+                return {
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": "The user skipped the questions. Continue with your best judgment.",
+                        }
+                    ]
+                }
+
             return {
                 "content": [
-                    {
-                        "type": "text",
-                        "text": "Error: No Slack context available. Cannot post questions.",
-                    }
+                    {"type": "text", "text": json.dumps(pq.answers, indent=2)},
                 ]
             }
+
+        # Slack path — post interactive message with modal trigger
+        thread_ts = current_thread_ts.get()
 
         questions = args.get("questions", [])
         if not questions:

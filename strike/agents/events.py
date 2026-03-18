@@ -29,6 +29,7 @@ class RunnerEventType(str, Enum):
     STEP_FINISH = "step_finish"
     RESULT = "result"
     ERROR = "error"
+    WAITING = "waiting"
 
 
 class RunnerEvent(BaseModel):
@@ -173,3 +174,17 @@ class Error(RunnerEvent):
     message: str
     # True if the caller may retry (e.g. CLIConnectionError that has been evicted)
     recoverable: bool = False
+
+
+class Waiting(RunnerEvent):
+    """The agent is waiting before retrying a transient failure.
+
+    Emitted before each retry sleep so the frontend can show status
+    (e.g. "Retrying... attempt 2/5").
+    """
+
+    type: RunnerEventType = RunnerEventType.WAITING
+    reason: str  # "rate_limited" | "reconnecting" | "retrying"
+    retry_after_seconds: int = 0
+    attempt: int = 0
+    max_attempts: int = 0

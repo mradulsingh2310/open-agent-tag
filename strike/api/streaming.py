@@ -26,6 +26,7 @@ from strike.agents.events import (
     TextDelta,
     ToolEnd,
     ToolStart,
+    Waiting,
 )
 from strike.agents.sdk_hooks import _unwrap_call_tool
 from strike.common.llm_settings import get_context_window_size as _get_context_window
@@ -38,11 +39,16 @@ log = structlog.get_logger("strike.api.streaming")
 # ── SSE helpers ───────────────────────────────────────────────────────────
 
 
-def _sse_line(data: dict | str) -> str:
-    """Format a single SSE data line."""
+def _sse_line(data: dict | str, *, event_id: int | None = None) -> str:
+    """Format a single SSE data line with optional sequence id."""
+    parts: list[str] = []
+    if event_id is not None:
+        parts.append(f"id: {event_id}\n")
     if isinstance(data, str):
-        return f"data: {data}\n\n"
-    return f"data: {json.dumps(data, separators=(',', ':'))}\n\n"
+        parts.append(f"data: {data}\n\n")
+    else:
+        parts.append(f"data: {json.dumps(data, separators=(',', ':'))}\n\n")
+    return "".join(parts)
 
 
 # ── AISDKStreamFormatter ─────────────────────────────────────────────────
@@ -59,9 +65,11 @@ class AISDKStreamFormatter:
 
     def __init__(self, message_id: str | None = None) -> None:
         self._message_id = message_id or str(uuid.uuid4())
+        self._stream_id = str(uuid.uuid4())
         self._text_block_id: str | None = None
         self._text_block_open = False
         self._started = False
+        self._event_seq: int = 0
 
     def format_start(self, conversation_id: int | None = None) -> list[str]:
         """Emit the initial start event followed by an optional conversation-id event.
@@ -75,19 +83,50 @@ class AISDKStreamFormatter:
         it up just like any other data-* event.
         """
         self._started = True
-        lines = [_sse_line({"type": "start", "messageId": self._message_id})]
+        lines = [self._seq_line({"type": "start", "messageId": self._message_id})]
         if conversation_id is not None:
             lines.append(
-                _sse_line({
+                self._seq_line({
                     "type": "data-conversation-id",
-                    "data": {"conversationId": str(conversation_id)},
+                    "data": {
+                        "conversationId": str(conversation_id),
+                        "streamId": self._stream_id,
+                    },
                 })
             )
         return lines
 
+    def _seq_line(self, data: dict | str) -> str:
+        """Emit an SSE line with an auto-incrementing sequence id."""
+        self._event_seq += 1
+        return _sse_line(data, event_id=self._event_seq)
+
+    @property
+    def event_seq(self) -> int:
+        """Current sequence number (for status endpoint)."""
+        return self._event_seq
+
+    @property
+    def stream_id(self) -> str:
+        return self._stream_id
+
     def format_event(self, event: RunnerEvent) -> list[str]:
         """Convert a single RunnerEvent to SSE lines."""
         lines: list[str] = []
+
+        if isinstance(event, Waiting):
+            lines.append(
+                self._seq_line({
+                    "type": "data-waiting",
+                    "data": {
+                        "reason": event.reason,
+                        "retryAfterSeconds": event.retry_after_seconds,
+                        "attempt": event.attempt,
+                        "maxAttempts": event.max_attempts,
+                    },
+                })
+            )
+            return lines
 
         if isinstance(event, TextDelta):
             lines.extend(self._format_text_delta(event))
@@ -106,7 +145,7 @@ class AISDKStreamFormatter:
         elif isinstance(event, SubagentSpawn):
             lines.extend(self._close_text_block())
             lines.append(
-                _sse_line(
+                self._seq_line(
                     {
                         "type": "data-subagent-spawn",
                         "data": {
@@ -128,7 +167,7 @@ class AISDKStreamFormatter:
                 data["progress"] = event.progress
             if event.current_tool:
                 data["currentTool"] = event.current_tool
-            lines.append(_sse_line({"type": "data-agent-status", "data": data}))
+            lines.append(self._seq_line({"type": "data-agent-status", "data": data}))
 
         elif isinstance(event, FileDiff):
             data = {
@@ -143,13 +182,13 @@ class AISDKStreamFormatter:
                 data["additions"] = event.additions
             if event.deletions:
                 data["deletions"] = event.deletions
-            lines.append(_sse_line({"type": "data-file-diff", "data": data}))
+            lines.append(self._seq_line({"type": "data-file-diff", "data": data}))
 
         elif isinstance(event, StepStart):
             data = {"stepNumber": event.step_number}
             if event.snapshot:
                 data["snapshot"] = event.snapshot
-            lines.append(_sse_line({"type": "data-step-start", "data": data}))
+            lines.append(self._seq_line({"type": "data-step-start", "data": data}))
 
         elif isinstance(event, StepFinish):
             data = {
@@ -166,11 +205,11 @@ class AISDKStreamFormatter:
                 data["snapshot"] = event.snapshot
             if event.files_changed:
                 data["filesChanged"] = event.files_changed
-            lines.append(_sse_line({"type": "data-step-finish", "data": data}))
+            lines.append(self._seq_line({"type": "data-step-finish", "data": data}))
 
         elif isinstance(event, Result):
             lines.extend(self._close_text_block())
-            lines.append(_sse_line({
+            lines.append(self._seq_line({
                 "type": "data-result",
                 "data": {
                     "totalCostUsd": event.total_cost_usd,
@@ -180,13 +219,24 @@ class AISDKStreamFormatter:
                     "contextWindowSize": _get_context_window(event.last_model),
                 },
             }))
-            lines.append(_sse_line({"type": "finish"}))
-            lines.append(_sse_line("[DONE]"))
+            lines.append(self._seq_line({"type": "finish"}))
+            lines.append(self._seq_line("[DONE]"))
 
         elif isinstance(event, Error):
             lines.extend(self._close_text_block())
-            lines.append(_sse_line({"type": "error", "errorText": event.message}))
-            lines.append(_sse_line("[DONE]"))
+            if event.recoverable:
+                # Recoverable error: custom event type so frontend can auto-recover.
+                # finish + [DONE] are required to close the AI SDK reader cleanly;
+                # the frontend detects the data-recoverable-error event and auto-reconnects.
+                lines.append(self._seq_line({
+                    "type": "data-recoverable-error",
+                    "data": {"message": event.message},
+                }))
+                lines.append(self._seq_line({"type": "finish"}))
+                lines.append(self._seq_line("[DONE]"))
+            else:
+                lines.append(self._seq_line({"type": "error", "errorText": event.message}))
+                lines.append(self._seq_line("[DONE]"))
 
         return lines
 
@@ -196,10 +246,10 @@ class AISDKStreamFormatter:
         lines: list[str] = []
         if not self._text_block_open:
             self._text_block_id = str(uuid.uuid4())
-            lines.append(_sse_line({"type": "text-start", "id": self._text_block_id}))
+            lines.append(self._seq_line({"type": "text-start", "id": self._text_block_id}))
             self._text_block_open = True
         lines.append(
-            _sse_line(
+            self._seq_line(
                 {
                     "type": "text-delta",
                     "id": self._text_block_id,
@@ -212,7 +262,7 @@ class AISDKStreamFormatter:
     def _close_text_block(self) -> list[str]:
         if self._text_block_open and self._text_block_id:
             self._text_block_open = False
-            return [_sse_line({"type": "text-end", "id": self._text_block_id})]
+            return [self._seq_line({"type": "text-end", "id": self._text_block_id})]
         return []
 
     # ── Tool events ───────────────────────────────────────────────────
@@ -220,14 +270,14 @@ class AISDKStreamFormatter:
     def _format_tool_start(self, event: ToolStart) -> list[str]:
         short_name, effective_input = _unwrap_call_tool(event.tool_name, event.tool_input)
         lines = [
-            _sse_line(
+            self._seq_line(
                 {
                     "type": "tool-input-start",
                     "toolCallId": event.call_id,
                     "toolName": short_name,
                 }
             ),
-            _sse_line(
+            self._seq_line(
                 {
                     "type": "tool-input-available",
                     "toolCallId": event.call_id,
@@ -237,7 +287,7 @@ class AISDKStreamFormatter:
             ),
         ]
         if event.subagent_call_id:
-            lines.append(_sse_line({
+            lines.append(self._seq_line({
                 "type": "data-tool-agent-map",
                 "data": {
                     "toolCallId": event.call_id,
@@ -251,7 +301,7 @@ class AISDKStreamFormatter:
         if event.is_error:
             output = {"error": event.output}
         return [
-            _sse_line(
+            self._seq_line(
                 {
                     "type": "tool-output-available",
                     "toolCallId": event.call_id,
@@ -266,7 +316,7 @@ class AISDKStreamFormatter:
         Sent after the last content event but before finish/[DONE].
         """
         return [
-            _sse_line(
+            self._seq_line(
                 {
                     "type": "data-title-update",
                     "data": {"title": title},

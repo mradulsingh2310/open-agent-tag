@@ -54,6 +54,7 @@ _TOOL_GROUPS: dict[str, set[str]] = {
         "post_pr_review",
         "get_pr_review_comments",
         "reply_to_pr_comment",
+        "register_pr_review",
     },
     "slack": {
         "search_slack",
@@ -142,6 +143,7 @@ _TOOL_SCHEMAS: dict[str, dict] = {
         ("comment_id", "integer", "ID of the review comment to reply to."),
         ("body", "string", "Reply text."),
     ),
+    "register_pr_review": _schema(_REPO, _PR_NUMBER),
     "search_slack": _schema(
         ("query", "string", "Slack search query with optional modifiers."),
     ),
@@ -255,6 +257,7 @@ _TOOL_DESCRIPTIONS: dict[str, str] = {
     "post_pr_review": "Post a PR review with inline comments to GitHub.",
     "get_pr_review_comments": "Fetch all review comments on a PR.",
     "reply_to_pr_comment": "Reply to a specific PR review comment.",
+    "register_pr_review": "Register a PR review in Strike's database so it appears in the PR Reviews UI. Call this before starting a PR review.",
     "search_slack": "Search Slack workspace messages. Supports modifiers: in:#channel, from:@user, before:, after:.",
     "read_slack_thread": "Read a Slack thread. Returns verbatim messages or summary.",
     "resolve_slack_link": "Resolve a Slack permalink URL to its message content and thread context.",

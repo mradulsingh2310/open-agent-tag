@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import time
+from dataclasses import dataclass, field
 from typing import AsyncGenerator
 
 import structlog
@@ -10,12 +12,12 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from strike.agents.events import Error, Result, TextDelta, ToolEnd, ToolStart
+from strike.agents.events import Error, Result, TextDelta, ToolEnd, ToolStart, Waiting
 from strike.agents.runner import derive_file_diff, run_agent
 from strike.api.deps import get_current_user, get_session_factory
 from strike.api.schemas import ChatRequest
 from strike.api.streaming import AISDKStreamFormatter, MessagePersister
-from strike.common.context import current_user_id
+from strike.common.context import current_conversation_id, current_question_emitter, current_user_id
 from strike.common.flags import MessageFlags
 from strike.common.sse_emitter import current_tool_emitter
 from strike.db.engine import get_session
@@ -26,6 +28,51 @@ from strike.db.repositories.conversation_repo import ConversationRepository
 log = structlog.get_logger("strike.api.chat")
 
 router = APIRouter()
+
+
+# ── Stream status registry (in-memory, single-process) ────────────────
+
+
+@dataclass
+class StreamState:
+    stream_id: str
+    last_seq: int = 0
+    last_event_type: str = ""
+    started_at: float = field(default_factory=time.monotonic)
+    last_event_at: float = field(default_factory=time.monotonic)
+    recoverable_error: bool = False
+
+
+_active_streams: dict[int, StreamState] = {}
+
+
+@router.get("/chat/{conversation_id}/status")
+async def stream_status(
+    conversation_id: int,
+    user: "User" = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Check if a stream is currently active for this conversation."""
+    conv_repo = ConversationRepository(session)
+    role = await conv_repo.check_access(conversation_id, user.id)
+    if role is None:
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    state = _active_streams.get(conversation_id)
+    if state is None:
+        return {
+            "stream_active": False,
+            "last_seq": 0,
+            "last_event_type": "",
+            "recoverable_error": False,
+        }
+    return {
+        "stream_active": True,
+        "stream_id": state.stream_id,
+        "last_seq": state.last_seq,
+        "last_event_type": state.last_event_type,
+        "recoverable_error": state.recoverable_error,
+    }
 
 
 async def _generate_title_bg(
@@ -153,7 +200,23 @@ async def chat(
             for line in formatter.format_event(event):
                 await hook_sse_queue.put(line)
 
+        async def _web_question_emitter(questions: list, conv_id: str) -> None:
+            """Push a question SSE event to the client."""
+            import json as _json
+
+            sse_data = {
+                "type": "data-question",
+                "data": {
+                    "conversationId": conv_id,
+                    "questions": questions,
+                },
+            }
+            line = f"data: {_json.dumps(sse_data, separators=(',', ':'))}\n\n"
+            await hook_sse_queue.put(line)
+
         token = current_tool_emitter.set(_web_tool_emitter)
+        conv_id_token = current_conversation_id.set(conversation_id)
+        question_emitter_token = current_question_emitter.set(_web_question_emitter)
 
         # ── Dual-generator merge infrastructure ────────────────────
         merge_queue: asyncio.Queue[tuple[str, object] | None] = asyncio.Queue()
@@ -208,11 +271,16 @@ async def chat(
             for line in formatter.format_start(conversation_id=conversation_id):
                 yield line
 
+            # Register stream in status registry
+            _active_streams[conversation_id] = StreamState(
+                stream_id=formatter.stream_id,
+            )
+
             # Launch both pumps
             hook_task = asyncio.create_task(_hook_sse_pump())
             agent_task = asyncio.create_task(_agent_event_pump())
 
-            _HEARTBEAT_INTERVAL = 15  # seconds
+            _HEARTBEAT_INTERVAL = 10  # seconds
 
             agent_done = False
             try:
@@ -236,6 +304,21 @@ async def chat(
                         yield payload
                     elif tag == "agent_event":
                         event = payload
+
+                        # Update stream status registry
+                        stream_state = _active_streams.get(conversation_id)
+                        if stream_state:
+                            stream_state.last_seq = formatter.event_seq
+                            stream_state.last_event_type = event.type.value if hasattr(event, "type") else ""
+                            stream_state.last_event_at = time.monotonic()
+                            if isinstance(event, Error) and event.recoverable:
+                                stream_state.recoverable_error = True
+
+                        # Waiting events: just emit SSE, don't persist
+                        if isinstance(event, Waiting):
+                            for line in formatter.format_event(event):
+                                yield line
+                            continue
 
                         # Accumulate text for title generation
                         if needs_title and isinstance(event, TextDelta):
@@ -314,7 +397,10 @@ async def chat(
             for line in formatter.format_event(Error(message="Internal server error")):
                 yield line
         finally:
+            _active_streams.pop(conversation_id, None)
             current_tool_emitter.reset(token)
+            current_conversation_id.reset(conv_id_token)
+            current_question_emitter.reset(question_emitter_token)
             await persister.flush_uncommitted()
             await persister.close()
 

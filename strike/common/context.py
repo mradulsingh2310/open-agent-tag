@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Awaitable, Callable
 
 current_thread_ts: ContextVar[str] = ContextVar("current_thread_ts")
 
@@ -38,3 +38,12 @@ current_subagent_call_id: ContextVar[str | None] = ContextVar(
 # before running the agent.  Read by ToolDispatcher for user-scoped operations
 # (e.g., memory store/search).
 current_user_id: ContextVar[int | None] = ContextVar("current_user_id", default=None)
+
+# Conversation ID for the current web session (set by API chat endpoint)
+current_conversation_id: ContextVar[int | None] = ContextVar("current_conversation_id", default=None)
+
+# Question emitter for web — pushes SSE events to the HTTP response
+QuestionEmitterFn = Callable[[list[dict], str], Awaitable[None]]
+current_question_emitter: ContextVar[QuestionEmitterFn | None] = ContextVar(
+    "current_question_emitter", default=None
+)

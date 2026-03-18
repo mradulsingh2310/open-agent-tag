@@ -176,6 +176,7 @@ async def _start() -> None:
         jam_client=jam_client,
         grafana_client=grafana_client,
         lucid_client=lucid_client,
+        session_factory=AsyncSessionFactory,
     )
     log.info("ToolDispatcher ready")
 
