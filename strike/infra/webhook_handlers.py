@@ -111,6 +111,7 @@ async def handle_pull_request(payload: dict, app: web.Application) -> web.Respon
     action = payload.get("action", "")
     pr = payload.get("pull_request", {})
     repo_full_name = payload.get("repository", {}).get("full_name", "")
+    sender_login = payload.get("sender", {}).get("login")
 
     github_client = app.get("github_client")
     if not github_client:
@@ -127,8 +128,8 @@ async def handle_pull_request(payload: dict, app: web.Application) -> web.Respon
     head_sha = pr.get("head", {}).get("sha", "")
 
     log.info(
-        "PR event: action=%s repo=%s pr=#%s labels=%s",
-        action, repo_name, pr_number, labels,
+        "PR event: action=%s repo=%s pr=#%s labels=%s sender=%s",
+        action, repo_name, pr_number, labels, sender_login,
     )
 
     review_session_manager = app.get("review_session_manager")
@@ -138,9 +139,9 @@ async def handle_pull_request(payload: dict, app: web.Application) -> web.Respon
     if action in ("opened", "reopened", "labeled"):
         if not has_review_label:
             return web.json_response({"status": "ignored", "reason": "no strike-review label"})
-        # Trigger new review
+        # Trigger new review — pass sender_login for user resolution
         asyncio.create_task(
-            _trigger_review_bg(app, repo_name, pr_number, head_sha)
+            _trigger_review_bg(app, repo_name, pr_number, head_sha, sender_login=sender_login)
         )
         return web.json_response({"status": "accepted", "action": "review_triggered"})
 
@@ -156,9 +157,9 @@ async def handle_pull_request(payload: dict, app: web.Application) -> web.Respon
             log.info("Queued sync SHA %s for active review %s", head_sha[:8], session_key)
             return web.json_response({"status": "accepted", "action": "sync_queued"})
         else:
-            # No active review — start fresh
+            # No active review — start fresh — sender is the person who pushed
             asyncio.create_task(
-                _trigger_review_bg(app, repo_name, pr_number, head_sha)
+                _trigger_review_bg(app, repo_name, pr_number, head_sha, sender_login=sender_login)
             )
             return web.json_response({"status": "accepted", "action": "review_triggered"})
 
@@ -173,11 +174,20 @@ async def handle_pull_request(payload: dict, app: web.Application) -> web.Respon
     return web.json_response({"status": "ignored", "reason": f"unhandled action: {action}"})
 
 
-async def _trigger_review_bg(app: web.Application, repo_name: str, pr_number: int, head_sha: str):
+async def _trigger_review_bg(
+    app: web.Application,
+    repo_name: str,
+    pr_number: int,
+    head_sha: str,
+    *,
+    sender_login: str | None = None,
+):
     """Background task to run a full PR review."""
     try:
         from strike.infra.review_session import trigger_webhook_review
-        await trigger_webhook_review(app, repo_name, pr_number, head_sha)
+        await trigger_webhook_review(
+            app, repo_name, pr_number, head_sha, sender_login=sender_login,
+        )
     except Exception:
         log.exception("Review failed for %s PR #%s", repo_name, pr_number)
 

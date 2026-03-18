@@ -162,6 +162,46 @@ class GitHubPRsMixin:
             return []
         return data
 
+    async def list_user_prs(self, repo: str, author: str, state: str = "open") -> list[dict]:
+        """List PRs by a specific author. Returns raw GitHub API PR dicts."""
+        owner, slug = self._resolve(repo)
+        status, data, headers = await self._api_get(
+            f"/repos/{owner}/{slug}/pulls",
+            state=state,
+            per_page="30",
+            sort="updated",
+            direction="desc",
+        )
+        if status != 200:
+            return []
+        return [p for p in data if p.get("user", {}).get("login") == author]
+
+    async def get_pr_raw(self, repo: str, pr_number: int) -> dict | None:
+        """Get raw PR data dict from GitHub API."""
+        owner, slug = self._resolve(repo)
+        status, data, headers = await self._api_get(f"/repos/{owner}/{slug}/pulls/{pr_number}")
+        if status != 200:
+            return None
+        return data
+
+    async def update_pr(self, repo: str, pr_number: int, *, title: str | None = None, body: str | None = None) -> dict | None:
+        """Update PR title and/or description."""
+        owner, slug = self._resolve(repo)
+        payload = {}
+        if title is not None:
+            payload["title"] = title
+        if body is not None:
+            payload["body"] = body
+        if not payload:
+            return None
+        status, data, headers = await self._api_patch(
+            f"/repos/{owner}/{slug}/pulls/{pr_number}",
+            json_body=payload,
+        )
+        if status != 200:
+            return None
+        return data
+
     async def get_prs_for_commits(self, repo: str, shas: list[str]) -> list[dict]:
         """Map commit SHAs to merged PRs (deduplicated, preserving order)."""
         owner, slug = self._resolve(repo)

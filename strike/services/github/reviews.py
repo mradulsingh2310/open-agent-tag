@@ -99,3 +99,120 @@ class GitHubReviewsMixin:
             return self._format_error(status, data, headers)
 
         return f"Reply posted to comment #{comment_id}."
+
+    async def resolve_review_thread(self, repo: str, pr_number: int, thread_id: str) -> dict:
+        """Resolve a PR review thread via the GraphQL API.
+
+        GitHub REST API doesn't support resolving threads, so we use GraphQL.
+        Returns {"success": True} or {"success": False, "error": "..."}.
+        """
+        query = """
+        mutation ResolveThread($threadId: ID!) {
+            resolveReviewThread(input: {threadId: $threadId}) {
+                thread {
+                    isResolved
+                }
+            }
+        }
+        """
+        import aiohttp
+
+        session = await self._get_session()
+        url = "https://api.github.com/graphql"
+        payload = {"query": query, "variables": {"threadId": thread_id}}
+
+        async with session.post(url, json=payload) as resp:
+            if resp.status != 200:
+                body = await resp.text()
+                return {"success": False, "error": f"GraphQL error ({resp.status}): {body[:200]}"}
+            data = await resp.json()
+            if "errors" in data:
+                return {"success": False, "error": str(data["errors"][:2])}
+            return {"success": True}
+
+    async def get_review_threads(self, repo: str, pr_number: int) -> list[dict]:
+        """Fetch all review comments with thread information (including resolved status).
+
+        Returns list of comment dicts with additional 'is_resolved' and 'thread_id' fields.
+        Uses GraphQL for thread resolution status.
+        """
+        owner, slug = self._resolve(repo)
+
+        query = """
+        query PRReviewThreads($owner: String!, $repo: String!, $number: Int!, $cursor: String) {
+            repository(owner: $owner, name: $repo) {
+                pullRequest(number: $number) {
+                    reviewThreads(first: 100, after: $cursor) {
+                        nodes {
+                            id
+                            isResolved
+                            path
+                            line
+                            diffSide
+                            comments(first: 50) {
+                                nodes {
+                                    id
+                                    databaseId
+                                    body
+                                    author { login }
+                                    createdAt
+                                    updatedAt
+                                    path
+                                    line: originalLine
+                                    diffHunk
+                                }
+                            }
+                        }
+                        pageInfo {
+                            hasNextPage
+                            endCursor
+                        }
+                    }
+                }
+            }
+        }
+        """
+
+        session = await self._get_session()
+        url = "https://api.github.com/graphql"
+        threads = []
+        cursor = None
+
+        while True:
+            variables = {"owner": owner, "repo": slug, "number": pr_number, "cursor": cursor}
+            async with session.post(url, json={"query": query, "variables": variables}) as resp:
+                if resp.status != 200:
+                    log.error("GraphQL error fetching threads: %d", resp.status)
+                    break
+                data = await resp.json()
+                if "errors" in data:
+                    log.error("GraphQL errors: %s", data["errors"][:2])
+                    break
+
+                pr_data = data.get("data", {}).get("repository", {}).get("pullRequest", {})
+                review_threads = pr_data.get("reviewThreads", {})
+
+                for thread in review_threads.get("nodes", []):
+                    thread_id = thread["id"]
+                    is_resolved = thread["isResolved"]
+                    for comment in thread.get("comments", {}).get("nodes", []):
+                        threads.append({
+                            "id": comment["databaseId"],
+                            "body": comment["body"],
+                            "author": comment.get("author", {}).get("login", "unknown"),
+                            "path": comment.get("path") or thread.get("path"),
+                            "line": comment.get("line") or thread.get("line"),
+                            "diff_hunk": comment.get("diffHunk", ""),
+                            "is_resolved": is_resolved,
+                            "thread_id": thread_id,
+                            "created_at": comment.get("createdAt"),
+                            "updated_at": comment.get("updatedAt"),
+                        })
+
+                page_info = review_threads.get("pageInfo", {})
+                if page_info.get("hasNextPage"):
+                    cursor = page_info["endCursor"]
+                else:
+                    break
+
+        return threads
