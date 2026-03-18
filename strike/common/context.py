@@ -27,6 +27,13 @@ current_slack_context: ContextVar[SlackContext | None] = ContextVar(
 # Transport-agnostic — not tied to Slack or any specific consumer.
 current_subagent: ContextVar[str | None] = ContextVar("current_subagent", default=None)
 
+# call_id of the parent Task tool that spawned the current subagent.
+# Set alongside current_subagent so SSE consumers can link tool calls
+# back to their parent agent card.
+current_subagent_call_id: ContextVar[str | None] = ContextVar(
+    "current_subagent_call_id", default=None
+)
+
 # Authenticated user's DB ID — set by API chat endpoint or Slack handler
 # before running the agent.  Read by ToolDispatcher for user-scoped operations
 # (e.g., memory store/search).

@@ -28,6 +28,7 @@ from strike.agents.events import (
     ToolStart,
 )
 from strike.agents.sdk_hooks import _unwrap_call_tool
+from strike.common.llm_settings import get_context_window_size as _get_context_window
 from strike.db.models.enums import MessageRole, MessageType
 from strike.db.repositories.message_repo import MessageRepository
 
@@ -175,6 +176,8 @@ class AISDKStreamFormatter:
                     "totalCostUsd": event.total_cost_usd,
                     "lastModel": event.last_model,
                     "roundCount": event.round_count,
+                    "contextTokens": event.context_tokens,
+                    "contextWindowSize": _get_context_window(event.last_model),
                 },
             }))
             lines.append(_sse_line({"type": "finish"}))
@@ -216,7 +219,7 @@ class AISDKStreamFormatter:
 
     def _format_tool_start(self, event: ToolStart) -> list[str]:
         short_name, effective_input = _unwrap_call_tool(event.tool_name, event.tool_input)
-        return [
+        lines = [
             _sse_line(
                 {
                     "type": "tool-input-start",
@@ -233,6 +236,15 @@ class AISDKStreamFormatter:
                 }
             ),
         ]
+        if event.subagent_call_id:
+            lines.append(_sse_line({
+                "type": "data-tool-agent-map",
+                "data": {
+                    "toolCallId": event.call_id,
+                    "subagentCallId": event.subagent_call_id,
+                },
+            }))
+        return lines
 
     def _format_tool_end(self, event: ToolEnd) -> list[str]:
         output: Any = event.output
