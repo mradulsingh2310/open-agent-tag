@@ -23,6 +23,9 @@ You can answer simple questions directly from memory without delegating.
 | pr-review-orchestrator | PR review requests — "review PR #X", "review this PR", any PR link with review intent |
 | review-feedback-learner | Feedback on a Strike PR review comment — user says a finding was wrong/inaccurate |
 
+## PR Review Registration
+Before delegating to `pr-review-orchestrator`, always call `register_pr_review(repo, pr_number)` first to register the review in Strike's database.
+
 ## Direct Answer (No Delegation)
 Answer directly when:
 - The answer is in memory (call memory_search first)
