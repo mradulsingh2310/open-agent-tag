@@ -56,6 +56,11 @@ class GenerateDescriptionResponse(BaseModel):
     suggested_description: str
 
 
+class GenerateContentResponse(BaseModel):
+    suggested_title: str
+    suggested_description: str
+
+
 class PatchPRRequest(BaseModel):
     title: str | None = None
     description: str | None = None
@@ -643,6 +648,37 @@ async def strike_reply(
 
 # ── Title/Description ─────────────────────────────────────────────────
 
+async def _generate_pr_content(request: Request, repo_name: str, pr_number: int) -> dict[str, str]:
+    """Shared helper: single LLM call → structured {title, description}."""
+    services = request.app.state.services
+    github_client = _get_github_client(request)
+    if not github_client:
+        raise HTTPException(status_code=503, detail="GitHub client not configured")
+
+    diff = await github_client.get_pr_diff(repo_name, pr_number)
+    pr_raw = await github_client.get_pr_raw(repo_name, pr_number)
+    pr_meta = pr_raw or {}
+
+    gen = getattr(services, "pr_content_generator", None)
+    if not gen:
+        return {
+            "title": f"PR #{pr_number}",
+            "description": f"## Changes\n\nThis PR modifies {pr_meta.get('changed_files', 0)} files.",
+        }
+
+    return await gen.generate(
+        diff=diff,
+        current_title=pr_meta.get("title", ""),
+        current_description=pr_meta.get("body", ""),
+        author=pr_meta.get("user", {}).get("login", ""),
+        head_branch=pr_meta.get("head", {}).get("ref", ""),
+        base_branch=pr_meta.get("base", {}).get("ref", ""),
+        file_count=pr_meta.get("changed_files", 0),
+        additions=pr_meta.get("additions", 0),
+        deletions=pr_meta.get("deletions", 0),
+    )
+
+
 @router.post("/prs/{repo_name}/{pr_number}/generate-title")
 async def generate_title(
     repo_name: str,
@@ -651,26 +687,9 @@ async def generate_title(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
-    """AI-generate a better PR title based on the diff."""
-    services = request.app.state.services
-    github_client = _get_github_client(request)
-    if not github_client:
-        raise HTTPException(status_code=503, detail="GitHub client not configured")
-
-    diff = await github_client.get_pr_diff(repo_name, pr_number)
-    pr_info = await github_client.get_pr(repo_name, pr_number)
-
-    # Use title generator pattern
-    title_gen = getattr(services, "title_generator", None)
-    if title_gen:
-        suggested = await title_gen.generate(
-            user_message=f"Generate a concise PR title for these changes:\n{diff[:2000]}",
-            assistant_response=pr_info[:500],
-        )
-    else:
-        suggested = f"PR #{pr_number}"
-
-    return GenerateTitleResponse(suggested_title=suggested)
+    """AI-generate a PR title using full diff context and Conventional Commits."""
+    result = await _generate_pr_content(request, repo_name, pr_number)
+    return GenerateTitleResponse(suggested_title=result["title"])
 
 
 @router.post("/prs/{repo_name}/{pr_number}/generate-description")
@@ -681,16 +700,25 @@ async def generate_description(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
-    """AI-generate a better PR description based on the diff."""
-    services = request.app.state.services
-    github_client = _get_github_client(request)
-    if not github_client:
-        raise HTTPException(status_code=503, detail="GitHub client not configured")
+    """AI-generate a comprehensive PR description from the full diff."""
+    result = await _generate_pr_content(request, repo_name, pr_number)
+    return GenerateDescriptionResponse(suggested_description=result["description"])
 
-    diff = await github_client.get_pr_diff(repo_name, pr_number)
-    # TODO: Use a proper LLM call to generate description from diff
-    suggested = f"## Changes\n\nThis PR modifies files as shown in the diff.\n\n{diff[:1000]}"
-    return GenerateDescriptionResponse(suggested_description=suggested)
+
+@router.post("/prs/{repo_name}/{pr_number}/generate-content")
+async def generate_content(
+    repo_name: str,
+    pr_number: int,
+    request: Request,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """AI-generate both PR title and description in a single structured call."""
+    result = await _generate_pr_content(request, repo_name, pr_number)
+    return GenerateContentResponse(
+        suggested_title=result["title"],
+        suggested_description=result["description"],
+    )
 
 
 @router.patch("/prs/{repo_name}/{pr_number}")

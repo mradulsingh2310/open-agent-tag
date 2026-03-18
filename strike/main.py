@@ -207,6 +207,15 @@ async def _start() -> None:
         strike_settings.title_generation_model,
     )
 
+    # PR content generator (title + description, Haiku-based)
+    from strike.services.pr_content_generator import PRContentGenerator
+
+    pr_content_generator = PRContentGenerator(
+        api_key=config.anthropic_api_key,
+        model=strike_settings.title_generation_model,
+    )
+    log.info("PR content generator ready")
+
     # Review session manager for webhook-triggered reviews
     from strike.infra.review_session import WebhookReviewSessionManager
 
@@ -228,6 +237,7 @@ async def _start() -> None:
         git_ops=git_ops,
         memory=memory,
         title_generator=title_generator,
+        pr_content_generator=pr_content_generator,
         confluence_client=confluence_client,
         figma_client=figma_client,
         github_client=github_client,
