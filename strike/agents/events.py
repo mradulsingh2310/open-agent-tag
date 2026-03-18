@@ -55,6 +55,8 @@ class ToolStart(RunnerEvent):
     tool_input: dict[str, Any]
     # Which subagent invoked the tool (empty string = main agent)
     subagent_name: str = ""
+    # call_id of the parent Task tool (for grouping under inline agent cards)
+    subagent_call_id: str = ""
 
 
 class ToolEnd(RunnerEvent):
@@ -68,6 +70,8 @@ class ToolEnd(RunnerEvent):
     is_error: bool = False
     # Which subagent invoked the tool (empty string = main agent)
     subagent_name: str = ""
+    # call_id of the parent Task tool (for grouping under inline agent cards)
+    subagent_call_id: str = ""
 
 
 class SubagentSpawn(RunnerEvent):

@@ -307,9 +307,10 @@ def _inject_tool_end_hook(
         ):
             is_error = True
 
-        from strike.common.context import current_subagent
+        from strike.common.context import current_subagent, current_subagent_call_id
 
         subagent = current_subagent.get(None) or ""
+        subagent_cid = current_subagent_call_id.get(None) or ""
 
         event = ToolEnd(
             call_id=tool_use_id,
@@ -318,6 +319,7 @@ def _inject_tool_end_hook(
             output=_serialize_tool_output(tool_response),
             is_error=is_error,
             subagent_name=subagent,
+            subagent_call_id=subagent_cid,
         )
 
         # Emit SSE immediately via ContextVar callback (web only)
@@ -817,7 +819,7 @@ async def _iter_response(
       - StepStart, StepFinish (per-API-turn boundaries with snapshots)
       - Result, Error (terminal events)
     """
-    from strike.common.context import current_subagent
+    from strike.common.context import current_subagent, current_subagent_call_id
 
     last_model = "unknown"
     step_number = 0
@@ -922,6 +924,7 @@ async def _iter_response(
 
             # Set current_subagent so hooks (PreToolUse/PostToolUse) can read it
             subagent_token = current_subagent.set(subagent_name or None)
+            subagent_cid_token = current_subagent_call_id.set(parent_id if subagent_name else None)
 
             # ----- AgentStatus for subagents -----
             has_text = False
@@ -972,6 +975,7 @@ async def _iter_response(
                     tool_name=block.name,
                     tool_input=block.input,
                     subagent_name=subagent_name,
+                    subagent_call_id=parent_id or "",
                 )
 
             # Emit AgentStatus for subagents based on content type
@@ -995,6 +999,7 @@ async def _iter_response(
                         yield status_evt
 
             current_subagent.reset(subagent_token)
+            current_subagent_call_id.reset(subagent_cid_token)
 
         elif isinstance(msg, ResultMessage):
             # Drain hook events first (includes final ToolEnd events)
