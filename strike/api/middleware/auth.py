@@ -30,7 +30,7 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(self, request: Request, call_next) -> Response:
         # Pass through anything outside the API prefix
-        if not request.url.path.startswith("/api/v1/"):
+        if not request.url.path.startswith("/strike/api/v1/"):
             return await call_next(request)
 
         # Pass through CORS preflight — the CORSMiddleware (outermost) handles it,

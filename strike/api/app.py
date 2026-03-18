@@ -7,13 +7,15 @@ from typing import TYPE_CHECKING
 
 import structlog
 import uvicorn
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from strike.api.auth.jwks import JWKSCache
 from strike.api.auth.jwt_validator import JWTValidator
 from strike.api.middleware.auth import JWTAuthMiddleware
 from strike.common.config.settings import strike_settings
+from strike.infra.health import handle_github_webhook
 
 if TYPE_CHECKING:
     from strike.services.app_services import AppServices
@@ -38,7 +40,7 @@ def create_app(services: AppServices) -> FastAPI:
 
     Middleware order (outermost → innermost):
     1. CORSMiddleware  — handles preflight before auth sees the request
-    2. JWTAuthMiddleware — validates Bearer token on /api/v1/* routes
+    2. JWTAuthMiddleware — validates Bearer token on /strike/api/v1/* routes
 
     Args:
         services: Shared application services (created in main.py).
@@ -83,17 +85,30 @@ def create_app(services: AppServices) -> FastAPI:
     # ── Routes ────────────────────────────────────────────────────────
     from strike.api.routes import router
 
-    app.include_router(router, prefix="/api/v1")
+    app.include_router(router, prefix="/strike/api/v1")
+
+    @app.get("/strike/health")
+    async def health():
+        return {"status": "ok"}
+
+    @app.post("/strike/webhook/github")
+    async def github_webhook(request: Request):
+        return await handle_github_webhook(request)
 
     return app
 
 
-async def start_api_server(services: AppServices) -> None:
+async def start_api_server(services: AppServices, **webhook_deps) -> None:
     """Start the Strike API server as an async task.
 
-    Same pattern as the embedded proxy: uvicorn.Config + uvicorn.Server.
+    Args:
+        services: Shared application services.
+        **webhook_deps: Dependencies for the GitHub webhook handler
+            (webhook_secret, release_notes_generator, github_client, config, etc.)
     """
     app = create_app(services)
+    # Store webhook dependencies on app.state for the webhook handler
+    app.state.webhook_deps = webhook_deps
     config = uvicorn.Config(
         app,
         host=strike_settings.api_host,

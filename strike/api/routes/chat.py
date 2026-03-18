@@ -193,6 +193,7 @@ async def chat(
                 conversation_id=conversation_id,
                 set_status=None,
                 is_web=True,
+                file_parts=file_parts or None,
             ):
                 await merge_queue.put(("agent_event", event))
             await merge_queue.put(None)  # sentinel: agent done

@@ -10,7 +10,6 @@ from alembic.config import Config as AlembicConfig
 from dotenv import load_dotenv
 
 from strike.common.config import DATA_DIR, REPOS_DIR, load_config
-from strike.infra.health import start_health_server
 from strike.infra.telemetry import setup_otel
 from strike.infra.tracing import setup_mlflow_tracing
 
@@ -235,28 +234,28 @@ async def _start() -> None:
     )
     log.info("AppServices ready")
 
-    # Start health-check + webhook server (used by ECS Fargate)
-    health_runner = await start_health_server(
-        webhook_secret=config.github_app_webhook_secret,
-        release_notes_generator=release_notes_generator,
-        github_client=github_client,
-        config=config,
-        bot_username=bot_username,
-        review_session_manager=review_session_manager,
-        worktree_manager=worktree_manager,
-        git_ops=git_ops,
-        mcp_server=mcp_server,
-        repo_manager=repo_manager,
-    )
-
-    # Start API server (always starts, regardless of Slack)
+    # Start API server (health + webhook + API routes, all on one port)
     from strike.api.app import start_api_server
 
-    api_task = asyncio.create_task(start_api_server(services))
+    api_task = asyncio.create_task(
+        start_api_server(
+            services,
+            webhook_secret=config.github_app_webhook_secret,
+            release_notes_generator=release_notes_generator,
+            github_client=github_client,
+            config=config,
+            bot_username=bot_username,
+            review_session_manager=review_session_manager,
+            worktree_manager=worktree_manager,
+            git_ops=git_ops,
+            mcp_server=mcp_server,
+            repo_manager=repo_manager,
+        )
+    )
     log.info(
         "API server starting on %s:%d",
         config.api_host if hasattr(config, "api_host") else "0.0.0.0",
-        config.api_port if hasattr(config, "api_port") else 8000,
+        config.api_port if hasattr(config, "api_port") else 8080,
     )
 
     # Start Slack (conditional — only if SLACK_BOT_TOKEN is configured)
@@ -296,7 +295,6 @@ async def _start() -> None:
                 await proxy_task
             except asyncio.CancelledError:
                 pass
-        await health_runner.cleanup()
         if github_client:
             await github_client.close()
         if slack_context_client:

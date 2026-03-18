@@ -119,9 +119,11 @@ def _serialize_tool_output(tool_response: Any) -> str | None:
 def resolve_model(flags: MessageFlags, config: Settings) -> str:
     """Resolve the model to use based on flags and config."""
     if flags.model:
+        # Short alias (e.g. "sonnet" → "claude-sonnet-4-6")
         if flags.model in _MODEL_ALIASES:
             return _MODEL_ALIASES[flags.model]
-        if "/" in flags.model:
+        # Already a full model ID (e.g. "claude-sonnet-4-6") or proxy model with "/"
+        if flags.model.startswith("claude-") or "/" in flags.model:
             return flags.model
         return config.claude_model
     return config.claude_model
@@ -223,6 +225,10 @@ def build_options(
         env["ENABLE_LSP_TOOL"] = "1"
 
     env["ENABLE_MCP_LARGE_OUTPUT_FILES"] = "1"
+
+    # Prevent "cannot launch inside another Claude Code session" error
+    # when Strike is started from within a Claude Code session
+    env["CLAUDECODE"] = ""
 
     model = resolve_model(flags, config)
     model_env = build_model_env(model, config.proxy_port)
@@ -411,6 +417,7 @@ async def run_agent(
     conversation_id: int | None = None,
     set_status: Any | None = None,
     is_web: bool = False,
+    file_parts: list[dict] | None = None,
 ) -> AsyncGenerator[RunnerEvent, None]:
     """Transport-agnostic agent runner.
 
@@ -476,6 +483,7 @@ async def run_agent(
                 conversation_id=conversation_id,
                 set_status=set_status,
                 is_web=is_web,
+                file_parts=file_parts,
             ):
                 yield event
             # Success — no more retries
@@ -584,6 +592,7 @@ async def _run_single_attempt(
     conversation_id: int | None,
     set_status: Any | None,
     is_web: bool = False,
+    file_parts: list[dict] | None = None,
 ) -> AsyncGenerator[RunnerEvent, None]:
     """Execute a single attempt of the agent run. Yields events.
 
@@ -723,7 +732,36 @@ async def _run_single_attempt(
                 history_len=len(history),
             )
 
-    await session.client.query(query_to_send)
+    # ----- Build multimodal content if images are attached -----
+    image_parts = file_parts or []
+    image_content_blocks = []
+    for fp in image_parts:
+        mime = fp.get("mime", "")
+        uuid = fp.get("uploadcare_uuid")
+        if mime and mime.startswith("image/") and uuid:
+            image_content_blocks.append({
+                "type": "image",
+                "source": {
+                    "type": "url",
+                    "url": f"https://ucarecdn.com/{uuid}/",
+                },
+            })
+
+    if image_content_blocks:
+        # Send multimodal message via AsyncIterable path
+        content_blocks = image_content_blocks + [{"type": "text", "text": query_to_send}]
+
+        async def _multimodal_prompt():
+            yield {
+                "type": "user",
+                "message": {"role": "user", "content": content_blocks},
+                "parent_tool_use_id": None,
+                "session_id": "default",
+            }
+
+        await session.client.query(_multimodal_prompt())
+    else:
+        await session.client.query(query_to_send)
 
     # ----- Process responses -----
     async for event in _iter_response(
