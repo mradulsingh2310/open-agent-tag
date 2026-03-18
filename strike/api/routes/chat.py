@@ -202,16 +202,13 @@ async def chat(
 
         async def _web_question_emitter(questions: list, conv_id: str) -> None:
             """Push a question SSE event to the client."""
-            import json as _json
-
-            sse_data = {
+            line = formatter._seq_line({
                 "type": "data-question",
                 "data": {
                     "conversationId": conv_id,
                     "questions": questions,
                 },
-            }
-            line = f"data: {_json.dumps(sse_data, separators=(',', ':'))}\n\n"
+            })
             await hook_sse_queue.put(line)
 
         token = current_tool_emitter.set(_web_tool_emitter)
