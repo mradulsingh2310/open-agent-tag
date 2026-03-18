@@ -9,6 +9,7 @@ class ConversationSource(str, Enum):
     SLACK = "slack"
     WEB = "web"
     DESKTOP = "desktop"
+    REVIEW = "review"
 
 
 class ConversationStatus(str, Enum):
@@ -40,3 +41,31 @@ class MessageType(str, Enum):
     SNAPSHOT = "snapshot"
     SUBTASK = "subtask"
     ERROR = "error"
+
+
+class PRReviewStatus(str, Enum):
+    OPEN = "open"
+    CLOSED = "closed"
+    MERGED = "merged"
+    DRAFT = "draft"
+
+
+class PRReviewIterationSource(str, Enum):
+    WEB = "web"
+    SLACK = "slack"
+    WEBHOOK = "webhook"
+    CHAT = "chat"
+
+
+class PRReviewIterationStatus(str, Enum):
+    PENDING = "pending"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+
+
+class PRFixRequestStatus(str, Enum):
+    PENDING = "pending"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"

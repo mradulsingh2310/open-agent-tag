@@ -12,6 +12,17 @@ class UserRepository:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
+    async def find_by_github_login(self, github_login: str) -> User | None:
+        """Best-effort lookup: match a GitHub login to a Strike user by email prefix.
+
+        Tries email patterns: {login}@%, since most orgs use the same
+        username across GitHub and their email domain.
+        Returns None if no match found.
+        """
+        stmt = select(User).where(User.email.ilike(f"{github_login}@%"))
+        result = await self.session.execute(stmt)
+        return result.scalar_one_or_none()
+
     async def create(
         self,
         email: str,
