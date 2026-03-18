@@ -39,16 +39,11 @@ log = structlog.get_logger("strike.api.streaming")
 # ── SSE helpers ───────────────────────────────────────────────────────────
 
 
-def _sse_line(data: dict | str, *, event_id: int | None = None) -> str:
-    """Format a single SSE data line with optional sequence id."""
-    parts: list[str] = []
-    if event_id is not None:
-        parts.append(f"id: {event_id}\n")
+def _sse_line(data: dict | str) -> str:
+    """Format a single SSE data line."""
     if isinstance(data, str):
-        parts.append(f"data: {data}\n\n")
-    else:
-        parts.append(f"data: {json.dumps(data, separators=(',', ':'))}\n\n")
-    return "".join(parts)
+        return f"data: {data}\n\n"
+    return f"data: {json.dumps(data, separators=(',', ':'))}\n\n"
 
 
 # ── AISDKStreamFormatter ─────────────────────────────────────────────────
@@ -97,9 +92,14 @@ class AISDKStreamFormatter:
         return lines
 
     def _seq_line(self, data: dict | str) -> str:
-        """Emit an SSE line with an auto-incrementing sequence id."""
+        """Emit an SSE line and increment the internal sequence counter.
+
+        The sequence number is tracked for the /status endpoint but NOT
+        emitted as an SSE `id:` field — the Vercel AI SDK's custom stream
+        parser does not handle standard SSE fields like `id:`.
+        """
         self._event_seq += 1
-        return _sse_line(data, event_id=self._event_seq)
+        return _sse_line(data)
 
     @property
     def event_seq(self) -> int:
