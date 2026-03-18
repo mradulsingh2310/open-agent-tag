@@ -395,6 +395,23 @@ async def resolve_comment(
     return {"success": True}
 
 
+@router.post("/prs/{repo_name}/{pr_number}/comments/{comment_id}/unresolve")
+async def unresolve_comment(
+    repo_name: str,
+    pr_number: int,
+    comment_id: str,
+    request: Request,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Unresolve a GitHub review thread. comment_id is the GraphQL thread ID."""
+    service = _get_service(session, request)
+    result = await service.unresolve_comment(repo_name, pr_number, comment_id)
+    if not result.get("success"):
+        raise HTTPException(status_code=400, detail=result.get("error", "Failed to unresolve"))
+    return {"success": True}
+
+
 @router.post("/prs/{repo_name}/{pr_number}/comments/{comment_id}/fix")
 async def fix_comment(
     repo_name: str,

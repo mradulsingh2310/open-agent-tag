@@ -130,6 +130,32 @@ class GitHubReviewsMixin:
                 return {"success": False, "error": str(data["errors"][:2])}
             return {"success": True}
 
+    async def unresolve_review_thread(self, repo: str, pr_number: int, thread_id: str) -> dict:
+        """Unresolve a PR review thread via the GraphQL API."""
+        query = """
+        mutation UnresolveThread($threadId: ID!) {
+            unresolveReviewThread(input: {threadId: $threadId}) {
+                thread {
+                    isResolved
+                }
+            }
+        }
+        """
+        import aiohttp
+
+        session = await self._get_session()
+        url = "https://api.github.com/graphql"
+        payload = {"query": query, "variables": {"threadId": thread_id}}
+
+        async with session.post(url, json=payload) as resp:
+            if resp.status != 200:
+                body = await resp.text()
+                return {"success": False, "error": f"GraphQL error ({resp.status}): {body[:200]}"}
+            data = await resp.json()
+            if "errors" in data:
+                return {"success": False, "error": str(data["errors"][:2])}
+            return {"success": True}
+
     async def get_review_threads(self, repo: str, pr_number: int) -> list[dict]:
         """Fetch all review comments with thread information (including resolved status).
 

@@ -300,6 +300,10 @@ class PrReviewService:
         """Resolve a GitHub review thread."""
         return await self.github_client.resolve_review_thread(repo_name, pr_number, thread_id)
 
+    async def unresolve_comment(self, repo_name: str, pr_number: int, thread_id: str) -> dict:
+        """Unresolve a GitHub review thread."""
+        return await self.github_client.unresolve_review_thread(repo_name, pr_number, thread_id)
+
     async def reply_to_comment(
         self,
         repo_name: str,
