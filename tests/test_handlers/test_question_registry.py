@@ -106,6 +106,96 @@ class TestWaitForAnswer:
         assert result.skipped is True
 
 
+class TestCancelledErrorHandling:
+    """Verify that CancelledError preserves the registry entry.
+
+    When the SSE stream is cancelled (e.g. page refresh), the entry must
+    survive so the /answer endpoint can still find and resolve it.
+    """
+
+    @pytest.mark.asyncio
+    async def test_cancelled_wait_preserves_entry(self):
+        """Entry remains in registry after CancelledError."""
+        reg = QuestionRegistry.get_instance()
+        reg.register("ts1", [{"q": "favourite color?"}])
+
+        task = asyncio.create_task(reg.wait_for_answer("ts1"))
+        await asyncio.sleep(0.01)  # Let the task start waiting
+        task.cancel()
+
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+        # Entry must still be in the registry
+        assert reg.get("ts1") is not None
+        assert reg.get("ts1").questions == [{"q": "favourite color?"}]
+
+    @pytest.mark.asyncio
+    async def test_cancelled_wait_re_raises(self):
+        """CancelledError propagates after preserving entry."""
+        reg = QuestionRegistry.get_instance()
+        reg.register("ts1", [])
+
+        task = asyncio.create_task(reg.wait_for_answer("ts1"))
+        await asyncio.sleep(0.01)
+        task.cancel()
+
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    @pytest.mark.asyncio
+    async def test_cancelled_then_answered(self):
+        """After cancellation, the entry can still be resolved externally."""
+        reg = QuestionRegistry.get_instance()
+        pq = reg.register("ts1", [{"q": "continue?"}])
+
+        # Simulate agent task being cancelled (stream disconnect)
+        task = asyncio.create_task(reg.wait_for_answer("ts1"))
+        await asyncio.sleep(0.01)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+        # Simulate /answer endpoint setting answers directly
+        pq_after = reg.get("ts1")
+        assert pq_after is not None
+        pq_after.answers = {"0": "yes"}
+        pq_after.event.set()
+
+        # Clean up (like the answer endpoint does)
+        removed = reg.remove("ts1")
+        assert removed is not None
+        assert removed.answers == {"0": "yes"}
+        assert reg.get("ts1") is None
+
+    @pytest.mark.asyncio
+    async def test_timeout_still_removes_entry(self):
+        """Timeout behavior is unchanged — entry is removed."""
+        reg = QuestionRegistry.get_instance()
+        reg.register("ts1", [])
+
+        result = await reg.wait_for_answer("ts1", timeout=0.05)
+        assert result is None
+        assert reg.get("ts1") is None
+
+    @pytest.mark.asyncio
+    async def test_normal_answer_still_removes_entry(self):
+        """Normal answer flow still cleans up the entry."""
+        reg = QuestionRegistry.get_instance()
+        pq = reg.register("ts1", [])
+
+        async def _answer():
+            await asyncio.sleep(0.01)
+            pq.answers = {"0": "done"}
+            pq.event.set()
+
+        asyncio.create_task(_answer())
+        result = await reg.wait_for_answer("ts1", timeout=2.0)
+        assert result is not None
+        assert result.answers == {"0": "done"}
+        assert reg.get("ts1") is None
+
+
 class TestScheduleReminder:
     @pytest.mark.asyncio
     async def test_reminder_sent_when_still_pending(self):

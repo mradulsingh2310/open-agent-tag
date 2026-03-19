@@ -84,15 +84,21 @@ class QuestionRegistry:
         if pq is None:
             return None
 
-        if timeout is None:
-            await pq.event.wait()
-        else:
-            try:
-                await asyncio.wait_for(pq.event.wait(), timeout=timeout)
-            except asyncio.TimeoutError:
-                log.info("Question timed out for thread %s", thread_ts)
-                self._pending.pop(thread_ts, None)
-                return None
+        try:
+            if timeout is None:
+                await pq.event.wait()
+            else:
+                try:
+                    await asyncio.wait_for(pq.event.wait(), timeout=timeout)
+                except asyncio.TimeoutError:
+                    log.info("Question timed out for thread %s", thread_ts)
+                    self._pending.pop(thread_ts, None)
+                    return None
+        except asyncio.CancelledError:
+            # Stream was cancelled (e.g. page refresh) — keep the entry
+            # so the /answer endpoint can still resolve it.
+            log.info("Question wait cancelled for thread %s (entry preserved)", thread_ts)
+            raise
 
         self._pending.pop(thread_ts, None)
         return pq

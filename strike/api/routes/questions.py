@@ -50,6 +50,10 @@ async def answer_question(
         pq.answers = body.answers
 
     pq.event.set()
+
+    # Clean up the registry entry since we've handled it
+    registry.remove(str(conversation_id))
+
     log.info(
         "question.answered",
         conversation_id=conversation_id,
