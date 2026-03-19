@@ -295,7 +295,7 @@ class ChatRequest(BaseModel):
 class RegenerateRequest(BaseModel):
     """Request schema for POST /chat/{conversation_id}/regenerate."""
 
-    target_message_id: int
+    target_message_id: str
     mode: Literal[
         "try_again", "add_details", "more_concise",
         "think_longer", "search_web", "custom",

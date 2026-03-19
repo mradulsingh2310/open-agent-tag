@@ -22,12 +22,13 @@ from strike.api.schemas import (
     SetActiveBranchRequest,
 )
 from strike.api.streaming import AISDKStreamFormatter, MessagePersister, _sse_line
-from strike.common.context import current_user_id
+from strike.common.context import current_conversation_id, current_question_emitter, current_user_id
 from strike.common.flags import MessageFlags
 from strike.common.sse_emitter import current_tool_emitter
 from strike.db.engine import get_session
 from strike.db.models.enums import MessageRole, MessageType
 from strike.db.models.message import Message
+from strike.db.models.message_branch import MessageBranch
 from strike.db.models.user import User
 from strike.db.repositories.branch_repo import BranchRepository
 from strike.db.repositories.conversation_repo import ConversationRepository
@@ -82,7 +83,12 @@ async def regenerate(
     if role is None:
         raise HTTPException(status_code=404, detail="Conversation not found")
 
-    target_msg = await session.get(Message, body.target_message_id)
+    try:
+        target_msg_id = int(body.target_message_id)
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=422, detail="Invalid target_message_id")
+
+    target_msg = await session.get(Message, target_msg_id)
     if target_msg is None or target_msg.conversation_id != conversation_id:
         raise HTTPException(status_code=404, detail="Target message not found")
     if target_msg.role != MessageRole.ASSISTANT:
@@ -90,23 +96,61 @@ async def regenerate(
 
     # ── Find branch point: user TEXT message before target ───────────
     target_branch_id = target_msg.branch_id
-    stmt = (
-        select(Message)
-        .where(
-            Message.conversation_id == conversation_id,
-            Message.role == MessageRole.USER,
-            Message.type == MessageType.TEXT,
-            Message.sequence < target_msg.sequence,
-        )
-    )
-    if target_branch_id is not None:
-        stmt = stmt.where(Message.branch_id == target_branch_id)
-    else:
-        stmt = stmt.where(Message.branch_id.is_(None))
-    stmt = stmt.order_by(Message.sequence.desc()).limit(1)
+    user_msg = None
 
-    result = await session.execute(stmt)
-    user_msg = result.scalar_one_or_none()
+    if target_branch_id is not None:
+        # Target is on a branch — first check for user messages on the branch
+        stmt = (
+            select(Message)
+            .where(
+                Message.conversation_id == conversation_id,
+                Message.branch_id == target_branch_id,
+                Message.role == MessageRole.USER,
+                Message.type == MessageType.TEXT,
+                Message.sequence < target_msg.sequence,
+            )
+            .order_by(Message.sequence.desc())
+            .limit(1)
+        )
+        result = await session.execute(stmt)
+        user_msg = result.scalar_one_or_none()
+
+        if user_msg is None:
+            # No user message on the branch — look up the original user message
+            # on the main branch at the branch point that spawned this branch
+            branch = await session.get(MessageBranch, target_branch_id)
+            if branch:
+                stmt = (
+                    select(Message)
+                    .where(
+                        Message.conversation_id == conversation_id,
+                        Message.branch_id.is_(None),
+                        Message.role == MessageRole.USER,
+                        Message.type == MessageType.TEXT,
+                        Message.sequence <= branch.branch_point_seq,
+                    )
+                    .order_by(Message.sequence.desc())
+                    .limit(1)
+                )
+                result = await session.execute(stmt)
+                user_msg = result.scalar_one_or_none()
+    else:
+        # Target is on the main branch
+        stmt = (
+            select(Message)
+            .where(
+                Message.conversation_id == conversation_id,
+                Message.branch_id.is_(None),
+                Message.role == MessageRole.USER,
+                Message.type == MessageType.TEXT,
+                Message.sequence < target_msg.sequence,
+            )
+            .order_by(Message.sequence.desc())
+            .limit(1)
+        )
+        result = await session.execute(stmt)
+        user_msg = result.scalar_one_or_none()
+
     if user_msg is None:
         raise HTTPException(status_code=422, detail="No user message found before target")
 
@@ -209,7 +253,20 @@ async def regenerate(
             for line in formatter.format_event(event):
                 await hook_sse_queue.put(line)
 
+        async def _web_question_emitter(questions: list, conv_id: str) -> None:
+            """Push a question SSE event to the client."""
+            line = formatter._seq_line({
+                "type": "data-question",
+                "data": {
+                    "conversationId": conv_id,
+                    "questions": questions,
+                },
+            })
+            await hook_sse_queue.put(line)
+
         token = current_tool_emitter.set(_web_tool_emitter)
+        conv_id_token = current_conversation_id.set(conversation_id)
+        question_emitter_token = current_question_emitter.set(_web_question_emitter)
 
         merge_queue: asyncio.Queue[tuple[str, object] | None] = asyncio.Queue()
 
@@ -245,6 +302,7 @@ async def regenerate(
                 conversation_id=conversation_id,
                 set_status=None,
                 is_web=True,
+                is_regenerate=True,
             ):
                 await merge_queue.put(("agent_event", event))
             await merge_queue.put(None)
@@ -347,6 +405,8 @@ async def regenerate(
                 yield line
         finally:
             current_tool_emitter.reset(token)
+            current_conversation_id.reset(conv_id_token)
+            current_question_emitter.reset(question_emitter_token)
             await persister.close()
 
     return StreamingResponse(

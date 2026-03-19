@@ -16,6 +16,7 @@ from strike.api.schemas import (
 from strike.db.engine import get_session
 from strike.db.models.enums import MessageType
 from strike.db.models.user import User
+from strike.db.repositories.branch_repo import BranchRepository
 from strike.db.repositories.conversation_repo import ConversationRepository
 from strike.db.repositories.message_repo import MessageRepository
 from strike.lib.uploadcare import generate_signed_url
@@ -42,33 +43,40 @@ async def list_messages(
 ) -> PaginatedResponse[MessageResponse]:
     """List messages in a conversation with cursor-based pagination.
 
-    Uses before_sequence for cursor-based pagination (sequence-based).
-    Messages are returned in ascending sequence order.
+    Returns the active branch view: main-branch messages up to each branch
+    point, then the active branch's messages from that point onward.
     """
     conv_repo = ConversationRepository(session)
 
-    # Check access
     role = await conv_repo.check_access(conversation_id, user.id)
     if role is None:
         raise HTTPException(status_code=404, detail="Conversation not found")
 
     msg_repo = MessageRepository(session)
+    branch_repo = BranchRepository(session)
 
-    # n+1 trick
-    messages = await msg_repo.get_conversation_history(
-        conversation_id=conversation_id,
-        limit=limit + 1,
-        before_sequence=before_sequence,
-    )
+    # Get active branches to build the correct view
+    active_branches = await branch_repo.get_active_branches(conversation_id)
 
-    has_more = len(messages) > limit
-    # After DESC+reverse, the extra row from n+1 is the oldest (first).
-    # Drop it to keep only the newest `limit` messages.
-    data = messages[-limit:] if has_more else messages
-
-    next_cursor = None
-    if has_more and data:
-        next_cursor = str(data[0].sequence)
+    if active_branches:
+        messages = await msg_repo.get_branch_aware_history(
+            conversation_id=conversation_id,
+            active_branches=active_branches,
+            limit=limit,
+        )
+        has_more = False
+        next_cursor = None
+        data = messages
+    else:
+        # No branches — use simple pagination
+        messages = await msg_repo.get_conversation_history(
+            conversation_id=conversation_id,
+            limit=limit + 1,
+            before_sequence=before_sequence,
+        )
+        has_more = len(messages) > limit
+        data = messages[-limit:] if has_more else messages
+        next_cursor = str(data[0].sequence) if has_more and data else None
 
     response_data = []
     for m in data:
@@ -93,6 +101,7 @@ async def list_messages(
                 text=text,
                 call_id=m.call_id,
                 metadata_=m.metadata_,
+                branch_id=m.branch_id,
                 created_at=m.created_at,
                 updated_at=m.updated_at,
             )

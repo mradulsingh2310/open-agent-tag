@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from strike.db.models.enums import MessageRole, MessageType
@@ -126,6 +126,78 @@ class MessageRepository:
         stmt = stmt.order_by(Message.sequence)
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
+
+    async def get_branch_aware_history(
+        self,
+        conversation_id: int,
+        active_branches: dict[int, int | None],
+        limit: int = 50,
+    ) -> list[Message]:
+        """Return the active conversation view, stitching main-branch and
+        active-branch messages together.
+
+        For each branch point with an active (non-null) branch:
+          - Main-branch messages at that sequence are excluded (replaced).
+          - The active branch's messages are included and positioned at
+            the branch point's sequence in the final ordering.
+
+        Messages are returned in ascending logical order, limited to the
+        latest ``limit`` entries.
+        """
+        # Determine which sequences are replaced and which branches are active
+        replaced_seqs: set[int] = set()
+        active_branch_ids: list[int] = []
+        branch_point_for_branch: dict[int, int] = {}  # branch_id → branch_point_seq
+
+        for seq, branch_id in active_branches.items():
+            if branch_id is not None:
+                replaced_seqs.add(seq)
+                active_branch_ids.append(branch_id)
+                branch_point_for_branch[branch_id] = seq
+
+        if not active_branch_ids:
+            return await self.get_conversation_history(conversation_id, limit)
+
+        min_bp_seq = min(replaced_seqs)
+
+        # Main-branch messages: keep if sequence <= earliest branch point
+        # OR sequence is itself a branch point (user message that spawned a branch).
+        # Everything else on the main branch is replaced by branch content.
+        main_cond = and_(
+            Message.branch_id.is_(None),
+            or_(
+                Message.sequence <= min_bp_seq,
+                Message.sequence.in_(replaced_seqs),
+            ),
+        )
+
+        # Active branch messages
+        branch_cond = Message.branch_id.in_(active_branch_ids)
+
+        stmt = (
+            select(Message)
+            .where(Message.conversation_id == conversation_id)
+            .where(or_(main_cond, branch_cond))
+        )
+
+        result = await self.session.execute(stmt)
+        all_msgs = list(result.scalars().all())
+
+        # Sort by effective sequence:
+        #   - Main-branch messages use their own sequence
+        #   - Branch messages map to: branch_point_seq + branch_seq
+        #     so branch seq 1 sits right after the user msg at branch_point_seq
+        # Tie-break: branch messages sort after main messages at same effective seq
+        def sort_key(m: Message) -> tuple[int, int]:
+            if m.branch_id is None:
+                return (m.sequence, 0)
+            bp = branch_point_for_branch.get(m.branch_id, 0)
+            return (bp + m.sequence, 1)
+
+        all_msgs.sort(key=sort_key)
+
+        # Return the latest `limit` messages
+        return all_msgs[-limit:] if len(all_msgs) > limit else all_msgs
 
     async def update_message_metadata(self, message_id: int, metadata: dict) -> Message:
         msg = await self.session.get(Message, message_id)

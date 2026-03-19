@@ -426,6 +426,7 @@ async def run_agent(
     worktree_root: str | None = None,
     worktree_manager: WorktreeManager | None = None,
     is_proceed: bool = False,
+    is_regenerate: bool = False,
     repo_manager: Any = None,
     can_code: bool = True,
     session_store: PostgresSessionStore | None = None,
@@ -449,6 +450,7 @@ async def run_agent(
         worktree_root: Base directory for worktrees.
         worktree_manager: Optional worktree manager.
         is_proceed: True when proceeding from plan mode to implementation.
+        is_regenerate: True when regenerating a response (forces fresh session).
         repo_manager: Optional repo manager for CLAUDE.md loading.
         can_code: Whether the user can use coding tools.
         session_store: Optional persistent session store (PostgreSQL-backed).
@@ -498,6 +500,7 @@ async def run_agent(
                 worktree_root=worktree_root,
                 worktree_manager=worktree_manager,
                 is_proceed=is_proceed,
+                is_regenerate=is_regenerate,
                 repo_manager=repo_manager,
                 can_code=can_code,
                 session_store=session_store,
@@ -625,6 +628,7 @@ async def _run_single_attempt(
     worktree_root: str | None,
     worktree_manager: WorktreeManager | None,
     is_proceed: bool,
+    is_regenerate: bool = False,
     repo_manager: Any,
     can_code: bool,
     session_store: PostgresSessionStore | None,
@@ -715,6 +719,18 @@ async def _run_single_attempt(
         if can_code and wt_path:
             session.worktree_path = wt_path
             sdk_manager.record_worktree(session_id, wt_path)
+    elif is_regenerate:
+        # Regenerate always uses a fresh session — the caller already builds
+        # conversation context (up to the branch point) into the query, so
+        # resuming the parent session's transcript would add conflicting history.
+        session = await sdk_manager.create_fresh_session(
+            session_id,
+            flags,
+            options_factory,
+            cost_tracker=tracker,
+            model_pricing=config.model_pricing,
+            can_code=can_code,
+        )
     else:
         session = await sdk_manager.get_or_create(
             session_id,
