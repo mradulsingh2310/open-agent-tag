@@ -202,6 +202,58 @@ class GitHubPRsMixin:
             return None
         return data
 
+    async def get_pr_commits(self, repo: str, pr_number: int) -> list[dict]:
+        """Get list of commits in a PR."""
+        owner, slug = self._resolve(repo)
+        status, data, headers = await self._api_get(
+            f"/repos/{owner}/{slug}/pulls/{pr_number}/commits",
+            per_page="100",
+        )
+        if status != 200:
+            return []
+        return data
+
+    async def merge_pr(
+        self,
+        repo: str,
+        pr_number: int,
+        strategy: str,
+        commit_title: str | None = None,
+        commit_message: str | None = None,
+        sha: str | None = None,
+    ) -> dict:
+        """Merge a PR via GitHub API. Returns {"merged": bool, "message": str, "sha": str}."""
+        owner, slug = self._resolve(repo)
+        payload: dict[str, Any] = {}
+
+        method_map = {"merge": "merge", "squash": "squash", "rebase": "rebase"}
+        payload["merge_method"] = method_map.get(strategy, "merge")
+
+        if commit_title:
+            payload["commit_title"] = commit_title
+        if commit_message:
+            payload["commit_message"] = commit_message
+        if sha:
+            payload["sha"] = sha
+
+        session = await self._get_session()
+        url = f"https://api.github.com/repos/{owner}/{slug}/pulls/{pr_number}/merge"
+        async with session.put(url, json=payload) as resp:
+            data = await resp.json()
+            if resp.status == 200:
+                return {"merged": True, "message": data.get("message", ""), "sha": data.get("sha", "")}
+            return {"merged": False, "message": data.get("message", str(data)), "sha": ""}
+
+    async def compare_commits(self, repo: str, base: str, head: str) -> dict:
+        """Compare two commits. Returns raw GitHub comparison response."""
+        owner, slug = self._resolve(repo)
+        status, data, headers = await self._api_get(
+            f"/repos/{owner}/{slug}/compare/{base}...{head}",
+        )
+        if status != 200:
+            return {"files": []}
+        return data
+
     async def get_prs_for_commits(self, repo: str, shas: list[str]) -> list[dict]:
         """Map commit SHAs to merged PRs (deduplicated, preserving order)."""
         owner, slug = self._resolve(repo)

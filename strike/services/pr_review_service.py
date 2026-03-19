@@ -376,6 +376,170 @@ class PrReviewService:
         )
         return {"iteration_id": str(iteration.id), "pr_review_id": str(pr_review.id)}
 
+    async def get_pr_files(self, repo_name: str, pr_number: int) -> dict:
+        """Get structured file list with parsed diff hunks."""
+        from strike.services.diff_parser import (
+            hunk_to_dict,
+            infer_language,
+            is_binary,
+            parse_unified_diff,
+        )
+
+        files_raw = await self.github_client.get_pr_files_list(repo_name, pr_number)
+
+        # viewerViewedState requires user OAuth — gracefully degrade for App tokens
+        try:
+            viewed_states = await self.github_client.get_files_viewed_state(repo_name, pr_number)
+        except Exception:
+            log.debug("Could not fetch file viewed states (expected with App tokens)")
+            viewed_states = {}
+
+        total_additions = 0
+        total_deletions = 0
+        files = []
+
+        for f in files_raw:
+            filename = f.get("filename", "")
+            additions = f.get("additions", 0)
+            deletions = f.get("deletions", 0)
+            total_additions += additions
+            total_deletions += deletions
+
+            patch = f.get("patch")
+            hunks = parse_unified_diff(patch)
+
+            files.append({
+                "filename": filename,
+                "status": f.get("status", "modified"),
+                "additions": additions,
+                "deletions": deletions,
+                "patch": patch,
+                "hunks": [hunk_to_dict(h) for h in hunks],
+                "previous_filename": f.get("previous_filename"),
+                "binary": is_binary(filename) or f.get("status") == "removed" and not patch,
+                "language": infer_language(filename),
+                "viewer_viewed_state": viewed_states.get(filename, "UNVIEWED"),
+            })
+
+        return {
+            "files": files,
+            "total_additions": total_additions,
+            "total_deletions": total_deletions,
+            "total_files": len(files),
+        }
+
+    async def get_pr_commits(self, repo_name: str, pr_number: int) -> dict:
+        """Get commits in a PR."""
+        pr_data = await self.github_client.get_pr_raw(repo_name, pr_number)
+        commits_raw = await self.github_client.get_pr_commits(repo_name, pr_number)
+
+        commits = []
+        for c in commits_raw:
+            commit_data = c.get("commit", {})
+            author = c.get("author") or {}
+            commits.append({
+                "sha": c.get("sha", ""),
+                "short_sha": c.get("sha", "")[:7],
+                "message": commit_data.get("message", ""),
+                "author_login": author.get("login", commit_data.get("author", {}).get("name", "")),
+                "author_avatar_url": author.get("avatar_url"),
+                "date": commit_data.get("author", {}).get("date", ""),
+            })
+
+        return {
+            "commits": commits,
+            "base_sha": pr_data.get("base", {}).get("sha", "") if pr_data else "",
+            "head_sha": pr_data.get("head", {}).get("sha", "") if pr_data else "",
+        }
+
+    async def compare_commits(self, repo_name: str, base_sha: str, head_sha: str) -> dict:
+        """Get file diffs between two specific commits."""
+        from strike.services.diff_parser import (
+            hunk_to_dict,
+            infer_language,
+            is_binary,
+            parse_unified_diff,
+        )
+
+        comparison = await self.github_client.compare_commits(repo_name, base_sha, head_sha)
+        files = []
+
+        for f in comparison.get("files", []):
+            filename = f.get("filename", "")
+            patch = f.get("patch")
+            hunks = parse_unified_diff(patch)
+
+            files.append({
+                "filename": filename,
+                "status": f.get("status", "modified"),
+                "additions": f.get("additions", 0),
+                "deletions": f.get("deletions", 0),
+                "patch": patch,
+                "hunks": [hunk_to_dict(h) for h in hunks],
+                "previous_filename": f.get("previous_filename"),
+                "binary": is_binary(filename),
+                "language": infer_language(filename),
+                "viewer_viewed_state": "UNVIEWED",
+            })
+
+        return {
+            "files": files,
+            "total_additions": sum(f["additions"] for f in files),
+            "total_deletions": sum(f["deletions"] for f in files),
+            "total_files": len(files),
+        }
+
+    async def merge_pr(
+        self,
+        repo_name: str,
+        pr_number: int,
+        strategy: str,
+        commit_title: str | None = None,
+        commit_message: str | None = None,
+        sha: str | None = None,
+    ) -> dict:
+        """Merge a PR."""
+        return await self.github_client.merge_pr(
+            repo_name, pr_number, strategy, commit_title, commit_message, sha,
+        )
+
+    async def mark_file_viewed(self, repo_name: str, pr_number: int, path: str) -> dict:
+        """Mark a file as viewed."""
+        return await self.github_client.mark_file_viewed(repo_name, pr_number, path)
+
+    async def unmark_file_viewed(self, repo_name: str, pr_number: int, path: str) -> dict:
+        """Unmark a file as viewed."""
+        return await self.github_client.unmark_file_viewed(repo_name, pr_number, path)
+
+    async def submit_review(
+        self,
+        repo_name: str,
+        pr_number: int,
+        event: str,
+        body: str,
+        comments: list[dict] | None = None,
+    ) -> dict:
+        """Submit a formal human review."""
+        result = await self.github_client.post_review(
+            repo_name, pr_number, body, event, comments or [],
+        )
+        return {"result": result}
+
+    async def create_inline_comment(
+        self,
+        repo_name: str,
+        pr_number: int,
+        path: str,
+        line: int,
+        body: str,
+        side: str = "RIGHT",
+        start_line: int | None = None,
+    ) -> dict:
+        """Create an inline comment on a diff line."""
+        return await self.github_client.create_inline_comment(
+            repo_name, pr_number, path, line, body, side, start_line,
+        )
+
     async def update_pr_on_github(
         self,
         repo_name: str,

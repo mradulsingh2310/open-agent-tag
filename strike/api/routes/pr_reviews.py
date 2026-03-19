@@ -150,6 +150,172 @@ async def get_pr_comments(
     return {"comments": comments}
 
 
+# ── Files, Commits, Merge ─────────────────────────────────────────────
+
+@router.get("/prs/{repo_name}/{pr_number}/files")
+async def get_pr_files(
+    repo_name: str,
+    pr_number: int,
+    request: Request,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Get structured file list with parsed diff hunks for the diff viewer."""
+    service = _get_service(session, request)
+    result = await service.get_pr_files(repo_name, pr_number)
+    return result
+
+
+@router.get("/prs/{repo_name}/{pr_number}/commits")
+async def get_pr_commits(
+    repo_name: str,
+    pr_number: int,
+    request: Request,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """List commits in a PR for commit comparison."""
+    service = _get_service(session, request)
+    return await service.get_pr_commits(repo_name, pr_number)
+
+
+@router.get("/prs/{repo_name}/{pr_number}/files/compare")
+async def compare_files(
+    repo_name: str,
+    pr_number: int,
+    base_sha: str = Query(...),
+    head_sha: str = Query(...),
+    request: Request = None,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Get file diffs between two specific commits."""
+    service = _get_service(session, request)
+    return await service.compare_commits(repo_name, base_sha, head_sha)
+
+
+class MergeRequest(BaseModel):
+    strategy: str  # "merge" | "squash" | "rebase"
+    commit_title: str | None = None
+    commit_message: str | None = None
+    sha: str | None = None
+
+
+@router.post("/prs/{repo_name}/{pr_number}/merge")
+async def merge_pr(
+    repo_name: str,
+    pr_number: int,
+    body: MergeRequest,
+    request: Request,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Merge the PR via GitHub API."""
+    service = _get_service(session, request)
+    result = await service.merge_pr(
+        repo_name, pr_number,
+        strategy=body.strategy,
+        commit_title=body.commit_title,
+        commit_message=body.commit_message,
+        sha=body.sha,
+    )
+    if not result.get("merged"):
+        raise HTTPException(status_code=409, detail=result.get("message", "Merge failed"))
+    return result
+
+
+@router.post("/prs/{repo_name}/{pr_number}/files/{path:path}/viewed")
+async def mark_file_viewed(
+    repo_name: str,
+    pr_number: int,
+    path: str,
+    request: Request,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Mark a file as viewed via GitHub GraphQL."""
+    service = _get_service(session, request)
+    result = await service.mark_file_viewed(repo_name, pr_number, path)
+    if not result.get("success"):
+        raise HTTPException(status_code=400, detail=result.get("error", "Failed"))
+    return {"success": True}
+
+
+@router.delete("/prs/{repo_name}/{pr_number}/files/{path:path}/viewed")
+async def unmark_file_viewed(
+    repo_name: str,
+    pr_number: int,
+    path: str,
+    request: Request,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Unmark a file as viewed via GitHub GraphQL."""
+    service = _get_service(session, request)
+    result = await service.unmark_file_viewed(repo_name, pr_number, path)
+    if not result.get("success"):
+        raise HTTPException(status_code=400, detail=result.get("error", "Failed"))
+    return {"success": True}
+
+
+class SubmitReviewRequest(BaseModel):
+    event: str  # "APPROVE" | "REQUEST_CHANGES" | "COMMENT"
+    body: str
+    comments: list[dict] | None = None
+
+
+@router.post("/prs/{repo_name}/{pr_number}/reviews/submit")
+async def submit_review(
+    repo_name: str,
+    pr_number: int,
+    body: SubmitReviewRequest,
+    request: Request,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Submit a formal human review (Approve/Request Changes/Comment)."""
+    service = _get_service(session, request)
+    result = await service.submit_review(
+        repo_name, pr_number,
+        event=body.event,
+        body=body.body,
+        comments=body.comments,
+    )
+    return result
+
+
+class InlineCommentRequest(BaseModel):
+    path: str
+    line: int
+    side: str = "RIGHT"
+    body: str
+    start_line: int | None = None
+
+
+@router.post("/prs/{repo_name}/{pr_number}/comments/inline")
+async def create_inline_comment(
+    repo_name: str,
+    pr_number: int,
+    body: InlineCommentRequest,
+    request: Request,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Create a new inline comment on a specific diff line."""
+    service = _get_service(session, request)
+    result = await service.create_inline_comment(
+        repo_name, pr_number,
+        path=body.path,
+        line=body.line,
+        body=body.body,
+        side=body.side,
+        start_line=body.start_line,
+    )
+    if "error" in result:
+        raise HTTPException(status_code=400, detail=result["error"])
+    return result
+
+
 # ── Review Operations ──────────────────────────────────────────────────
 
 @router.post("/prs/{repo_name}/{pr_number}/review")

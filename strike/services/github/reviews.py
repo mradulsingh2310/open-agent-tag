@@ -156,6 +156,153 @@ class GitHubReviewsMixin:
                 return {"success": False, "error": str(data["errors"][:2])}
             return {"success": True}
 
+    async def get_files_viewed_state(self, repo: str, pr_number: int) -> dict[str, str]:
+        """Get viewerViewedState for all files in a PR via GraphQL.
+
+        Returns dict mapping filename -> "VIEWED" | "UNVIEWED" | "DISMISSED".
+        """
+        owner, slug = self._resolve(repo)
+        query = """
+        query PRFilesViewState($owner: String!, $repo: String!, $number: Int!, $cursor: String) {
+            repository(owner: $owner, name: $repo) {
+                pullRequest(number: $number) {
+                    id
+                    files(first: 100, after: $cursor) {
+                        nodes {
+                            path
+                            viewerViewedState
+                        }
+                        pageInfo {
+                            hasNextPage
+                            endCursor
+                        }
+                    }
+                }
+            }
+        }
+        """
+        session = await self._get_session()
+        url = "https://api.github.com/graphql"
+        result: dict[str, str] = {}
+        cursor = None
+
+        while True:
+            variables = {"owner": owner, "repo": slug, "number": pr_number, "cursor": cursor}
+            async with session.post(url, json={"query": query, "variables": variables}) as resp:
+                if resp.status != 200:
+                    break
+                data = await resp.json()
+                if "errors" in data:
+                    break
+                pr_data = data.get("data", {}).get("repository", {}).get("pullRequest", {})
+                files = pr_data.get("files", {})
+                for node in files.get("nodes", []):
+                    path = node.get("path")
+                    if path:
+                        result[path] = node.get("viewerViewedState", "UNVIEWED")
+                page_info = files.get("pageInfo", {})
+                if page_info.get("hasNextPage"):
+                    cursor = page_info["endCursor"]
+                else:
+                    break
+        return result
+
+    async def _get_pr_graphql_id(self, repo: str, pr_number: int) -> str | None:
+        """Get the GraphQL node ID for a PR (needed for file viewed mutations)."""
+        owner, slug = self._resolve(repo)
+        query = """
+        query PRNodeId($owner: String!, $repo: String!, $number: Int!) {
+            repository(owner: $owner, name: $repo) {
+                pullRequest(number: $number) { id }
+            }
+        }
+        """
+        session = await self._get_session()
+        url = "https://api.github.com/graphql"
+        async with session.post(url, json={"query": query, "variables": {"owner": owner, "repo": slug, "number": pr_number}}) as resp:
+            if resp.status != 200:
+                return None
+            data = await resp.json()
+            return data.get("data", {}).get("repository", {}).get("pullRequest", {}).get("id")
+
+    async def mark_file_viewed(self, repo: str, pr_number: int, path: str) -> dict:
+        """Mark a file as viewed in a PR via GraphQL."""
+        pr_id = await self._get_pr_graphql_id(repo, pr_number)
+        if not pr_id:
+            return {"success": False, "error": "Could not resolve PR GraphQL ID"}
+
+        mutation = """
+        mutation MarkFileAsViewed($pullRequestId: ID!, $path: String!) {
+            markFileAsViewed(input: {pullRequestId: $pullRequestId, path: $path}) {
+                pullRequest { id }
+            }
+        }
+        """
+        session = await self._get_session()
+        url = "https://api.github.com/graphql"
+        async with session.post(url, json={"query": mutation, "variables": {"pullRequestId": pr_id, "path": path}}) as resp:
+            if resp.status != 200:
+                body = await resp.text()
+                return {"success": False, "error": f"GraphQL error ({resp.status}): {body[:200]}"}
+            data = await resp.json()
+            if "errors" in data:
+                return {"success": False, "error": str(data["errors"][:2])}
+            return {"success": True}
+
+    async def unmark_file_viewed(self, repo: str, pr_number: int, path: str) -> dict:
+        """Unmark a file as viewed in a PR via GraphQL."""
+        pr_id = await self._get_pr_graphql_id(repo, pr_number)
+        if not pr_id:
+            return {"success": False, "error": "Could not resolve PR GraphQL ID"}
+
+        mutation = """
+        mutation UnmarkFileAsViewed($pullRequestId: ID!, $path: String!) {
+            unmarkFileAsViewed(input: {pullRequestId: $pullRequestId, path: $path}) {
+                pullRequest { id }
+            }
+        }
+        """
+        session = await self._get_session()
+        url = "https://api.github.com/graphql"
+        async with session.post(url, json={"query": mutation, "variables": {"pullRequestId": pr_id, "path": path}}) as resp:
+            if resp.status != 200:
+                body = await resp.text()
+                return {"success": False, "error": f"GraphQL error ({resp.status}): {body[:200]}"}
+            data = await resp.json()
+            if "errors" in data:
+                return {"success": False, "error": str(data["errors"][:2])}
+            return {"success": True}
+
+    async def create_inline_comment(
+        self,
+        repo: str,
+        pr_number: int,
+        path: str,
+        line: int,
+        body: str,
+        side: str = "RIGHT",
+        start_line: int | None = None,
+    ) -> dict:
+        """Create an inline review comment on a specific diff line."""
+        owner, slug = self._resolve(repo)
+        payload: dict[str, Any] = {
+            "body": body,
+            "path": path,
+            "line": line,
+            "side": side,
+        }
+        if start_line is not None and start_line != line:
+            payload["start_line"] = start_line
+            payload["start_side"] = side
+
+        status, data, headers = await self._api_post(
+            f"/repos/{owner}/{slug}/pulls/{pr_number}/comments",
+            json_body=payload,
+        )
+        if status not in (200, 201):
+            return {"error": self._format_error(status, data, headers)}
+        return data
+
     async def get_review_threads(self, repo: str, pr_number: int) -> list[dict]:
         """Fetch all review comments with thread information (including resolved status).
 
