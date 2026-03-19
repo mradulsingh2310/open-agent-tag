@@ -31,6 +31,14 @@ repos:
           in_depth_testing: true
           paths:
             - "apps/apollo/**"
+
+  - name: Apps Mobile Monorepo
+    url: https://github.com/dealmeridian/apps-mobile.git
+    branch: main
+    description: "This is the flutter mobile app monorepo which holds three apps - Ares, Artemis and Apollo. Artemis is Accolade maintenance mobile app supports Android and iOS"
+    changelog:
+      enabled: false
+
   - name: Iris
     url: https://github.com/dealmeridian/iris.git
     branch: main
