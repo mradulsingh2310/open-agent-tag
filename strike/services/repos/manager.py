@@ -77,12 +77,14 @@ class RepoManager:
     async def _sync_one(self, repo: RepoConfig) -> None:
         path = self._repo_path(repo.name)
         if path.exists():
-            log.info("Pulling %s...", repo.name)
-            # Update remote URL with token for authentication before pulling
+            log.info("Syncing %s...", repo.name)
             auth_url = await self._clone_url(repo.url)
             await self._run_git(["git", "-C", str(path), "remote", "set-url", "origin", auth_url])
             await self._run_git(
-                ["git", "-C", str(path), "pull", "--ff-only", "origin", repo.branch]
+                ["git", "-C", str(path), "fetch", "origin", repo.branch]
+            )
+            await self._run_git(
+                ["git", "-C", str(path), "reset", "--hard", f"origin/{repo.branch}"]
             )
         else:
             log.info("Cloning %s...", repo.name)

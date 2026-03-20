@@ -96,6 +96,12 @@ def build_ask_user_tool():
             question_emitter = current_question_emitter.get()
             conv_id = current_conversation_id.get()
 
+            _log.info(
+                "web path: question_emitter=%s, conv_id=%s",
+                "SET" if question_emitter is not None else "NONE",
+                conv_id,
+            )
+
             if question_emitter is None or conv_id is None:
                 return {
                     "content": [
@@ -118,7 +124,9 @@ def build_ask_user_tool():
             )
 
             # Emit SSE event so the frontend shows the question popup
+            _log.info("calling question_emitter for conv_id=%s, %d questions", conv_id, len(questions))
             await question_emitter(questions, str(conv_id))
+            _log.info("question_emitter returned successfully")
 
             # Block until user answers or 5 min timeout
             pq = await registry.wait_for_answer(str(conv_id), timeout=300)

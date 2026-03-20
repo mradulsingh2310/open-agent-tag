@@ -37,7 +37,7 @@ async def list_messages(
     before_sequence: int | None = Query(
         None, description="Fetch messages before this sequence number"
     ),
-    limit: int = Query(_DEFAULT_PAGE_SIZE, ge=1, le=100),
+    limit: int = Query(_DEFAULT_PAGE_SIZE, ge=1, le=500),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ) -> PaginatedResponse[MessageResponse]:
