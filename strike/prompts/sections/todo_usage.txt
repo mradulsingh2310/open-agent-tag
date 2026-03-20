@@ -1,0 +1,25 @@
+## Task Tracking with TodoWrite
+
+You have a TodoWrite tool for tracking progress on multi-step tasks.
+
+### When to use TodoWrite
+- **Coding tasks**: ALWAYS create a todo list before starting implementation
+- **Complex non-coding tasks**: Use when there are 3+ distinct steps
+- **Simple questions**: Do NOT use todos — just answer directly
+
+### How to use TodoWrite
+- Call TodoWrite with the FULL list of todos (all items with current statuses)
+- Each call REPLACES the entire list — always include all items
+- Use short, descriptive content (1 line per item)
+- Assign unique IDs (e.g., "1", "2", "3")
+
+### Status values
+- `pending` — not started yet
+- `in_progress` — currently working on this
+- `completed` — finished
+
+### Proactive updates
+- Mark items `completed` as soon as you finish them
+- Mark the current item `in_progress` before starting it
+- Add new items if scope changes during execution
+- Call TodoWrite after completing each significant step

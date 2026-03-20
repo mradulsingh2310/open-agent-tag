@@ -18,6 +18,7 @@ from claude_agent_sdk import create_sdk_mcp_server, tool
 
 from strike.common.context import current_thread_ts
 from strike.tools.ask_user import build_ask_user_tool
+from strike.tools.todo_write import build_todo_write_tool
 from strike.tools.dispatcher import ToolDispatcher
 from strike.tools.schemas import (
     _IMAGE_TOOLS,
@@ -213,9 +214,13 @@ def create_strike_mcp_server(
 
     ask_user_question = build_ask_user_tool()
 
+    # ── todo_write (native tool, always active) ───────────────────
+
+    todo_write = build_todo_write_tool()
+
     # ── Assemble server ──────────────────────────────────────────────
 
-    all_tools = [list_tools, call_tool, process_large_result, ask_user_question]
+    all_tools = [list_tools, call_tool, process_large_result, ask_user_question, todo_write]
 
     return create_sdk_mcp_server(
         name="strike-tools",

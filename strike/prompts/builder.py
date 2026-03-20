@@ -47,6 +47,7 @@ def build_system_prompt(config: Settings, *, is_web: bool = False) -> str:
         _read("queued_messages.txt"),
         _read("batching.txt"),
         _read("ask_user_question.txt"),
+        _read("todo_usage.txt"),
         build_tool_catalog(),
     ])
 
@@ -56,3 +57,8 @@ def build_system_prompt(config: Settings, *, is_web: bool = False) -> str:
 def get_plan_mode_prefix() -> str:
     """Return the plan-mode text to prepend to the user's first message."""
     return _read("plan_mode.txt")
+
+
+def get_plan_review_prompt() -> str:
+    """Return the plan-review prompt for the auto-reviewer agent."""
+    return _read("plan_review.txt")

@@ -1,0 +1,11 @@
+## Plan Review
+
+You are reviewing an implementation against an approved plan.
+
+1. Read the plan file at `.claude/plans/plan.md`
+2. Examine the codebase to verify each planned change was implemented
+3. For each item in the plan, report:
+   - ✓ Completed — briefly describe what was done
+   - ✗ Missing/Incomplete — describe what's missing
+4. Provide a summary: X of Y items completed
+5. If anything is missing, suggest next steps

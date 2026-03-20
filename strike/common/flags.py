@@ -33,6 +33,7 @@ class MessageFlags:
     pr_number: int | None = None
     thinking_budget: str | None = None  # "low" | "medium" | "high"
     raw_query: str = ""
+    plan_text: str | None = None  # Plan text to save to worktree on approval
 
 
 def parse_message_flags(text: str) -> MessageFlags:

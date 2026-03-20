@@ -224,6 +224,8 @@ class ChatRequest(BaseModel):
     # ── Shared fields ─────────────────────────────────────────────────
     model: str | None = None  # Equivalent to Slack --model
     plan_mode: bool = False  # Equivalent to Slack --plan
+    approve_plan: bool = False  # True when transitioning plan → implementation
+    plan_text: str | None = None  # The plan text to save to disk on approval
     thinking: bool | None = None  # Enable extended thinking
     thinking_budget: str | None = None  # "low" | "medium" | "high"
     branch_id: int | None = None  # Continue from a specific branch

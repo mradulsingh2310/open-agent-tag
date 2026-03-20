@@ -18,6 +18,7 @@ _STRIKE_TOOLS = [
     "mcp__strike__call_tool",
     "mcp__strike__list_tools",
     "mcp__strike__process_large_result",
+    "mcp__strike__todo_write",
 ]
 
 # ---------------------------------------------------------------------------

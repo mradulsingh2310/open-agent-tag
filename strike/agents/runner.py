@@ -59,7 +59,7 @@ from strike.common.llm_settings import MODEL_ALIASES, build_model_env, get_conte
 from strike.db.models.enums import MessageRole, MessageType
 from strike.db.repositories.message_repo import MessageRepository
 from strike.db.repositories.session_data_repo import PostgresSessionStore
-from strike.prompts.builder import build_system_prompt, get_plan_mode_prefix
+from strike.prompts.builder import build_system_prompt, get_plan_mode_prefix, get_plan_review_prompt
 from strike.services.snapshot import SnapshotService
 from strike.services.worktree import WorktreeManager
 
@@ -747,6 +747,18 @@ async def _run_single_attempt(
             session.worktree_path = task_dir
             sdk_manager.record_worktree(session_id, task_dir)
 
+        # ----- Write approved plan to worktree -----
+        if flags.plan_text and session.worktree_path:
+            try:
+                plan_dir = os.path.join(session.worktree_path, ".claude", "plans")
+                os.makedirs(plan_dir, exist_ok=True)
+                plan_path = os.path.join(plan_dir, "plan.md")
+                with open(plan_path, "w") as f:
+                    f.write(flags.plan_text)
+                log.info("run_agent.plan_saved", path=plan_path)
+            except Exception:
+                log.warning("run_agent.plan_save_failed", exc_info=True)
+
     session_holder[0] = session
 
     # ----- Inject SubagentStop hook for AgentStatus(done) -----
@@ -764,7 +776,15 @@ async def _run_single_attempt(
 
     # ----- Build query text -----
     query_to_send = user_query
-    if flags.plan_mode and session.plan_mode:
+    if flags.plan_text and not flags.plan_mode:
+        # Approved plan — prepend reference to saved plan file
+        query_to_send = (
+            "The approved plan is saved at .claude/plans/plan.md. "
+            "Read it and implement all items. After completion, "
+            "I'll review your implementation against the plan.\n\n"
+            + user_query
+        )
+    elif flags.plan_mode and session.plan_mode:
         query_to_send = get_plan_mode_prefix() + "\n\n" + user_query
 
     # ----- History fallback for fresh web sessions -----
@@ -830,6 +850,37 @@ async def _run_single_attempt(
         model_pricing=config.model_pricing,
     ):
         yield event
+
+    # ----- Auto-reviewer: check implementation against plan -----
+    if (
+        flags.plan_text
+        and not flags.plan_mode
+        and session.worktree_path
+    ):
+        plan_path = os.path.join(
+            session.worktree_path, ".claude", "plans", "plan.md"
+        )
+        if os.path.isfile(plan_path):
+            try:
+                log.info("run_agent.plan_review_start", session_id=session_id)
+                review_prompt = get_plan_review_prompt()
+                await session.client.query(review_prompt)
+                async for event in _iter_response(
+                    session,
+                    subagent_map,
+                    flags,
+                    tracker,
+                    hook_event_queue,
+                    snapshot_svc=snapshot_svc,
+                    model_pricing=config.model_pricing,
+                ):
+                    yield event
+            except Exception:
+                log.warning(
+                    "run_agent.plan_review_failed",
+                    session_id=session_id,
+                    exc_info=True,
+                )
 
     # ----- Persist session -----
     if session_store and session.sdk_session_id and conversation_id:

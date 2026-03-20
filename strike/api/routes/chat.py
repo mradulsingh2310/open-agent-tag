@@ -159,6 +159,7 @@ async def chat(
         thinking=body.thinking if body.thinking is not None else False,
         thinking_budget=body.thinking_budget,
         raw_query=user_message,
+        plan_text=body.plan_text if body.approve_plan else None,
     )
 
     # Persist user's model preference for "last used" behavior
@@ -209,7 +210,9 @@ async def chat(
                     "questions": questions,
                 },
             })
+            log.info("_web_question_emitter: pushing data-question to hook_sse_queue, conv_id=%s, queue_size_before=%d", conv_id, hook_sse_queue.qsize())
             await hook_sse_queue.put(line)
+            log.info("_web_question_emitter: push succeeded, queue_size_after=%d", hook_sse_queue.qsize())
 
         token = current_tool_emitter.set(_web_tool_emitter)
         conv_id_token = current_conversation_id.set(conversation_id)
@@ -223,6 +226,7 @@ async def chat(
             while True:
                 try:
                     line = await asyncio.wait_for(hook_sse_queue.get(), timeout=0.05)
+                    log.info("_hook_sse_pump: got item from hook_sse_queue, forwarding to merge_queue (line_preview=%.80s)", str(line)[:80])
                     await merge_queue.put(("hook_sse", line))
                 except asyncio.TimeoutError:
                     continue
@@ -298,6 +302,7 @@ async def chat(
 
                     if tag == "hook_sse":
                         # SSE line from hook — yield directly (already formatted)
+                        log.info("merge_loop: yielding hook_sse item (preview=%.80s)", str(payload)[:80])
                         yield payload
                     elif tag == "agent_event":
                         event = payload
