@@ -7,6 +7,7 @@ MessagePersister: writes flat message rows to PostgreSQL during streaming.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
 from typing import Any
@@ -594,12 +595,33 @@ class MessagePersister:
                     )
                     self._text_buffer.clear()
                 await self._session.commit()
+            except asyncio.CancelledError:
+                # Client disconnected — invalidate so pool discards the
+                # connection instead of attempting a graceful terminate.
+                try:
+                    conn = await self._session.connection()
+                    await conn.invalidate()
+                except Exception:
+                    pass
             except Exception:
                 log.exception("persister.flush_uncommitted_failed")
 
     async def close(self) -> None:
-        """Close the DB session."""
-        if self._session_ctx:
-            await self._session_ctx.__aexit__(None, None, None)
-            self._session_ctx = None
+        """Close the DB session.
+
+        On CancelledError the connection is invalidated so the pool
+        discards it without the noisy do_terminate error log.
+        """
+        if self._session is not None:
+            try:
+                await self._session.close()
+            except asyncio.CancelledError:
+                try:
+                    conn = await self._session.connection()
+                    await conn.invalidate()
+                except Exception:
+                    pass
+            except Exception:
+                pass
             self._session = None
+            self._session_ctx = None

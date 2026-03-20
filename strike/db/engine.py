@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import logging
 import ssl
 from collections.abc import AsyncIterator
@@ -16,6 +18,23 @@ from sqlalchemy.ext.asyncio import (
 from strike.common.config.settings import strike_settings
 
 log = logging.getLogger("strike.db.engine")
+
+
+# ── Suppress cosmetic CancelledError from connection pool ─────────────
+# When a client disconnects during an SSE stream, SQLAlchemy's pool may
+# log an ERROR from do_terminate → asyncio.shield inside a greenlet.
+# This is harmless — pool_pre_ping recovers the connection on next use.
+# See: https://github.com/sqlalchemy/sqlalchemy/discussions/11128
+class _SuppressPoolCancelledError(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.levelno >= logging.ERROR and record.exc_info:
+            exc = record.exc_info[1]
+            if isinstance(exc, asyncio.CancelledError):
+                return False
+        return True
+
+
+logging.getLogger("sqlalchemy.pool").addFilter(_SuppressPoolCancelledError())
 
 # ── Build connect_args ────────────────────────────────────────────────
 _connect_args: dict = {
@@ -72,11 +91,28 @@ async def get_session() -> AsyncIterator[AsyncSession]:
     - On exception: auto-rollback, then re-raise
 
     Repositories call flush() only — they never commit.
+
+    On CancelledError (client disconnect / SSE teardown) the underlying
+    connection is *invalidated* so the pool discards it outright instead
+    of attempting a graceful terminate (which fails inside the greenlet
+    adapter and logs a noisy ERROR).
     """
-    async with AsyncSessionFactory() as session:
-        try:
-            yield session
-            await session.commit()
-        except Exception:
+    session = AsyncSessionFactory()
+    try:
+        yield session
+        await session.commit()
+    except asyncio.CancelledError:
+        # Invalidate tells the pool to throw away this connection rather
+        # than trying do_terminate → asyncio.shield inside a greenlet,
+        # which is the code path that produces the ERROR log.
+        with contextlib.suppress(Exception):
+            conn = await session.connection()
+            await conn.invalidate()
+        raise
+    except Exception:
+        with contextlib.suppress(Exception):
             await session.rollback()
-            raise
+        raise
+    finally:
+        with contextlib.suppress(Exception):
+            await session.close()

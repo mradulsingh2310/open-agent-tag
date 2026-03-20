@@ -12,10 +12,10 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest_asyncio
-from fastapi import Request, Response
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
-from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.requests import Request
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from strike.api.app import create_app
 from strike.db.engine import get_session
@@ -36,8 +36,8 @@ def _make_mock_services() -> AppServices:
     )
 
 
-class _InjectClaimsMiddleware(BaseHTTPMiddleware):
-    """Test-only middleware that injects JWT claims from the X-Test-Sub header.
+class _InjectClaimsMiddleware:
+    """Test-only pure ASGI middleware that injects JWT claims from X-Test-Sub header.
 
     In tests, instead of sending a real JWT:
         headers={"X-Test-Sub": "test-sub-123", "X-Test-Email": "user@example.com"}
@@ -46,7 +46,15 @@ class _InjectClaimsMiddleware(BaseHTTPMiddleware):
     get_current_user() works without the JWTAuthMiddleware.
     """
 
-    async def dispatch(self, request: Request, call_next) -> Response:
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] not in ("http", "websocket"):
+            await self.app(scope, receive, send)
+            return
+
+        request = Request(scope)
         sub = request.headers.get("X-Test-Sub")
         if sub and request.url.path.startswith("/api/v1/"):
             email = request.headers.get("X-Test-Email", f"{sub}@example.com")
@@ -58,7 +66,7 @@ class _InjectClaimsMiddleware(BaseHTTPMiddleware):
                 "sub": sub,
                 "ext": ext,
             }
-        return await call_next(request)
+        await self.app(scope, receive, send)
 
 
 @pytest_asyncio.fixture
