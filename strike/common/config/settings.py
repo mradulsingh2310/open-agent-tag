@@ -95,12 +95,19 @@ class ChangelogConfig:
 
 
 @dataclass
+class ReviewConfig:
+    lint_commands: list[str] = field(default_factory=list)
+    language: str = ""
+
+
+@dataclass
 class RepoConfig:
     name: str
     url: str
     branch: str
     description: str
     changelog: ChangelogConfig | None = None
+    review: ReviewConfig | None = None
 
 
 @dataclass
@@ -231,6 +238,13 @@ def load_config() -> Settings:
                 staging_url=cl_raw.get("staging_url", ""),
                 in_depth_testing=cl_raw.get("in_depth_testing", False),
             )
+        review = None
+        rv_raw = r.get("review")
+        if rv_raw:
+            review = ReviewConfig(
+                lint_commands=rv_raw.get("lint_commands", []),
+                language=rv_raw.get("language", ""),
+            )
         repos.append(
             RepoConfig(
                 name=r["name"],
@@ -238,6 +252,7 @@ def load_config() -> Settings:
                 branch=r.get("branch", "main"),
                 description=r.get("description", ""),
                 changelog=changelog,
+                review=review,
             )
         )
 

@@ -156,7 +156,20 @@ class MessageRepository:
                 branch_point_for_branch[branch_id] = seq
 
         if not active_branch_ids:
-            return await self.get_conversation_history(conversation_id, limit)
+            # All active branches are original — show main branch only
+            stmt = (
+                select(Message)
+                .where(
+                    Message.conversation_id == conversation_id,
+                    Message.branch_id.is_(None),
+                )
+                .order_by(Message.sequence.desc())
+                .limit(limit)
+            )
+            result = await self.session.execute(stmt)
+            rows = list(result.scalars().all())
+            rows.reverse()
+            return rows
 
         min_bp_seq = min(replaced_seqs)
 

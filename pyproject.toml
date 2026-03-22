@@ -56,6 +56,13 @@ asyncio_default_fixture_loop_scope = "session"
 asyncio_default_test_loop_scope = "session"
 markers = [
     "e2e: real end-to-end tests that hit live Slack and Claude APIs (deselect with '-m not e2e')",
+    "eval: LLM-as-judge review quality eval tests (deselect with '-m not eval')",
+    "eval_easy: easy difficulty eval",
+    "eval_beginner: beginner difficulty eval",
+    "eval_medium: medium difficulty eval",
+    "eval_advanced: advanced difficulty eval",
+    "eval_goated: goated difficulty eval",
+    "eval_absolutely_goated: absolutely goated difficulty eval",
 ]
 
 [tool.ruff]

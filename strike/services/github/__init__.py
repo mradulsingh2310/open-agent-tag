@@ -1,6 +1,7 @@
 """GitHub client — unified interface combining all mixins."""
 
 from .auth import GitHubAppAuth
+from .checks import GitHubChecksMixin
 from .client import GitHubClientBase, parse_github_url
 from .git_api import FileChange, GitHubGitAPIMixin
 from .prs import GitHubPRsMixin
@@ -11,6 +12,7 @@ from .workflows import GitHubWorkflowsMixin
 
 class GitHubClient(
     GitHubClientBase,
+    GitHubChecksMixin,
     GitHubGitAPIMixin,
     GitHubPRsMixin,
     GitHubReleasesMixin,
@@ -20,7 +22,7 @@ class GitHubClient(
     """Unified GitHub client with all functionality.
 
     Combines base HTTP client with Git Data API, PR, release, review,
-    and workflow operations.
+    check runs, and workflow operations.
     """
 
     pass

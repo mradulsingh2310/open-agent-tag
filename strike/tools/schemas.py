@@ -85,6 +85,14 @@ _TOOL_GROUPS: dict[str, set[str]] = {
         "export_lucid_diagram",
     },
     "worktree": {"create_worktree", "git_commit", "git_create_pr", "git_pull", "git_status"},
+    "review": {
+        "create_review_worktree",
+        "cleanup_review_worktree",
+        "get_diff_tree",
+        "get_diff_tree_detail",
+        "run_lint",
+        "get_pr_ci_status",
+    },
 }
 
 
@@ -232,6 +240,22 @@ _TOOL_SCHEMAS: dict[str, dict] = {
     "git_status": _schema(
         ("worktree_path", "string", "Absolute path to the git worktree directory."),
     ),
+    # Review tools
+    "create_review_worktree": _schema(_REPO, _PR_NUMBER),
+    "cleanup_review_worktree": _schema(_REPO, _PR_NUMBER),
+    "get_diff_tree": _schema(
+        ("worktree_path", "string", "Absolute path to the review worktree."),
+    ),
+    "get_diff_tree_detail": _schema(
+        ("worktree_path", "string", "Absolute path to the review worktree."),
+        ("file_path", "string", "Specific file to get hunk-level detail for. Omit for all files."),
+        required=["worktree_path"],
+    ),
+    "run_lint": _schema(
+        _REPO,
+        ("worktree_path", "string", "Absolute path to the review worktree."),
+    ),
+    "get_pr_ci_status": _schema(_REPO, _PR_NUMBER),
 }
 
 
@@ -283,6 +307,12 @@ _TOOL_DESCRIPTIONS: dict[str, str] = {
     "git_create_pr": "Create a pull request via the GitHub API.",
     "git_pull": "Fetch and merge latest changes from the remote branch.",
     "git_status": "Show the working tree status (modified, added, deleted files).",
+    "create_review_worktree": "Create a local worktree checked out to a PR's branch for deep code review.",
+    "cleanup_review_worktree": "Remove a review worktree after the review is complete.",
+    "get_diff_tree": "Get a file-level diff summary (paths, languages, additions/deletions) from the review worktree.",
+    "get_diff_tree_detail": "Get hunk-level diff detail for a specific file (or all files) from the review worktree.",
+    "run_lint": "Run configured lint commands for the repo on the review worktree.",
+    "get_pr_ci_status": "Fetch GitHub Actions CI check run results for a PR (pass/fail + failure annotations).",
 }
 
 

@@ -166,6 +166,19 @@ async def _start() -> None:
 
         lucid_client = LucidClient(api_key=config.lucid_api_key)
 
+    # Review tools service (worktree-based deep review)
+    review_tools = None
+    if worktree_manager and github_client:
+        from strike.services.review_tools import ReviewToolsService
+
+        review_tools = ReviewToolsService(
+            worktree_manager=worktree_manager,
+            github_client=github_client,
+            config=config,
+            session_factory=AsyncSessionFactory,
+        )
+        log.info("ReviewToolsService ready")
+
     dispatcher = ToolDispatcher(
         repo_manager=repo_manager,
         confluence_client=confluence_client,
@@ -177,6 +190,7 @@ async def _start() -> None:
         grafana_client=grafana_client,
         lucid_client=lucid_client,
         session_factory=AsyncSessionFactory,
+        review_tools=review_tools,
     )
     log.info("ToolDispatcher ready")
 

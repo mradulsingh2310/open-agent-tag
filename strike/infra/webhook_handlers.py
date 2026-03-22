@@ -196,7 +196,7 @@ async def _trigger_review_bg(
 
 
 async def handle_pr_review_comment(payload: dict, app: web.Application) -> web.Response:
-    """Handle pull_request_review_comment events — respond when @mentioned."""
+    """Handle pull_request_review_comment events — respond when @mentioned or learn from replies."""
     action = payload.get("action", "")
     if action != "created":
         return web.json_response({"status": "ignored", "reason": "not a new comment"})
@@ -207,8 +207,23 @@ async def handle_pr_review_comment(payload: dict, app: web.Application) -> web.R
 
     comment = payload.get("comment", {})
     comment_body = comment.get("body", "")
+    comment_author = comment.get("user", {}).get("login", "")
+
+    # Check if this is a reply to a Strike-authored comment (feedback learning)
+    in_reply_to = comment.get("in_reply_to_id")
+    if in_reply_to and comment_author != bot_username:
+        # This is a human replying to a comment thread — check if the original was Strike's
+        asyncio.create_task(
+            _handle_review_feedback_bg(
+                app, payload, comment, in_reply_to,
+            )
+        )
+        # Don't return early — still check for @mention below
 
     if f"@{bot_username}" not in comment_body:
+        if in_reply_to and comment_author != bot_username:
+            # Already dispatched feedback handler above
+            return web.json_response({"status": "accepted", "action": "feedback_processing"})
         return web.json_response({"status": "ignored", "reason": "not mentioned"})
 
     repo_full_name = payload.get("repository", {}).get("full_name", "")
@@ -319,6 +334,82 @@ async def _handle_comment_bg(
         log.exception(
             "Comment handling failed for %s PR #%s comment %s",
             repo_name, pr_number, comment_id,
+        )
+
+
+# ── Review Feedback Learning ──────────────────────────────────────────
+
+
+async def _handle_review_feedback_bg(
+    app: web.Application,
+    payload: dict,
+    reply_comment: dict,
+    in_reply_to_id: int,
+):
+    """Background task to process feedback on Strike review comments.
+
+    When a human replies to a Strike-authored review comment, this extracts
+    the feedback and triggers the review-feedback-learner agent to learn from it.
+    The learning is stored in the review_preference DB table and memory.
+    """
+    try:
+        bot_username = app.get("bot_username", "")
+        github_client = app.get("github_client")
+        if not github_client:
+            return
+
+        repo_full_name = payload.get("repository", {}).get("full_name", "")
+        repo_name = github_client.resolve_by_slug(repo_full_name)
+        if not repo_name:
+            return
+
+        pr_number = payload.get("pull_request", {}).get("number")
+        reply_body = reply_comment.get("body", "")
+        reply_author = reply_comment.get("user", {}).get("login", "")
+        file_path = reply_comment.get("path", "")
+        line = reply_comment.get("line") or reply_comment.get("original_line")
+
+        # Fetch the original comment to check if it was authored by Strike
+        original_comment = await github_client.get_review_comment(
+            repo_name, in_reply_to_id
+        )
+        if not original_comment:
+            log.debug("Could not fetch original comment %d", in_reply_to_id)
+            return
+
+        original_author = original_comment.get("user", {}).get("login", "")
+        if original_author != bot_username:
+            log.debug(
+                "Original comment %d not by Strike (author=%s), skipping feedback",
+                in_reply_to_id, original_author,
+            )
+            return
+
+        original_body = original_comment.get("body", "")
+
+        log.info(
+            "Review feedback detected: repo=%s pr=#%s by=%s on_comment=%d",
+            repo_name, pr_number, reply_author, in_reply_to_id,
+        )
+
+        # Trigger the review-feedback-learner agent
+        from strike.infra.review_feedback import process_review_feedback
+
+        await process_review_feedback(
+            app=app,
+            repo_name=repo_name,
+            pr_number=pr_number,
+            original_finding=original_body,
+            feedback_text=reply_body,
+            feedback_author=reply_author,
+            file_path=file_path,
+            line=line,
+        )
+
+    except Exception:
+        log.exception(
+            "Review feedback processing failed for comment %d",
+            in_reply_to_id,
         )
 
 

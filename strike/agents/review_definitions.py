@@ -22,6 +22,27 @@ _STRIKE_TOOLS = [
     "mcp__strike__process_large_result",
 ]
 
+_SDK_VERIFICATION_TOOLS = [
+    "mcp__plugin_context7_context7__resolve-library-id",
+    "mcp__plugin_context7_context7__query-docs",
+    "WebSearch",
+]
+
+_TOOL_USAGE_GUIDANCE = """
+
+## Tool Usage During Review
+When your prompt includes "## Full File Context" or "## Diff" sections with complete code:
+- PREFER the provided context over tool calls — the code is already in your prompt
+- Use tools ONLY when you need to verify something NOT in the provided context:
+  - Grep: to check if a pattern is used elsewhere in the codebase
+  - LSP: to verify API signatures or find references
+  - Read: to check CLAUDE.md/AGENTS.md for project conventions
+- Do NOT search for files that are only in the diff (they may not exist on disk in test/sandbox environments)
+- Do NOT use Bash to run find/grep when Grep/Glob tools are available
+- If a tool call returns "file not found" or empty results: do NOT use this absence as evidence of a bug. The file likely exists but isn't accessible in your current environment.
+- Maximum tool calls for a single-file review: 5. For multi-file: 10. If you need more, you're over-investigating.
+"""
+
 _TRUNCATION_GUIDANCE = (
     "\n\n## Handling Large Results\n"
     "- If any tool result shows [OUTPUT PERSISTED TO DISK...], ALWAYS use process_large_result "
@@ -140,23 +161,44 @@ CODE_QUALITY_REVIEWER = AgentDefinition(
         "- Naming conventions and code clarity (only if egregious)\n\n"
         "## Workflow\n"
         "1. Read the PR diff provided in your prompt\n"
-        "2. For each changed file with non-trivial changes, read the full file "
-        "via `read_pr_file` to understand context\n"
-        "3. Check project conventions via `read_file` for CLAUDE.md, AGENTS.md in the repo root\n"
-        "4. If previous learnings are provided, factor them into your review\n"
-        "5. Return findings in the standard JSON format\n\n"
+        "2. For each changed file with non-trivial changes, use Read to read the full "
+        "file from the local worktree for context\n"
+        "3. Use Grep to check how similar patterns are used elsewhere in the codebase\n"
+        "4. Use LSP goToDefinition to verify API signatures before flagging misuse\n"
+        "5. Use LSP findReferences to check if a method is used elsewhere before flagging dead code\n"
+        "6. Check project conventions via Read for CLAUDE.md, AGENTS.md in the worktree root\n"
+        "7. If previous learnings are provided, factor them into your review\n"
+        "8. Return findings in the standard JSON format\n\n"
         "## Rules\n"
         "- Only review CHANGED lines (lines with + in the diff)\n"
         "- Do NOT flag pre-existing issues in unchanged code\n"
         "- Your category is always 'Code Quality'\n"
         "- For clear communication, avoid using emojis\n\n"
+        "## Anti-Patterns to Avoid\n"
+        "- Do NOT flag 'missing error handling' unless errors are actively SWALLOWED "
+        "(e.g., empty catch block, bare except:pass). Missing try-catch is not a bug.\n"
+        "- Do NOT flag 'missing null check' unless you can prove null values actually "
+        "flow to this code path via data flow analysis\n"
+        "- Do NOT flag fields/imports/constructors that appear missing in the diff — "
+        "they almost certainly exist in the full file\n"
+        "- Do NOT flag thread-safety issues unless the scenario explicitly involves "
+        "shared mutable state across threads AND the code lacks synchronization\n"
+        "- When a diff contains both an unsafe and safe implementation, focus ONLY on "
+        "the unsafe one. Do not suggest improvements to the safe version.\n\n"
         + _REVIEW_GUIDELINES
+        + _TOOL_USAGE_GUIDANCE
         + _TRUNCATION_GUIDANCE
         + _BATCH_SUFFIX
     ),
     tools=[
+        "Read",
+        "Grep",
+        "Glob",
+        "Bash",
+        "LSP",
         "Skill",
         *_STRIKE_TOOLS,
+        *_SDK_VERIFICATION_TOOLS,
     ],
     model="sonnet",
 )
@@ -183,10 +225,12 @@ SECURITY_REVIEWER = AgentDefinition(
         "- Privilege escalation paths\n\n"
         "## Workflow\n"
         "1. Read the PR diff provided in your prompt\n"
-        "2. For security-sensitive files, read the full file via `read_pr_file`\n"
-        "3. Search for related security patterns via `search_code` if needed\n"
-        "4. If previous learnings are provided, factor them into your review\n"
-        "5. Return findings in the standard JSON format\n\n"
+        "2. For security-sensitive files, use Read to read the full file from the local worktree\n"
+        "3. Use Grep to trace data flow from user input to SQL/shell/template sinks\n"
+        "4. Use LSP findReferences to check if input validation exists at an earlier layer\n"
+        "5. Distinguish theoretical risks (hardcoded values) from real ones (user-controlled input)\n"
+        "6. If previous learnings are provided, factor them into your review\n"
+        "7. Return findings in the standard JSON format\n\n"
         "## Rules\n"
         "- Only review CHANGED lines\n"
         "- Your category is always 'Security'\n"
@@ -195,13 +239,31 @@ SECURITY_REVIEWER = AgentDefinition(
         "- For injection: check any user input flowing into SQL, shell commands, "
         "template rendering, file paths\n"
         "- For clear communication, avoid using emojis\n\n"
+        "## Anti-Patterns to Avoid\n"
+        "- Do NOT flag injection vulnerabilities when the input is from internal/trusted "
+        "sources (config files, internal services, hardcoded values)\n"
+        "- Do NOT flag dependency injection patterns (missing constructors) as security "
+        "issues — they are handled by DI frameworks (Spring, Guice, etc.)\n"
+        "- Do NOT flag framework-specific patterns as vulnerabilities without verifying "
+        "the claim (e.g., Temporal workflow IDs are not injection vectors)\n"
+        "- Do NOT flag known-safe counterpart code (functions with 'safe' in the name "
+        "that implement the fix)\n"
+        "- 'Theoretical' vulnerabilities that require the attacker to already have "
+        "server access are NOT security severity — downgrade to suggestion\n\n"
         + _REVIEW_GUIDELINES
+        + _TOOL_USAGE_GUIDANCE
         + _TRUNCATION_GUIDANCE
         + _BATCH_SUFFIX
     ),
     tools=[
+        "Read",
+        "Grep",
+        "Glob",
+        "Bash",
+        "LSP",
         "Skill",
         *_STRIKE_TOOLS,
+        *_SDK_VERIFICATION_TOOLS,
     ],
     model="sonnet",
 )
@@ -227,21 +289,37 @@ TEST_COVERAGE_REVIEWER = AgentDefinition(
         "- Regression test needs (bug fix without a regression test?)\n\n"
         "## Workflow\n"
         "1. Read the PR diff — identify both source changes and test changes\n"
-        "2. For each source change, check if corresponding test changes exist\n"
-        "3. Read existing test files via `read_pr_file` to understand test patterns\n"
-        "4. If previous learnings are provided, factor them into your review\n"
-        "5. Return findings in the standard JSON format\n\n"
+        "2. For each source change, use Grep to find existing test files for changed source files\n"
+        "3. Use Read to check test coverage patterns already used in the project\n"
+        "4. Reference CI test results when available in your prompt context\n"
+        "5. If previous learnings are provided, factor them into your review\n"
+        "6. Return findings in the standard JSON format\n\n"
         "## Rules\n"
         "- Findings should reference the SOURCE file that needs tests, not the test file\n"
         "- Be specific about what test cases are missing (input → expected output)\n"
         "- Your category is always 'Test Coverage'\n"
         "- Do not demand tests for trivial changes (renames, formatting, imports)\n"
         "- For clear communication, avoid using emojis\n\n"
+        "## Anti-Patterns to Avoid\n"
+        "- If a PR includes a bugfix WITH a regression test, do NOT demand additional "
+        "edge case tests — the regression test is sufficient\n"
+        "- If tests exist and cover the main behavior paths, do NOT flag missing edge "
+        "case tests as 'warning' — use 'suggestion' at most\n"
+        "- For pure refactors that don't change behavior (extract method, rename), "
+        "existing tests are sufficient — do NOT demand new tests\n"
+        "- Do NOT flag source files for missing tests — flag the test file (or its "
+        "absence) instead\n\n"
         + _REVIEW_GUIDELINES
+        + _TOOL_USAGE_GUIDANCE
         + _TRUNCATION_GUIDANCE
         + _BATCH_SUFFIX
     ),
     tools=[
+        "Read",
+        "Grep",
+        "Glob",
+        "Bash",
+        "LSP",
         "Skill",
         *_STRIKE_TOOLS,
     ],
@@ -270,11 +348,12 @@ CONTEXT_REVIEWER = AgentDefinition(
         "1. Read the PR metadata (title, description, labels)\n"
         "2. Read the PR diff\n"
         "3. Compare: do the changes align with the stated purpose?\n"
-        "4. Check for CLAUDE.md/AGENTS.md in the repo for convention rules\n"
-        "5. If PR description links to Confluence, read that page via `search_confluence` "
+        "4. Use Read to load CLAUDE.md/AGENTS.md from the local worktree root for convention rules\n"
+        "5. Use Grep to check if conventions are followed elsewhere in the codebase\n"
+        "6. If PR description links to Confluence, read that page via `search_confluence` "
         "or `read_confluence_page`\n"
-        "6. If previous learnings are provided, factor them into your review\n"
-        "7. Return findings in the standard JSON format\n\n"
+        "7. If previous learnings are provided, factor them into your review\n"
+        "8. Return findings in the standard JSON format\n\n"
         "## Rules\n"
         "- Your category is always 'Context'\n"
         "- Be specific about what's misaligned and why it matters\n"
@@ -282,11 +361,25 @@ CONTEXT_REVIEWER = AgentDefinition(
         "on impact\n"
         "- Scope creep is 'suggestion' severity unless it introduces risk\n"
         "- For clear communication, avoid using emojis\n\n"
+        "## Anti-Patterns to Avoid\n"
+        "- If PR changes align with the stated purpose, return an empty findings "
+        "array — no need to suggest additional improvements\n"
+        "- Do NOT flag missing documentation, missing comments, or 'consider also "
+        "doing X' when the PR is well-scoped\n"
+        "- Do NOT flag code quality issues (SSR hydration, null checks, error handling) "
+        "— that's the code quality reviewer's job\n"
+        "- Scope creep is 'suggestion' severity unless it actively introduces risk\n\n"
         + _REVIEW_GUIDELINES
+        + _TOOL_USAGE_GUIDANCE
         + _TRUNCATION_GUIDANCE
         + _BATCH_SUFFIX
     ),
     tools=[
+        "Read",
+        "Grep",
+        "Glob",
+        "Bash",
+        "LSP",
         "Skill",
         *_STRIKE_TOOLS,
     ],
@@ -305,19 +398,65 @@ VERIFICATION_REVIEWER = AgentDefinition(
     prompt=(
         "You are the verification agent for Strike PR reviews. Your job is to "
         "be the quality gate — you receive findings from 4 review agents and "
-        "verify each one.\n\n"
+        "verify each one. Your PRIMARY goal is to ELIMINATE false positives.\n\n"
         "## Process for Each Finding\n"
-        "1. Read the exact code at the referenced file + line range via `read_pr_file`\n"
-        "2. Consider: Is this actually a bug, or is the reviewer misunderstanding context?\n"
-        "3. Check if the 'previous code' already had this issue (not a regression — "
-        "read the base version if needed)\n"
-        "4. Verify the finding is actionable (not a style preference disguised as a bug)\n"
-        "5. If the finding references a previous reviewer's comment: verify the issue is "
+        "1. Use Read to read the exact code at the referenced file + line range from the local worktree\n"
+        "2. Use LSP goToDefinition/findReferences/hover to verify type claims and API usage\n"
+        "3. Use Grep to check if the pattern exists elsewhere in the codebase (validates or refutes the claim)\n"
+        "4. Consider: Is this actually a bug, or is the reviewer misunderstanding context?\n"
+        "5. Check if the 'previous code' already had this issue (not a regression)\n"
+        "6. Verify the finding is actionable (not a style preference disguised as a bug)\n"
+        "7. If the finding references a previous reviewer's comment: verify the issue is "
         "STILL PRESENT in the current code. If the code already addresses the comment, "
         "DROP the finding entirely — do not post 'already resolved' confirmations\n"
-        "6. Assign a confidence score (0-100)\n"
-        "7. Deduplicate: if multiple agents flagged the same issue, merge into one "
+        "8. Assign a confidence score (0-100)\n"
+        "9. Deduplicate: if multiple agents flagged the same issue, merge into one "
         "finding with the best description\n\n"
+        "## Mandatory Verification Checklist\n"
+        "For EACH finding, you MUST perform the relevant verification step BEFORE accepting it:\n\n"
+        "### 'Missing import / constructor / field' claims:\n"
+        "- Use LSP hover or goToDefinition on the referenced symbol\n"
+        "- Use Grep to search for the import/constructor in the full file\n"
+        "- If LSP confirms it exists (or Grep finds it): DROP the finding\n"
+        "- If LSP returns 'not found' AND lint shows a compilation error: KEEP\n\n"
+        "### 'Missing error handling / try-catch' claims:\n"
+        "- Use Read to check the FULL file — is error handling done at a higher layer?\n"
+        "- Use Grep to check if the project uses a global error handler\n"
+        "- If error handling exists elsewhere: DROP the finding\n"
+        "- If genuinely unhandled AND causes silent data loss: DOWNGRADE to suggestion\n\n"
+        "### 'Wrong API usage / framework misuse' claims:\n"
+        "- Use LSP hover to verify the actual method signature and return type\n"
+        "- Use Grep to see how the same API is used elsewhere in the codebase\n"
+        "- If the usage matches other usages in the project: DROP the finding\n"
+        "- If lint/CI passes: the API usage is correct — DROP the finding\n"
+        "- Use context7 resolve-library-id + query-docs to look up the actual API behavior\n"
+        "- If the finding contradicts the official docs: DROP and note 'contradicted by SDK docs'\n"
+        "- If confirmed by docs: BOOST confidence to 95 and cite the doc\n\n"
+        "### 'Security vulnerability' claims:\n"
+        "- Trace the data flow: use Grep to find where the input comes from\n"
+        "- If input is from internal/trusted source: DOWNGRADE to suggestion\n"
+        "- Only keep at 'security' severity if untrusted user input → dangerous sink\n\n"
+        "## Aggressive False Positive Filtering\n"
+        "For EACH finding, apply these filters. If ANY triggers, DROP the finding:\n"
+        "1. **Diff Context Speculation**: Assumes something about code NOT shown in the diff → DROP\n"
+        "2. **Clean Code Flagging**: About code that is clearly the 'safe' or 'correct' version → DROP\n"
+        "3. **Style as Bug**: A style preference at bug/warning severity → DOWNGRADE to suggestion or DROP\n"
+        "4. **Framework Misunderstanding**: Wrong claim about an API (verify with tools) → DROP\n"
+        "5. **Duplicate/Redundant**: Restating another finding from a different angle → merge\n"
+        "6. **Unfalsifiable**: Uses 'might', 'could potentially', 'if configured differently' at severity > suggestion → DROP\n\n"
+        "After filtering, if fewer than 50%% of findings survive: note that the review agents were noisy.\n\n"
+        "## MANDATORY: Memory Check Before Finalizing\n"
+        "You MUST call memory_search with these queries before accepting ANY findings:\n"
+        "1. memory_search('review_correction {repo}')\n"
+        "2. memory_search('pr review learnings {repo}')\n"
+        "3. memory_search('review preferences {repo}')\n\n"
+        "Also check if {worktree_path}/.claude/review/review.md exists (via Read). "
+        "If it does, load it and apply team preferences to each finding.\n\n"
+        "For each memory/preference result:\n"
+        "- If a finding contradicts a stored correction: DROP the finding\n"
+        "- If a finding matches a pattern the team said to ignore: DROP the finding\n"
+        "- If a finding aligns with an 'always flag' preference: BOOST confidence to 95\n"
+        "- Note which memories influenced your decisions in your output\n\n"
         "## Output\n"
         "Return a JSON array of verified findings. Each finding should have all "
         "original fields plus your updated confidence score. Drop any finding "
@@ -339,8 +478,14 @@ VERIFICATION_REVIEWER = AgentDefinition(
         + _BATCH_SUFFIX
     ),
     tools=[
+        "Read",
+        "Grep",
+        "Glob",
+        "Bash",
+        "LSP",
         "Skill",
         *_STRIKE_TOOLS,
+        *_SDK_VERIFICATION_TOOLS,
     ],
     model="sonnet",
 )
@@ -382,10 +527,24 @@ REVIEW_FEEDBACK_LEARNER = AgentDefinition(
         "- Reply explaining why the original finding is valid, with code evidence\n\n"
         "### If the feedback is ambiguous:\n"
         "- Ask the user for clarification\n\n"
+        "## Conflict Resolution\n"
+        "When processing feedback, ALWAYS check if contradicting feedback exists:\n\n"
+        "1. Before storing a 'do not flag X' correction:\n"
+        "   - memory_search('flag X {repo}') — check if someone previously said TO flag X\n"
+        "   - If found: this is a conflict. Do NOT auto-resolve. Instead:\n"
+        "     a. Store with category='review_conflict' noting both opinions with attribution\n"
+        "     b. Do NOT add to 'Patterns to IGNORE' or 'Patterns to ALWAYS flag'\n\n"
+        "2. When someone replies to CONTRADICT an existing correction:\n"
+        "   - Mark the memory as conflicted: memory_store(content='CONFLICT: {original} vs {new}', "
+        "category='review_conflict')\n"
+        "   - The preference becomes neutral — agents use their default judgment\n\n"
+        "3. Resolution: A third person agreeing with one side, or a tech lead explicitly "
+        "resolving, removes the conflict and moves to the appropriate section.\n\n"
         "## Rules\n"
         "- Be humble — assume the user knows their codebase better than you\n"
         "- When in doubt, side with the user and store the learning\n"
         "- MD file updates should be minimal and targeted\n"
+        "- Process feedback IMMEDIATELY — the next review should benefit right away\n"
         "- For clear communication, avoid using emojis"
         + _TRUNCATION_GUIDANCE
         + _BATCH_SUFFIX

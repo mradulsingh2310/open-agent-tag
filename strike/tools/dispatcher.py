@@ -56,6 +56,7 @@ class ToolDispatcher:
         grafana_client=None,
         lucid_client=None,
         session_factory=None,
+        review_tools=None,
     ):
         self._repo_manager = repo_manager
         self._confluence = confluence_client
@@ -67,6 +68,7 @@ class ToolDispatcher:
         self._grafana = grafana_client
         self._lucid = lucid_client
         self._session_factory = session_factory
+        self._review_tools = review_tools
 
     @retry(max_retries=3, soft_fail=True)
     async def dispatch(self, tool_name: str, tool_input: dict[str, Any]) -> str | list[dict]:
@@ -473,4 +475,52 @@ class ToolDispatcher:
         return await self._lucid.export_document_image(
             document_id=inp["document_id"],
             page_id=inp.get("page_id", "0_0"),
+        )
+
+    # ── Review tools ─────────────────────────────────────────────────
+
+    _REVIEW_UNAVAILABLE = "Review tools not available."
+
+    async def _handle_create_review_worktree(self, inp: dict) -> str:
+        if not self._review_tools:
+            return self._REVIEW_UNAVAILABLE
+        return await self._review_tools.create_review_worktree(
+            repo=inp["repo"], pr_number=inp["pr_number"]
+        )
+
+    async def _handle_cleanup_review_worktree(self, inp: dict) -> str:
+        if not self._review_tools:
+            return self._REVIEW_UNAVAILABLE
+        return await self._review_tools.cleanup_review_worktree(
+            repo=inp["repo"], pr_number=inp["pr_number"]
+        )
+
+    async def _handle_get_diff_tree(self, inp: dict) -> str:
+        if not self._review_tools:
+            return self._REVIEW_UNAVAILABLE
+        return await self._review_tools.get_diff_tree(
+            worktree_path=inp["worktree_path"]
+        )
+
+    async def _handle_get_diff_tree_detail(self, inp: dict) -> str:
+        if not self._review_tools:
+            return self._REVIEW_UNAVAILABLE
+        return await self._review_tools.get_diff_tree_detail(
+            worktree_path=inp["worktree_path"],
+            file_path=inp.get("file_path"),
+        )
+
+    async def _handle_run_lint(self, inp: dict) -> str:
+        if not self._review_tools:
+            return self._REVIEW_UNAVAILABLE
+        return await self._review_tools.run_lint(
+            repo=inp["repo"],
+            worktree_path=inp["worktree_path"],
+        )
+
+    async def _handle_get_pr_ci_status(self, inp: dict) -> str:
+        if not self._review_tools:
+            return self._REVIEW_UNAVAILABLE
+        return await self._review_tools.get_pr_ci_status(
+            repo=inp["repo"], pr_number=inp["pr_number"]
         )
