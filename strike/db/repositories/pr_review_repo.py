@@ -151,12 +151,21 @@ class PrReviewRepository:
         *,
         summary: str | None = None,
         comment_count: int | None = None,
+        cost_usd: float | None = None,
+        input_tokens: int | None = None,
+        output_tokens: int | None = None,
     ) -> None:
         values: dict = {"status": status.value}
         if summary is not None:
             values["summary"] = summary
         if comment_count is not None:
             values["comment_count"] = comment_count
+        if cost_usd is not None:
+            values["cost_usd"] = cost_usd
+        if input_tokens is not None:
+            values["input_tokens"] = input_tokens
+        if output_tokens is not None:
+            values["output_tokens"] = output_tokens
         stmt = update(PrReviewIteration).where(PrReviewIteration.id == iteration_id).values(**values)
         await self.session.execute(stmt)
         await self.session.flush()

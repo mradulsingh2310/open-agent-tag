@@ -159,10 +159,14 @@ class Result(RunnerEvent):
     sdk_session_id: str | None = None
     context_tokens: int = 0
     total_cost_usd: float = 0.0
+    total_input_tokens: int = 0
+    total_output_tokens: int = 0
     round_count: int = 0
     last_model: str = "unknown"
     # Raw usage dict from the last assistant message
     usage: dict[str, Any] | None = None
+    # Per-model token/cost breakdown: {model: {input_tokens, output_tokens, cost_usd, calls}}
+    model_breakdown: dict[str, dict[str, Any]] = {}
     # Formatted HUD text (context %, cost, turns) — pre-built for convenience
     hud_text: str = ""
 

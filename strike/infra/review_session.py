@@ -11,7 +11,18 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any
 
-from aiohttp import web
+from strike.agents.events import Error, Result
+from strike.agents.runner import run_agent
+from strike.common.flags import MessageFlags
+from strike.db.models.enums import (
+    ConversationSource,
+    PRReviewIterationSource,
+    PRReviewIterationStatus,
+)
+from strike.db.repositories.conversation_repo import ConversationRepository
+from strike.db.repositories.pr_review_repo import PrReviewRepository
+from strike.db.repositories.user_repo import UserRepository
+from strike.services.pr_review_service import PrReviewService
 
 log = logging.getLogger("strike.review_session")
 
@@ -100,35 +111,72 @@ async def _resolve_user_for_webhook(
     *,
     sender_login: str | None,
     pr_author_login: str | None,
+    github_client=None,
+    repo_name: str | None = None,
+    pr_number: int | None = None,
 ) -> int | None:
     """Resolve a Strike user ID for a webhook-triggered review.
 
     Resolution order:
-    1. sender_login — the GitHub user who performed the action (label, push, comment)
-    2. pr_author_login — the GitHub user who created the PR (fallback)
-    Returns None only if neither can be matched to a Strike user.
+    1. Try matching sender/author login by email prefix (fast, no API)
+    2. Fetch public email from GitHub profile and match/create
+    3. Extract commit author email from the PR's commits and match/create
     """
-    from strike.db.repositories.user_repo import UserRepository
-
     user_repo = UserRepository(session)
 
-    # Try the action sender first
-    if sender_login:
-        user = await user_repo.find_by_github_login(sender_login)
-        if user:
-            return user.id
+    # 1. Try matching by email prefix (fast, no API call)
+    for login in [sender_login, pr_author_login]:
+        if login:
+            user = await user_repo.find_by_github_login(login)
+            if user:
+                return user.id
 
-    # Fallback to PR author
-    if pr_author_login and pr_author_login != sender_login:
-        user = await user_repo.find_by_github_login(pr_author_login)
-        if user:
-            return user.id
+    if not github_client:
+        return None
+
+    # 2. Fetch public email from GitHub profile
+    for login in [sender_login, pr_author_login]:
+        if not login:
+            continue
+        try:
+            gh_user = await github_client.get_user(login)
+            email = gh_user.get("email") if gh_user else None
+            if email:
+                user, created = await user_repo.create_or_get_by_email(
+                    email=email,
+                    display_name=gh_user.get("name") or login,
+                )
+                if created:
+                    log.info("Created Strike user for GitHub login=%s email=%s", login, email)
+                return user.id
+        except Exception:
+            log.debug("Failed to fetch GitHub user %s", login, exc_info=True)
+
+    # 3. Extract email from PR commit history (works even with private emails)
+    if repo_name and pr_number:
+        try:
+            commits = await github_client.get_pr_commits(repo_name, pr_number)
+            for commit in commits:
+                commit_author = commit.get("commit", {}).get("author", {})
+                email = commit_author.get("email")
+                if not email or "noreply" in email:
+                    continue
+                name = commit_author.get("name") or pr_author_login or sender_login or ""
+                user, created = await user_repo.create_or_get_by_email(
+                    email=email,
+                    display_name=name,
+                )
+                if created:
+                    log.info("Created Strike user from commit email=%s", email)
+                return user.id
+        except Exception:
+            log.debug("Failed to extract email from PR commits", exc_info=True)
 
     return None
 
 
 async def trigger_webhook_review(
-    app: web.Application,
+    deps: dict,
     repo_name: str,
     pr_number: int,
     head_sha: str,
@@ -137,39 +185,30 @@ async def trigger_webhook_review(
 ) -> None:
     """Run a full PR review and post results to GitHub.
 
-    This creates a Claude Agent SDK session, runs the PR review orchestrator,
-    and handles mid-review commit synchronization.
-
-    Also persists review iterations via the PR review schema so webhook-triggered
-    reviews are visible in Strike UI.
+    Uses the main run_agent() pipeline — same agent, tools, and hooks as the
+    web/Slack transports.
 
     Args:
+        deps: Shared dependency dict (github_client, review_session_manager,
+              services, session_factory, etc.)
         sender_login: GitHub login of the user who triggered the webhook event
                       (e.g., who added the label or pushed commits). Used to
                       resolve a Strike user for conversation ownership. Falls
                       back to the PR author if the sender can't be matched.
     """
-    from claude_agent_sdk import ClaudeSDKClient, ClaudeAgentOptions
-
-    review_session_manager: WebhookReviewSessionManager = app["review_session_manager"]
+    review_session_manager: WebhookReviewSessionManager = deps["review_session_manager"]
+    services = deps["services"]
     session_key = f"{repo_name}:{pr_number}"
-    mcp_server = app.get("mcp_server")
 
     log.info("Starting webhook review: %s (SHA %s, sender=%s)", session_key, head_sha[:8], sender_login)
 
     # ── Persist review iteration in DB ─────────────────────────────────
     iteration_id = None
+    conv_id = None
     try:
-        session_factory = app.get("session_factory")
-        github_client = app.get("github_client")
+        session_factory = deps.get("session_factory")
+        github_client = deps.get("github_client")
         if session_factory and github_client:
-            from strike.db.models.enums import (
-                ConversationSource,
-                PRReviewIterationSource,
-            )
-            from strike.db.repositories.conversation_repo import ConversationRepository
-            from strike.services.pr_review_service import PrReviewService
-
             async with session_factory() as session:
                 # Resolve the Strike user: sender first, then PR author
                 pr_data = await github_client.get_pr_raw(repo_name, pr_number)
@@ -179,6 +218,9 @@ async def trigger_webhook_review(
                     session,
                     sender_login=sender_login,
                     pr_author_login=pr_author_login,
+                    github_client=github_client,
+                    repo_name=repo_name,
+                    pr_number=pr_number,
                 )
 
                 conv_id = None
@@ -224,79 +266,132 @@ async def trigger_webhook_review(
         f"spawn review agents, verify findings, and post the review to GitHub."
     )
 
-    # Create an SDK client for this review
-    options = ClaudeAgentOptions(
-        model="sonnet",
-        prompt=prompt,
-        allowed_tools=[
-            "mcp__strike__call_tool",
-            "mcp__strike__list_tools",
-            "mcp__strike__process_large_result",
-            "Read",
-            "Glob",
-            "Grep",
-            "Bash",
-            "Task",
-        ],
-        mcp_servers={"strike": mcp_server} if mcp_server else {},
-    )
+    flags = MessageFlags(raw_query=prompt)
+    session_factory = deps.get("session_factory")
+    conversation_id = conv_id if conv_id else None
 
     try:
-        async with ClaudeSDKClient(options) as client:
-            # Register the session
-            task = asyncio.current_task()
-            await review_session_manager.start_session(
-                session_key, repo_name, pr_number, head_sha, task,
-            )
+        # Register the session so mid-review commits can be queued
+        task = asyncio.current_task()
+        await review_session_manager.start_session(
+            session_key, repo_name, pr_number, head_sha, task,
+        )
 
-            # Stream agent messages (drives the agentic loop)
-            async for message in client.receive_messages():
-                # We don't need to process messages for webhook reviews —
-                # the orchestrator posts the review via tools.
-                pass
+        # Use the main agent runner — same pipeline as web/Slack
+        async for event in run_agent(
+            user_query=prompt,
+            flags=flags,
+            config=services.config,
+            sdk_manager=services.sdk_manager,
+            mcp_server=services.mcp_server,
+            worktree_root=(
+                str(services.worktree_manager.WORKTREE_ROOT)
+                if services.worktree_manager
+                else None
+            ),
+            worktree_manager=services.worktree_manager,
+            repo_manager=services.repo_manager,
+            can_code=False,
+            session_store=services.session_store,
+            session_id=f"webhook_{session_key}",
+            conversation_id=conversation_id,
+        ):
+            if isinstance(event, Result):
+                log.info("Review completed for %s (cost=$%.4f)", session_key, event.total_cost_usd)
 
-        log.info("Review completed for %s", session_key)
+                # Extract token counts from usage
+                usage = event.usage or {}
+                input_tokens = usage.get("input_tokens", 0)
+                output_tokens = usage.get("output_tokens", 0)
 
-        # Update iteration status to completed
-        if iteration_id:
-            try:
-                session_factory = app.get("session_factory")
-                if session_factory:
-                    from strike.db.models.enums import PRReviewIterationStatus
-                    from strike.db.repositories.pr_review_repo import PrReviewRepository
-                    async with session_factory() as session:
-                        repo = PrReviewRepository(session)
-                        await repo.update_iteration_status(iteration_id, PRReviewIterationStatus.COMPLETED)
-                        await session.commit()
-            except Exception:
-                log.exception("Failed to update iteration status for %s", session_key)
+                if iteration_id and session_factory:
+                    try:
+                        async with session_factory() as s:
+                            await PrReviewRepository(s).update_iteration_status(
+                                iteration_id,
+                                PRReviewIterationStatus.COMPLETED,
+                                cost_usd=event.total_cost_usd,
+                                input_tokens=input_tokens,
+                                output_tokens=output_tokens,
+                            )
+                            await s.commit()
+                    except Exception:
+                        log.exception("Failed to update iteration status for %s", session_key)
+
+                # Post cost summary as a collapsible comment on the PR
+                await _post_cost_comment(
+                    deps,
+                    repo_name,
+                    pr_number,
+                    cost_usd=event.total_cost_usd,
+                    input_tokens=input_tokens,
+                    output_tokens=output_tokens,
+                    model=event.last_model,
+                    round_count=event.round_count,
+                )
+            elif isinstance(event, Error):
+                log.error("Review error for %s: %s", session_key, event.message)
 
         # ── Mid-review commit handling ────────────────────────────
-        await _finalize_with_sync(app, session_key, repo_name, pr_number, head_sha)
+        await _finalize_with_sync(deps, session_key, repo_name, pr_number, head_sha)
 
     except asyncio.CancelledError:
         log.info("Review cancelled for %s", session_key)
     except Exception:
         log.exception("Review failed for %s", session_key)
-        # Update iteration status to failed
-        if iteration_id:
+        if iteration_id and session_factory:
             try:
-                session_factory = app.get("session_factory")
-                if session_factory:
-                    from strike.db.models.enums import PRReviewIterationStatus
-                    from strike.db.repositories.pr_review_repo import PrReviewRepository
-                    async with session_factory() as session:
-                        repo = PrReviewRepository(session)
-                        await repo.update_iteration_status(iteration_id, PRReviewIterationStatus.FAILED)
-                        await session.commit()
+                async with session_factory() as s:
+                    await PrReviewRepository(s).update_iteration_status(
+                        iteration_id, PRReviewIterationStatus.FAILED,
+                    )
+                    await s.commit()
             except Exception:
                 log.exception("Failed to update failed iteration status")
     finally:
         review_session_manager.end_session(session_key)
 
 
+async def _post_cost_comment(
+    deps: dict,
+    repo_name: str,
+    pr_number: int,
+    *,
+    cost_usd: float,
+    input_tokens: int,
+    output_tokens: int,
+    model: str,
+    round_count: int,
+) -> None:
+    """Post a collapsible cost analytics comment on the PR."""
+    github_client = deps.get("github_client")
+    if not github_client:
+        return
+
+    total_tokens = input_tokens + output_tokens
+    body = (
+        "<details>\n"
+        "<summary>⚡ Strike Review Cost</summary>\n\n"
+        "| Metric | Value |\n"
+        "|--------|-------|\n"
+        f"| **Total Cost** | ${cost_usd:.4f} |\n"
+        f"| **Input Tokens** | {input_tokens:,} |\n"
+        f"| **Output Tokens** | {output_tokens:,} |\n"
+        f"| **Total Tokens** | {total_tokens:,} |\n"
+        f"| **Model** | `{model}` |\n"
+        f"| **Turns** | {round_count} |\n\n"
+        "</details>"
+    )
+
+    try:
+        await github_client.post_issue_comment(repo_name, pr_number, body)
+        log.info("Posted cost comment on %s #%s ($%.4f)", repo_name, pr_number, cost_usd)
+    except Exception:
+        log.exception("Failed to post cost comment on %s #%s", repo_name, pr_number)
+
+
 async def _finalize_with_sync(
-    app: web.Application,
+    deps: dict,
     session_key: str,
     repo_name: str,
     pr_number: int,
@@ -313,8 +408,8 @@ async def _finalize_with_sync(
     """
     MAX_ITERATIONS = 3
 
-    review_session_manager: WebhookReviewSessionManager = app["review_session_manager"]
-    github_client = app.get("github_client")
+    review_session_manager: WebhookReviewSessionManager = deps["review_session_manager"]
+    github_client = deps.get("github_client")
 
     queued_shas = review_session_manager.drain_sync_events(session_key)
     if not queued_shas or not github_client:
@@ -347,4 +442,4 @@ async def _finalize_with_sync(
 
     # TODO: Re-run review agents only on changed files and merge findings
     # For now, trigger a full re-review on the latest SHA
-    await trigger_webhook_review(app, repo_name, pr_number, latest_sha, sender_login=None)
+    await trigger_webhook_review(deps, repo_name, pr_number, latest_sha, sender_login=None)

@@ -128,6 +128,28 @@ class CostTracker:
             grouped[e.phase].append(e)
         return dict(grouped)
 
+    def summary_by_model(self, *, include_children: bool = True) -> dict[str, dict[str, int | float]]:
+        """Aggregate tokens and cost grouped by model (includes children).
+
+        Returns {model: {"input_tokens": ..., "output_tokens": ..., "cost_usd": ..., "calls": ...}}.
+        """
+        agg: dict[str, dict[str, int | float]] = defaultdict(
+            lambda: {"input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0, "calls": 0}
+        )
+        for e in self._entries:
+            agg[e.model]["input_tokens"] += e.input_tokens
+            agg[e.model]["output_tokens"] += e.output_tokens
+            agg[e.model]["cost_usd"] += e.total_cost_usd
+            agg[e.model]["calls"] += 1
+        if include_children:
+            for child in self._children:
+                for model, stats in child.summary_by_model().items():
+                    agg[model]["input_tokens"] += stats["input_tokens"]
+                    agg[model]["output_tokens"] += stats["output_tokens"]
+                    agg[model]["cost_usd"] += stats["cost_usd"]
+                    agg[model]["calls"] += stats["calls"]
+        return dict(agg)
+
     def log_summary(self) -> None:
         """Log a full cost breakdown."""
         if not self._entries and not self._children:

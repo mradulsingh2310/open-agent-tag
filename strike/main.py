@@ -275,6 +275,7 @@ async def _start() -> None:
             git_ops=git_ops,
             mcp_server=mcp_server,
             repo_manager=repo_manager,
+            session_factory=AsyncSessionFactory,
         )
     )
     log.info(

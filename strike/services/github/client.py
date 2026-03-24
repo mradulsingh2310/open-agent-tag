@@ -75,9 +75,14 @@ class GitHubClientBase:
         result = self._repo_map.get(repo_name)
         if result:
             return result
+        # Case-insensitive fallback
+        lower = repo_name.lower()
+        for name, val in self._repo_map.items():
+            if name.lower() == lower:
+                return val
         if "/" in repo_name:
             for owner, slug in self._repo_map.values():
-                if f"{owner}/{slug}" == repo_name:
+                if f"{owner}/{slug}".lower() == lower:
                     return owner, slug
         raise KeyError(f"Unknown repo '{repo_name}'. Known repos: {', '.join(self._repo_map)}")
 
@@ -135,6 +140,13 @@ class GitHubClientBase:
             body = await resp.text()
             log.error("GitHub API PATCH %s returned %d: %s", path, resp.status, body[:300])
             return resp.status, body, headers
+
+    async def get_user(self, username: str) -> dict | None:
+        """Fetch a GitHub user's public profile (includes email if public)."""
+        status, body, _ = await self._api_get(f"/users/{username}")
+        if status == 200:
+            return body
+        return None
 
     def _format_error(self, status: int, body: Any, headers: dict[str, str]) -> str:
         if status == 401:

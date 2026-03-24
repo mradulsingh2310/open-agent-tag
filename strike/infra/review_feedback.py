@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import logging
 
-from aiohttp import web
 from claude_agent_sdk import ClaudeAgentOptions, query
 from claude_agent_sdk.types import AssistantMessage, ResultMessage, TextBlock
 
@@ -19,7 +18,7 @@ log = logging.getLogger("strike.review_feedback")
 
 
 async def process_review_feedback(
-    app: web.Application,
+    deps: dict,
     repo_name: str,
     pr_number: int,
     original_finding: str,

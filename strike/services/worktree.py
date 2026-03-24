@@ -128,6 +128,15 @@ class WorktreeManager:
         if from_pr is not None:
             local_ref = f"pr-{from_pr}"
             await self._ensure_auth_remote(base)
+
+            # Clean up stale worktree/branch from a previous review of the same PR
+            if os.path.exists(wt_path):
+                logger.info("Removing stale worktree at %s", wt_path)
+                await self._git("worktree", "remove", wt_path, "--force", cwd=base)
+                await self._git("worktree", "prune", cwd=base)
+            # Delete stale local branch so fetch can recreate it
+            await self._git("branch", "-D", local_ref, cwd=base)
+
             await self._git(
                 "fetch",
                 "origin",

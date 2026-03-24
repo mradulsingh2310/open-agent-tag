@@ -108,6 +108,7 @@ async def start_api_server(services: AppServices, **webhook_deps) -> None:
     """
     app = create_app(services)
     # Store webhook dependencies on app.state for the webhook handler
+    webhook_deps["services"] = services
     app.state.webhook_deps = webhook_deps
     config = uvicorn.Config(
         app,

@@ -1,6 +1,6 @@
 """Per-event webhook handler functions.
 
-Each handler receives the parsed JSON payload and the aiohttp app instance
+Each handler receives the parsed JSON payload and a deps dict
 (which holds shared dependencies like github_client, repo_manager, etc.).
 """
 
@@ -10,22 +10,48 @@ import asyncio
 import logging
 from pathlib import PurePosixPath
 
-from aiohttp import web
+import re
 
 log = logging.getLogger("strike.webhook")
 
 REVIEW_LABEL = "strike-review"
+SLASH_COMMAND = "/strike"
+
+
+MENTION_TRIGGER = "@strike"
+
+
+def _is_strike_mentioned(comment_body: str, bot_username: str) -> bool:
+    """Check if Strike is invoked via @strike or /strike.
+
+    Matches:
+      - @strike            (simple mention)
+      - /strike            (slash command, must be start of line or after whitespace)
+    """
+    if MENTION_TRIGGER in comment_body:
+        return True
+    if re.search(r"(?:^|\s)/strike(?:\s|$)", comment_body, re.MULTILINE):
+        return True
+    return False
+
+
+def _strip_strike_trigger(comment_body: str, bot_username: str) -> str:
+    """Remove Strike trigger from comment body to get the user's actual request."""
+    text = comment_body
+    text = text.replace(MENTION_TRIGGER, "")
+    text = re.sub(r"(?:^|\s)/strike(?:\s|$)", " ", text, flags=re.MULTILINE)
+    return text.strip()
 
 
 # ── Workflow Run (release notes) ──────────────────────────────────────
 
 
-async def handle_workflow_run(payload: dict, app: web.Application) -> web.Response:
+async def handle_workflow_run(payload: dict, deps: dict) -> dict:
     """Handle workflow_run events — trigger release notes on staging deploy."""
     action = payload.get("action", "")
     conclusion = payload.get("workflow_run", {}).get("conclusion", "")
     if action != "completed" or conclusion != "success":
-        return web.json_response({"status": "ignored", "reason": "not successful completion"})
+        return {"status": "ignored", "reason": "not successful completion"}
 
     workflow_run = payload["workflow_run"]
     workflow_path = workflow_run.get("path", "")
@@ -40,26 +66,24 @@ async def handle_workflow_run(payload: dict, app: web.Application) -> web.Respon
         run_id,
     )
 
-    config = app.get("config")
-    github_client = app.get("github_client")
-    release_notes_generator = app.get("release_notes_generator")
+    config = deps.get("config")
+    github_client = deps.get("github_client")
+    release_notes_generator = deps.get("release_notes_generator")
 
     if not config or not github_client or not release_notes_generator:
         log.warning("Release notes dependencies not configured — ignoring webhook")
-        return web.json_response({"status": "ignored", "reason": "not configured"})
+        return {"status": "ignored", "reason": "not configured"}
 
     match = _match_workflow(config.repos, repo_full_name, workflow_filename, github_client)
     if not match:
-        return web.json_response({"status": "ignored", "reason": "no matching staging workflow"})
+        return {"status": "ignored", "reason": "no matching staging workflow"}
 
     repo_name, app_name = match
 
     release_tag = workflow_run.get("head_branch", "")
     if not release_tag or release_tag == "main":
         log.info("Skipping release notes: head_branch='%s' for run %d", release_tag, run_id)
-        return web.json_response(
-            {"status": "ignored", "reason": "no valid release tag in head_branch"}
-        )
+        return {"status": "ignored", "reason": "no valid release tag in head_branch"}
 
     log.info("Triggering release notes: repo=%s app=%s tag=%s", repo_name, app_name, release_tag)
 
@@ -67,7 +91,7 @@ async def handle_workflow_run(payload: dict, app: web.Application) -> web.Respon
         _generate_release_notes_bg(release_notes_generator, repo_name, release_tag, app_name),
     )
 
-    return web.json_response({"status": "accepted", "repo": repo_name, "tag": release_tag})
+    return {"status": "accepted", "repo": repo_name, "tag": release_tag}
 
 
 def _match_workflow(repos, repo_full_name, workflow_filename, github_client):
@@ -106,21 +130,21 @@ async def _generate_release_notes_bg(generator, repo_name, tag, app_name):
 # ── Pull Request ──────────────────────────────────────────────────────
 
 
-async def handle_pull_request(payload: dict, app: web.Application) -> web.Response:
+async def handle_pull_request(payload: dict, deps: dict) -> dict:
     """Handle pull_request events — trigger review on strike-review label."""
     action = payload.get("action", "")
     pr = payload.get("pull_request", {})
     repo_full_name = payload.get("repository", {}).get("full_name", "")
     sender_login = payload.get("sender", {}).get("login")
 
-    github_client = app.get("github_client")
+    github_client = deps.get("github_client")
     if not github_client:
-        return web.json_response({"status": "ignored", "reason": "no github client"})
+        return {"status": "ignored", "reason": "no github client"}
 
     # Resolve to friendly name — ignore repos not in repos.yaml
     repo_name = github_client.resolve_by_slug(repo_full_name)
     if not repo_name:
-        return web.json_response({"status": "ignored", "reason": "repo not configured"})
+        return {"status": "ignored", "reason": "repo not configured"}
 
     pr_number = pr.get("number")
     labels = {lbl["name"] for lbl in pr.get("labels", [])}
@@ -132,36 +156,36 @@ async def handle_pull_request(payload: dict, app: web.Application) -> web.Respon
         action, repo_name, pr_number, labels, sender_login,
     )
 
-    review_session_manager = app.get("review_session_manager")
+    review_session_manager = deps.get("review_session_manager")
     if not review_session_manager:
-        return web.json_response({"status": "ignored", "reason": "review manager not configured"})
+        return {"status": "ignored", "reason": "review manager not configured"}
 
     if action in ("opened", "reopened", "labeled"):
         if not has_review_label:
-            return web.json_response({"status": "ignored", "reason": "no strike-review label"})
+            return {"status": "ignored", "reason": "no strike-review label"}
         # Trigger new review — pass sender_login for user resolution
         asyncio.create_task(
-            _trigger_review_bg(app, repo_name, pr_number, head_sha, sender_login=sender_login)
+            _trigger_review_bg(deps, repo_name, pr_number, head_sha, sender_login=sender_login)
         )
-        return web.json_response({"status": "accepted", "action": "review_triggered"})
+        return {"status": "accepted", "action": "review_triggered"}
 
     elif action == "synchronize":
         # New commits pushed to PR
         if not has_review_label:
-            return web.json_response({"status": "ignored", "reason": "no strike-review label"})
+            return {"status": "ignored", "reason": "no strike-review label"}
 
         session_key = f"{repo_name}:{pr_number}"
         if review_session_manager.is_active(session_key):
             # Review in progress — queue the new SHA for re-review
             review_session_manager.enqueue_sync_event(session_key, head_sha)
             log.info("Queued sync SHA %s for active review %s", head_sha[:8], session_key)
-            return web.json_response({"status": "accepted", "action": "sync_queued"})
+            return {"status": "accepted", "action": "sync_queued"}
         else:
             # No active review — start fresh — sender is the person who pushed
             asyncio.create_task(
-                _trigger_review_bg(app, repo_name, pr_number, head_sha, sender_login=sender_login)
+                _trigger_review_bg(deps, repo_name, pr_number, head_sha, sender_login=sender_login)
             )
-            return web.json_response({"status": "accepted", "action": "review_triggered"})
+            return {"status": "accepted", "action": "review_triggered"}
 
     elif action == "unlabeled":
         removed_label = payload.get("label", {}).get("name", "")
@@ -169,13 +193,13 @@ async def handle_pull_request(payload: dict, app: web.Application) -> web.Respon
             session_key = f"{repo_name}:{pr_number}"
             review_session_manager.end_session(session_key)
             log.info("Review label removed — ended session %s", session_key)
-            return web.json_response({"status": "accepted", "action": "review_cancelled"})
+            return {"status": "accepted", "action": "review_cancelled"}
 
-    return web.json_response({"status": "ignored", "reason": f"unhandled action: {action}"})
+    return {"status": "ignored", "reason": f"unhandled action: {action}"}
 
 
 async def _trigger_review_bg(
-    app: web.Application,
+    deps: dict,
     repo_name: str,
     pr_number: int,
     head_sha: str,
@@ -186,7 +210,7 @@ async def _trigger_review_bg(
     try:
         from strike.infra.review_session import trigger_webhook_review
         await trigger_webhook_review(
-            app, repo_name, pr_number, head_sha, sender_login=sender_login,
+            deps, repo_name, pr_number, head_sha, sender_login=sender_login,
         )
     except Exception:
         log.exception("Review failed for %s PR #%s", repo_name, pr_number)
@@ -195,15 +219,15 @@ async def _trigger_review_bg(
 # ── PR Review Comment ─────────────────────────────────────────────────
 
 
-async def handle_pr_review_comment(payload: dict, app: web.Application) -> web.Response:
+async def handle_pr_review_comment(payload: dict, deps: dict) -> dict:
     """Handle pull_request_review_comment events — respond when @mentioned or learn from replies."""
     action = payload.get("action", "")
     if action != "created":
-        return web.json_response({"status": "ignored", "reason": "not a new comment"})
+        return {"status": "ignored", "reason": "not a new comment"}
 
-    bot_username = app.get("bot_username", "")
+    bot_username = deps.get("bot_username", "")
     if not bot_username:
-        return web.json_response({"status": "ignored", "reason": "bot username not configured"})
+        return {"status": "ignored", "reason": "bot username not configured"}
 
     comment = payload.get("comment", {})
     comment_body = comment.get("body", "")
@@ -215,25 +239,25 @@ async def handle_pr_review_comment(payload: dict, app: web.Application) -> web.R
         # This is a human replying to a comment thread — check if the original was Strike's
         asyncio.create_task(
             _handle_review_feedback_bg(
-                app, payload, comment, in_reply_to,
+                deps, payload, comment, in_reply_to,
             )
         )
         # Don't return early — still check for @mention below
 
-    if f"@{bot_username}" not in comment_body:
+    if not _is_strike_mentioned(comment_body, bot_username):
         if in_reply_to and comment_author != bot_username:
             # Already dispatched feedback handler above
-            return web.json_response({"status": "accepted", "action": "feedback_processing"})
-        return web.json_response({"status": "ignored", "reason": "not mentioned"})
+            return {"status": "accepted", "action": "feedback_processing"}
+        return {"status": "ignored", "reason": "not mentioned"}
 
     repo_full_name = payload.get("repository", {}).get("full_name", "")
-    github_client = app.get("github_client")
+    github_client = deps.get("github_client")
     if not github_client:
-        return web.json_response({"status": "ignored", "reason": "no github client"})
+        return {"status": "ignored", "reason": "no github client"}
 
     repo_name = github_client.resolve_by_slug(repo_full_name)
     if not repo_name:
-        return web.json_response({"status": "ignored", "reason": "repo not configured"})
+        return {"status": "ignored", "reason": "repo not configured"}
 
     pr_number = payload.get("pull_request", {}).get("number")
     comment_id = comment.get("id")
@@ -248,46 +272,46 @@ async def handle_pr_review_comment(payload: dict, app: web.Application) -> web.R
 
     asyncio.create_task(
         _handle_comment_bg(
-            app, repo_name, pr_number, comment_id, comment_body,
+            deps, repo_name, pr_number, comment_id, comment_body,
             file_path=file_path, line=line, diff_hunk=diff_hunk,
         )
     )
 
-    return web.json_response({"status": "accepted", "action": "comment_processing"})
+    return {"status": "accepted", "action": "comment_processing"}
 
 
 # ── Issue Comment (PR general comment) ────────────────────────────────
 
 
-async def handle_issue_comment(payload: dict, app: web.Application) -> web.Response:
+async def handle_issue_comment(payload: dict, deps: dict) -> dict:
     """Handle issue_comment events — only for PR comments when @mentioned."""
     action = payload.get("action", "")
     if action != "created":
-        return web.json_response({"status": "ignored", "reason": "not a new comment"})
+        return {"status": "ignored", "reason": "not a new comment"}
 
     # Only process PR comments (issues with pull_request field)
     issue = payload.get("issue", {})
     if "pull_request" not in issue:
-        return web.json_response({"status": "ignored", "reason": "not a PR comment"})
+        return {"status": "ignored", "reason": "not a PR comment"}
 
-    bot_username = app.get("bot_username", "")
+    bot_username = deps.get("bot_username", "")
     if not bot_username:
-        return web.json_response({"status": "ignored", "reason": "bot username not configured"})
+        return {"status": "ignored", "reason": "bot username not configured"}
 
     comment = payload.get("comment", {})
     comment_body = comment.get("body", "")
 
-    if f"@{bot_username}" not in comment_body:
-        return web.json_response({"status": "ignored", "reason": "not mentioned"})
+    if not _is_strike_mentioned(comment_body, bot_username):
+        return {"status": "ignored", "reason": "not mentioned"}
 
     repo_full_name = payload.get("repository", {}).get("full_name", "")
-    github_client = app.get("github_client")
+    github_client = deps.get("github_client")
     if not github_client:
-        return web.json_response({"status": "ignored", "reason": "no github client"})
+        return {"status": "ignored", "reason": "no github client"}
 
     repo_name = github_client.resolve_by_slug(repo_full_name)
     if not repo_name:
-        return web.json_response({"status": "ignored", "reason": "repo not configured"})
+        return {"status": "ignored", "reason": "repo not configured"}
 
     pr_number = issue.get("number")
     comment_id = comment.get("id")
@@ -299,15 +323,15 @@ async def handle_issue_comment(payload: dict, app: web.Application) -> web.Respo
 
     asyncio.create_task(
         _handle_comment_bg(
-            app, repo_name, pr_number, comment_id, comment_body,
+            deps, repo_name, pr_number, comment_id, comment_body,
         )
     )
 
-    return web.json_response({"status": "accepted", "action": "comment_processing"})
+    return {"status": "accepted", "action": "comment_processing"}
 
 
 async def _handle_comment_bg(
-    app: web.Application,
+    deps: dict,
     repo_name: str,
     pr_number: int,
     comment_id: int,
@@ -321,7 +345,7 @@ async def _handle_comment_bg(
     try:
         from strike.infra.comment_handler import address_pr_comment
         await address_pr_comment(
-            app=app,
+            deps=deps,
             repo_name=repo_name,
             pr_number=pr_number,
             comment_id=comment_id,
@@ -341,7 +365,7 @@ async def _handle_comment_bg(
 
 
 async def _handle_review_feedback_bg(
-    app: web.Application,
+    deps: dict,
     payload: dict,
     reply_comment: dict,
     in_reply_to_id: int,
@@ -353,8 +377,8 @@ async def _handle_review_feedback_bg(
     The learning is stored in the review_preference DB table and memory.
     """
     try:
-        bot_username = app.get("bot_username", "")
-        github_client = app.get("github_client")
+        bot_username = deps.get("bot_username", "")
+        github_client = deps.get("github_client")
         if not github_client:
             return
 
@@ -396,7 +420,7 @@ async def _handle_review_feedback_bg(
         from strike.infra.review_feedback import process_review_feedback
 
         await process_review_feedback(
-            app=app,
+            deps=deps,
             repo_name=repo_name,
             pr_number=pr_number,
             original_finding=original_body,
@@ -416,21 +440,21 @@ async def _handle_review_feedback_bg(
 # ── Push ──────────────────────────────────────────────────────────────
 
 
-async def handle_push(payload: dict, app: web.Application) -> web.Response:
+async def handle_push(payload: dict, deps: dict) -> dict:
     """Handle push events — auto-sync repos on push to default branch."""
     ref = payload.get("ref", "")
     repo_full_name = payload.get("repository", {}).get("full_name", "")
 
-    github_client = app.get("github_client")
-    repo_manager = app.get("repo_manager")
-    config = app.get("config")
+    github_client = deps.get("github_client")
+    repo_manager = deps.get("repo_manager")
+    config = deps.get("config")
 
     if not github_client or not repo_manager or not config:
-        return web.json_response({"status": "ignored", "reason": "not configured"})
+        return {"status": "ignored", "reason": "not configured"}
 
     repo_name = github_client.resolve_by_slug(repo_full_name)
     if not repo_name:
-        return web.json_response({"status": "ignored", "reason": "repo not configured"})
+        return {"status": "ignored", "reason": "repo not configured"}
 
     # Find the repo config to check its default branch
     repo_config = None
@@ -440,20 +464,18 @@ async def handle_push(payload: dict, app: web.Application) -> web.Response:
             break
 
     if not repo_config:
-        return web.json_response({"status": "ignored", "reason": "repo config not found"})
+        return {"status": "ignored", "reason": "repo config not found"}
 
     expected_ref = f"refs/heads/{repo_config.branch}"
     if ref != expected_ref:
-        return web.json_response(
-            {"status": "ignored", "reason": f"push to {ref}, not {expected_ref}"}
-        )
+        return {"status": "ignored", "reason": f"push to {ref}, not {expected_ref}"}
 
     log.info("Push to default branch detected: repo=%s ref=%s — syncing", repo_name, ref)
 
     # Fire-and-forget — webhook returns immediately
     asyncio.create_task(_sync_repo_bg(repo_manager, repo_name))
 
-    return web.json_response({"status": "accepted", "action": "repo_sync_triggered"})
+    return {"status": "accepted", "action": "repo_sync_triggered"}
 
 
 async def _sync_repo_bg(repo_manager, repo_name: str):

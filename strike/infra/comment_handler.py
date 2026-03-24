@@ -7,18 +7,19 @@ and replies directly, or creates a worktree to make code changes.
 
 from __future__ import annotations
 
-import asyncio
 import logging
-from typing import Any
 
-from aiohttp import web
+from strike.agents.events import TextDelta, Result
+from strike.agents.runner import run_agent
+from strike.common.flags import MessageFlags
+from strike.infra.webhook_handlers import _strip_strike_trigger
 
 log = logging.getLogger("strike.comment_handler")
 
 
 async def address_pr_comment(
     *,
-    app: web.Application,
+    deps: dict,
     repo_name: str,
     pr_number: int,
     comment_id: int,
@@ -29,21 +30,19 @@ async def address_pr_comment(
 ) -> None:
     """Handle a @mention in a PR comment.
 
-    Strips the bot mention, runs a Claude agent with the comment context,
+    Strips the bot mention, runs the main agent with the comment context,
     and replies to the comment thread.
     """
-    bot_username = app.get("bot_username", "")
-    github_client = app.get("github_client")
-    worktree_manager = app.get("worktree_manager")
-    git_ops = app.get("git_ops")
-    mcp_server = app.get("mcp_server")
+    bot_username = deps.get("bot_username", "")
+    github_client = deps.get("github_client")
+    services = deps["services"]
 
     if not github_client:
         log.warning("No GitHub client — cannot handle comment")
         return
 
-    # Strip the @mention to get the user's actual request
-    user_request = comment_body.replace(f"@{bot_username}", "").strip()
+    # Strip the trigger (@mention or /strike) to get the user's actual request
+    user_request = _strip_strike_trigger(comment_body, bot_username)
     if not user_request:
         user_request = "Please help with this code."
 
@@ -69,39 +68,36 @@ async def address_pr_comment(
     )
 
     prompt = "\n".join(context_parts)
+    flags = MessageFlags(raw_query=prompt)
 
     log.info(
         "Handling comment %s on %s PR #%s: %s",
         comment_id, repo_name, pr_number, user_request[:100],
     )
 
-    # Run the agent and collect the response
     try:
-        from claude_agent_sdk import ClaudeSDKClient, ClaudeAgentOptions
-        from claude_agent_sdk.types import TextBlock
+        response_parts: list[str] = []
+        async for event in run_agent(
+            user_query=prompt,
+            flags=flags,
+            config=services.config,
+            sdk_manager=services.sdk_manager,
+            mcp_server=services.mcp_server,
+            worktree_root=(
+                str(services.worktree_manager.WORKTREE_ROOT)
+                if services.worktree_manager
+                else None
+            ),
+            worktree_manager=services.worktree_manager,
+            repo_manager=services.repo_manager,
+            can_code=False,
+            session_store=services.session_store,
+            session_id=f"comment_{repo_name}_{pr_number}_{comment_id}",
+        ):
+            if isinstance(event, TextDelta) and not event.subagent_name:
+                response_parts.append(event.text)
 
-        options = ClaudeAgentOptions(
-            model="sonnet",
-            prompt=prompt,
-            allowed_tools=[
-                "mcp__strike__call_tool",
-                "mcp__strike__list_tools",
-                "mcp__strike__process_large_result",
-                "Read",
-                "Glob",
-                "Grep",
-            ],
-            mcp_servers={"strike": mcp_server} if mcp_server else {},
-        )
-
-        response_text = ""
-        async with ClaudeSDKClient(options) as client:
-            async for message in client.receive_messages():
-                # Collect the final text response
-                if hasattr(message, "content"):
-                    for block in message.content:
-                        if isinstance(block, TextBlock):
-                            response_text = block.text
+        response_text = "".join(response_parts)
 
         if not response_text:
             response_text = "I processed your request but didn't generate a response. Please try again with more details."
@@ -114,7 +110,6 @@ async def address_pr_comment(
 
     except Exception:
         log.exception("Failed to handle comment %s on %s PR #%s", comment_id, repo_name, pr_number)
-        # Try to post an error reply
         try:
             await github_client.reply_to_review_comment(
                 repo_name, pr_number, comment_id,

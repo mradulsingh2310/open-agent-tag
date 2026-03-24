@@ -59,6 +59,17 @@ class GitHubReviewsMixin:
         comment_count = len(review_comments)
         return f"Review posted with {comment_count} inline comment(s). URL: {review_url}"
 
+    async def post_issue_comment(self, repo: str, pr_number: int, body: str) -> str:
+        """Post a regular comment on a PR (via the Issues API)."""
+        owner, slug = self._resolve(repo)
+        status, data, headers = await self._api_post(
+            f"/repos/{owner}/{slug}/issues/{pr_number}/comments",
+            json_body={"body": body},
+        )
+        if status not in (200, 201):
+            return self._format_error(status, data, headers)
+        return data.get("html_url", "Comment posted.")
+
     async def get_review_comments(self, repo: str, pr_number: int) -> str:
         """Fetch all review comments on a PR."""
         owner, slug = self._resolve(repo)

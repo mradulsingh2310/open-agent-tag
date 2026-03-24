@@ -1129,14 +1129,20 @@ async def _iter_response(
                     model=last_model,
                     session_cost_usd=session_cost,
                 )
+                # Per-model breakdown from cost tracker
+                model_breakdown = {}
+                if session.cost_tracker:
+                    model_breakdown = session.cost_tracker.summary_by_model()
+                    session.cost_tracker.log_summary()
+
                 log.info(
                     "run_agent.result_message",
                     context_tokens=session.context_tokens,
-                    input_tokens=usage.get("input_tokens", 0),
-                    cache_creation_tokens=usage.get("cache_creation_input_tokens", 0),
-                    cache_read_tokens=usage.get("cache_read_input_tokens", 0),
-                    output_tokens=usage.get("output_tokens", 0),
-                    cost_usd=session_cost,
+                    total_cost_usd=session_cost,
+                    total_input_tokens=session.cost_tracker.total_input_tokens() if session.cost_tracker else 0,
+                    total_output_tokens=session.cost_tracker.total_output_tokens() if session.cost_tracker else 0,
+                    models_used=list(model_breakdown.keys()),
+                    model_breakdown=model_breakdown,
                 )
 
             hud_text = format_context_hud(
@@ -1150,9 +1156,12 @@ async def _iter_response(
                 sdk_session_id=sdk_sid,
                 context_tokens=session.context_tokens,
                 total_cost_usd=session.total_cost_usd,
+                total_input_tokens=session.cost_tracker.total_input_tokens() if session.cost_tracker else 0,
+                total_output_tokens=session.cost_tracker.total_output_tokens() if session.cost_tracker else 0,
                 round_count=session.round_count,
                 last_model=last_model,
                 usage=usage,
+                model_breakdown=model_breakdown,
                 hud_text=hud_text,
             )
 
