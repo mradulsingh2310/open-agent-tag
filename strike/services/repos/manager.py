@@ -69,6 +69,13 @@ class RepoManager:
             )
         return url
 
+    async def sync_repo(self, repo_name: str) -> None:
+        """Clone or pull a single repo by name."""
+        repo = self._repos.get(repo_name)
+        if repo is None:
+            raise KeyError(f"Unknown repo: {repo_name!r}")
+        await self._sync_one(repo)
+
     async def sync_all(self) -> None:
         """Clone or pull all configured repos."""
         tasks = [self._sync_one(r) for r in self._repos.values()]
