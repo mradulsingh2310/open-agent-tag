@@ -70,6 +70,16 @@ class GitHubReviewsMixin:
             return self._format_error(status, data, headers)
         return data.get("html_url", "Comment posted.")
 
+    async def get_review_comment(self, repo: str, comment_id: int) -> dict | None:
+        """Fetch a single review comment by ID."""
+        owner, slug = self._resolve(repo)
+        status, data, headers = await self._api_get(
+            f"/repos/{owner}/{slug}/pulls/comments/{comment_id}",
+        )
+        if status != 200:
+            return None
+        return data
+
     async def get_review_comments(self, repo: str, pr_number: int) -> str:
         """Fetch all review comments on a PR."""
         owner, slug = self._resolve(repo)

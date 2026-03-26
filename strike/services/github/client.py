@@ -41,11 +41,14 @@ class GitHubClientBase:
             raise TypeError("GitHubClientBase requires a GitHubAppAuth instance")
         self._auth = auth
         self._repo_map: dict[str, tuple[str, str]] = {}
+        self._slug_to_name: dict[str, str] = {}
         for r in repos:
             try:
                 self._repo_map[r.name] = parse_github_url(r.url)
             except ValueError:
                 log.warning("Skipping repo %s — cannot parse GitHub URL: %s", r.name, r.url)
+            for s in (s.strip() for s in r.slug.split(",") if s.strip()):
+                self._slug_to_name[s.lower()] = r.name
         self._session: aiohttp.ClientSession | None = None
 
     async def _get_token(self) -> str:
@@ -87,11 +90,8 @@ class GitHubClientBase:
         raise KeyError(f"Unknown repo '{repo_name}'. Known repos: {', '.join(self._repo_map)}")
 
     def resolve_by_slug(self, full_name: str) -> str | None:
-        """Reverse lookup: GitHub 'owner/repo' slug → friendly repo name."""
-        for name, (owner, slug) in self._repo_map.items():
-            if f"{owner}/{slug}" == full_name:
-                return name
-        return None
+        """Reverse lookup: GitHub 'owner/repo' slug → friendly repo name (case-insensitive)."""
+        return self._slug_to_name.get(full_name.lower())
 
     @retry()
     async def _api_get(self, path: str, **params) -> tuple[int, Any, dict[str, str]]:

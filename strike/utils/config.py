@@ -45,6 +45,7 @@ class RepoConfig:
     url: str
     branch: str
     description: str
+    slug: str = ""
     changelog: ChangelogConfig | None = None
 
 
@@ -137,6 +138,7 @@ def load_config() -> Settings:
                 url=r["url"],
                 branch=r.get("branch", "main"),
                 description=r.get("description", ""),
+                slug=r.get("slug", ""),
                 changelog=changelog,
             )
         )
