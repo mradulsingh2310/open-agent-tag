@@ -249,7 +249,7 @@ class ToolDispatcher:
             repo=inp["repo"],
             pr_number=inp["pr_number"],
             body=inp["body"],
-            event=inp["event"],
+            event="COMMENT",
             comments=inp["comments"],
         )
 

@@ -141,7 +141,6 @@ _TOOL_SCHEMAS: dict[str, dict] = {
         _REPO,
         _PR_NUMBER,
         ("body", "string", "Review summary text (markdown)."),
-        ("event", "string", "Review event: COMMENT, APPROVE, or REQUEST_CHANGES."),
         ("comments", "array", "Array of inline comments, each with: path, line, body. Optional: side, start_line."),
     ),
     "get_pr_review_comments": _schema(_REPO, _PR_NUMBER),
