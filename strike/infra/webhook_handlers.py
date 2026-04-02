@@ -16,6 +16,7 @@ log = logging.getLogger("strike.webhook")
 
 REVIEW_LABEL = "strike-review"
 DESCRIPTION_UPDATE_LABEL = "strike-description-update"
+TITLE_UPDATE_LABEL = "strike-title-update"
 SLASH_COMMAND = "/strike"
 
 
@@ -151,6 +152,7 @@ async def handle_pull_request(payload: dict, deps: dict) -> dict:
     labels = {lbl["name"] for lbl in pr.get("labels", [])}
     has_review_label = REVIEW_LABEL in labels
     has_description_label = DESCRIPTION_UPDATE_LABEL in labels
+    has_title_label = TITLE_UPDATE_LABEL in labels
     head_sha = pr.get("head", {}).get("sha", "")
 
     log.info(
@@ -158,13 +160,19 @@ async def handle_pull_request(payload: dict, deps: dict) -> dict:
         action, repo_name, pr_number, labels, sender_login,
     )
 
-    # Handle description update label — check the specific label that was just added
+    # Handle content update labels — check the specific label that was just added
     added_label = payload.get("label", {}).get("name", "")
     if action == "labeled" and added_label == DESCRIPTION_UPDATE_LABEL:
         asyncio.create_task(
-            _trigger_description_update_bg(deps, repo_name, pr_number)
+            _trigger_content_update_bg(deps, repo_name, pr_number, update="description")
         )
         return {"status": "accepted", "action": "description_update_triggered"}
+
+    if action == "labeled" and added_label == TITLE_UPDATE_LABEL:
+        asyncio.create_task(
+            _trigger_content_update_bg(deps, repo_name, pr_number, update="title")
+        )
+        return {"status": "accepted", "action": "title_update_triggered"}
 
     review_session_manager = deps.get("review_session_manager")
     if not review_session_manager:
@@ -226,19 +234,25 @@ async def _trigger_review_bg(
         log.exception("Review failed for %s PR #%s", repo_name, pr_number)
 
 
-async def _trigger_description_update_bg(
+async def _trigger_content_update_bg(
     deps: dict,
     repo_name: str,
     pr_number: int,
+    update: str,
 ):
-    """Background task to generate and update PR title + description."""
+    """Background task to generate and update PR title or description.
+
+    Args:
+        update: "title" or "description" — controls which field gets updated.
+    """
+    label = TITLE_UPDATE_LABEL if update == "title" else DESCRIPTION_UPDATE_LABEL
     try:
         services = deps["services"]
         github_client = deps.get("github_client")
         gen = services.pr_content_generator
 
         if not github_client or not gen:
-            log.warning("Description update skipped — missing dependencies")
+            log.warning("%s update skipped — missing dependencies", update)
             return
 
         diff = await github_client.get_pr_diff(repo_name, pr_number)
@@ -256,19 +270,19 @@ async def _trigger_description_update_bg(
             deletions=pr_raw.get("deletions", 0),
         )
 
-        await github_client.update_pr(
-            repo_name, pr_number, title=result["title"], body=result["description"],
-        )
+        if update == "title":
+            await github_client.update_pr(repo_name, pr_number, title=result["title"])
+        else:
+            await github_client.update_pr(repo_name, pr_number, body=result["description"])
 
-        # Remove the label after successful update
-        await github_client.remove_label(repo_name, pr_number, DESCRIPTION_UPDATE_LABEL)
+        await github_client.remove_label(repo_name, pr_number, label)
 
         log.info(
-            "Description updated for %s PR #%s: %s",
-            repo_name, pr_number, result["title"],
+            "%s updated for %s PR #%s",
+            update.capitalize(), repo_name, pr_number,
         )
     except Exception:
-        log.exception("Description update failed for %s PR #%s", repo_name, pr_number)
+        log.exception("%s update failed for %s PR #%s", update.capitalize(), repo_name, pr_number)
 
 
 # ── PR Review Comment ─────────────────────────────────────────────────
