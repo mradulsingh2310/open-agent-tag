@@ -141,6 +141,23 @@ class GitHubClientBase:
             log.error("GitHub API PATCH %s returned %d: %s", path, resp.status, body[:300])
             return resp.status, body, headers
 
+    @retry()
+    async def _api_delete(self, path: str) -> tuple[int, Any, dict[str, str]]:
+        """DELETE to GitHub API, returning (status, body, headers)."""
+        session = await self._get_session()
+        url = f"https://api.github.com{path}"
+        async with session.delete(url) as resp:
+            headers = dict(resp.headers)
+            if resp.status == 429:
+                retry_after = float(resp.headers.get("Retry-After", 5))
+                raise RateLimitError(f"GitHub 429 on {path}", retry_after=retry_after)
+            if resp.status in (200, 204):
+                data = await resp.json() if resp.status == 200 else None
+                return resp.status, data, headers
+            body = await resp.text()
+            log.error("GitHub API DELETE %s returned %d: %s", path, resp.status, body[:300])
+            return resp.status, body, headers
+
     async def get_user(self, username: str) -> dict | None:
         """Fetch a GitHub user's public profile (includes email if public)."""
         status, body, _ = await self._api_get(f"/users/{username}")

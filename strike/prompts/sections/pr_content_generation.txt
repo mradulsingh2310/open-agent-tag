@@ -50,13 +50,11 @@ Format each module as:
 Cross-cutting changes (renames, interface changes) get their own group.
 
 ### ## Tests
-List ALL test files and test cases, grouped by module then by file.
+List ALL test files that were added or modified, grouped by module. Only list at the file level — do NOT enumerate individual test methods.
 
 Format:
-#### `module/path/to/TestFile.java`
-- `testMethodName()` — What this test verifies
-- `anotherTestMethod()` — What this test verifies
+#### `module-name/`
+- **`TestFile.java`**: Brief summary of what tests in this file cover
+- **`AnotherTestFile.java`**: Brief summary of what tests in this file cover
 
 If no test files in the diff: "No test changes in this PR."
-
-IMPORTANT: List EVERY test case even if there are hundreds. Group by module → file → test method. Be specific about what each test verifies — never use vague descriptions.

@@ -202,6 +202,14 @@ class GitHubPRsMixin:
             return None
         return data
 
+    async def remove_label(self, repo: str, pr_number: int, label: str) -> bool:
+        """Remove a label from a PR/issue. Returns True if removed."""
+        owner, slug = self._resolve(repo)
+        status, _, _ = await self._api_delete(
+            f"/repos/{owner}/{slug}/issues/{pr_number}/labels/{label}",
+        )
+        return status == 200
+
     async def get_pr_commits(self, repo: str, pr_number: int) -> list[dict]:
         """Get list of commits in a PR."""
         owner, slug = self._resolve(repo)

@@ -15,6 +15,7 @@ import re
 log = logging.getLogger("strike.webhook")
 
 REVIEW_LABEL = "strike-review"
+DESCRIPTION_UPDATE_LABEL = "strike-description-update"
 SLASH_COMMAND = "/strike"
 
 
@@ -149,12 +150,21 @@ async def handle_pull_request(payload: dict, deps: dict) -> dict:
     pr_number = pr.get("number")
     labels = {lbl["name"] for lbl in pr.get("labels", [])}
     has_review_label = REVIEW_LABEL in labels
+    has_description_label = DESCRIPTION_UPDATE_LABEL in labels
     head_sha = pr.get("head", {}).get("sha", "")
 
     log.info(
         "PR event: action=%s repo=%s pr=#%s labels=%s sender=%s",
         action, repo_name, pr_number, labels, sender_login,
     )
+
+    # Handle description update label — check the specific label that was just added
+    added_label = payload.get("label", {}).get("name", "")
+    if action == "labeled" and added_label == DESCRIPTION_UPDATE_LABEL:
+        asyncio.create_task(
+            _trigger_description_update_bg(deps, repo_name, pr_number)
+        )
+        return {"status": "accepted", "action": "description_update_triggered"}
 
     review_session_manager = deps.get("review_session_manager")
     if not review_session_manager:
@@ -214,6 +224,51 @@ async def _trigger_review_bg(
         )
     except Exception:
         log.exception("Review failed for %s PR #%s", repo_name, pr_number)
+
+
+async def _trigger_description_update_bg(
+    deps: dict,
+    repo_name: str,
+    pr_number: int,
+):
+    """Background task to generate and update PR title + description."""
+    try:
+        services = deps["services"]
+        github_client = deps.get("github_client")
+        gen = services.pr_content_generator
+
+        if not github_client or not gen:
+            log.warning("Description update skipped — missing dependencies")
+            return
+
+        diff = await github_client.get_pr_diff(repo_name, pr_number)
+        pr_raw = await github_client.get_pr_raw(repo_name, pr_number) or {}
+
+        result = await gen.generate(
+            diff=diff,
+            current_title=pr_raw.get("title", ""),
+            current_description=pr_raw.get("body", ""),
+            author=pr_raw.get("user", {}).get("login", ""),
+            head_branch=pr_raw.get("head", {}).get("ref", ""),
+            base_branch=pr_raw.get("base", {}).get("ref", ""),
+            file_count=pr_raw.get("changed_files", 0),
+            additions=pr_raw.get("additions", 0),
+            deletions=pr_raw.get("deletions", 0),
+        )
+
+        await github_client.update_pr(
+            repo_name, pr_number, title=result["title"], body=result["description"],
+        )
+
+        # Remove the label after successful update
+        await github_client.remove_label(repo_name, pr_number, DESCRIPTION_UPDATE_LABEL)
+
+        log.info(
+            "Description updated for %s PR #%s: %s",
+            repo_name, pr_number, result["title"],
+        )
+    except Exception:
+        log.exception("Description update failed for %s PR #%s", repo_name, pr_number)
 
 
 # ── PR Review Comment ─────────────────────────────────────────────────
