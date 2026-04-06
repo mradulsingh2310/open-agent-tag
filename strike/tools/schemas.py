@@ -79,10 +79,9 @@ _TOOL_GROUPS: dict[str, set[str]] = {
         "search_grafana_dashboards",
     },
     "lucid": {
-        "search_lucid_documents",
-        "get_lucid_document",
-        "get_lucid_document_pages",
         "export_lucid_diagram",
+        "lucid_mcp_call",
+        "list_lucid_tools",
     },
     "worktree": {"create_worktree", "git_commit", "git_create_pr", "git_pull", "git_status"},
     "review": {
@@ -204,21 +203,17 @@ _TOOL_SCHEMAS: dict[str, dict] = {
         ("query", "string", "Search term to find Grafana dashboards."),
     ),
     # Lucid Charts tools
-    "search_lucid_documents": _schema(
-        ("keywords", "string", "Optional search keywords to filter documents."),
-        required=[],
-    ),
-    "get_lucid_document": _schema(
-        ("document_id", "string", "Lucid document ID (from URL or search results)."),
-    ),
-    "get_lucid_document_pages": _schema(
-        ("document_id", "string", "Lucid document ID."),
-    ),
     "export_lucid_diagram": _schema(
         ("document_id", "string", "Lucid document ID."),
         ("page_id", "string", "Page ID to export (default: '0_0')."),
         required=["document_id"],
     ),
+    "lucid_mcp_call": _schema(
+        ("tool_name", "string", "Name of the Lucid MCP tool to call (use list_lucid_tools to see available tools)."),
+        ("arguments", "object", "Arguments to pass to the Lucid MCP tool."),
+        required=["tool_name"],
+    ),
+    "list_lucid_tools": _schema(required=[]),
     # Worktree & Git tools
     "create_worktree": _schema(_REPO),
     "git_commit": _schema(
@@ -297,10 +292,9 @@ _TOOL_DESCRIPTIONS: dict[str, str] = {
     "analyze_jam_video": "Get AI-powered analysis of a Jam recording video.",
     "query_grafana_logs": "Query backend logs via Grafana Loki using LogQL syntax.",
     "search_grafana_dashboards": "Search Grafana dashboards by keyword.",
-    "search_lucid_documents": "Search Lucid Charts documents by keyword.",
-    "get_lucid_document": "Get metadata for a Lucid document.",
-    "get_lucid_document_pages": "List all pages in a Lucid document with their IDs and titles.",
     "export_lucid_diagram": "Export a Lucid diagram page as PNG for visual analysis.",
+    "lucid_mcp_call": "Call a Lucid MCP tool (create diagram, edit document, search, summarize, share). Use list_lucid_tools first to see available tools.",
+    "list_lucid_tools": "List all available Lucid MCP tools with descriptions.",
     "create_worktree": "Create an isolated git worktree for making code changes.",
     "git_commit": "Commit all changes via the GitHub API (commits are GPG-signed/verified).",
     "git_create_pr": "Create a pull request via the GitHub API.",

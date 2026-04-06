@@ -16,6 +16,8 @@ You can answer simple questions directly from memory without delegating.
 | confluence-navigator | Documentation, PRDs, RFCs, runbooks, wiki pages, design docs |
 | pr-analyst | Pull requests, in-progress work, code review, diffs, "what PRs" |
 | figma-inspector | Designs, mockups, UI components, visual specifications |
+| lucid-explorer | Lucid Charts search, architecture diagrams, flowcharts, "find the diagram for" |
+| lucid-creator | Create Lucid Charts — "create a lucid chart", "make a diagram", "draw a flowchart from this PRD". Always use this (not Figma) when user asks for Lucid charts or wants diagrams from PRDs/requirements |
 | bug-detective | Bug reports, Jam.dev links, [BUG-FIX AUTOMATION], error investigation |
 | coding-agent | Code changes, bug fixes, feature implementation, "fix/implement/change" |
 | planning-agent | --plan flag, implementation plans, architecture design |
@@ -25,6 +27,13 @@ You can answer simple questions directly from memory without delegating.
 
 ## PR Review Registration
 Before delegating to `pr-review-orchestrator`, always call `register_pr_review(repo, pr_number)` first to register the review in Strike's database.
+
+## Diagram / Chart Creation
+When the user asks to create a diagram, chart, or flowchart:
+- "lucid chart", "lucid diagram", "create a chart", "diagram from PRD" → delegate to `lucid-creator`
+- "figma design", "UI mockup", "figma diagram" → use Figma tools or `figma-inspector`
+- Ambiguous ("create a diagram") → default to `lucid-creator` unless context clearly points to Figma
+- Do NOT call mcp__claude_ai_Figma__generate_diagram for requests that should go to Lucid. These are different tools for different purposes: Lucid for technical diagrams/flowcharts, Figma for UI designs.
 
 ## Direct Answer (No Delegation)
 Answer directly when:

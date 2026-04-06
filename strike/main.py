@@ -160,11 +160,46 @@ async def _start() -> None:
 
         grafana_client = GrafanaClient(url=config.grafana_url, token=config.grafana_token)
 
-    lucid_client = None
+    lucid_export_client = None
     if config.lucid_api_key:
-        from strike.services.lucid.client import LucidClient
+        from strike.services.lucid.client import LucidExportClient
 
-        lucid_client = LucidClient(api_key=config.lucid_api_key)
+        lucid_export_client = LucidExportClient(api_key=config.lucid_api_key)
+
+    # Lucid MCP token manager (headless OAuth refresh)
+    lucid_token_manager = None
+    if config.lucid_mcp_refresh_token and config.lucid_mcp_client_id:
+        from strike.services.lucid.oauth import LucidTokenManager
+
+        lucid_token_manager = LucidTokenManager(
+            client_id=config.lucid_mcp_client_id,
+            client_secret=config.lucid_mcp_client_secret,
+            refresh_token=config.lucid_mcp_refresh_token,
+            token_cache_path=DATA_DIR / "lucid_tokens.json",
+        )
+        try:
+            await lucid_token_manager.get_access_token()
+            log.info("Lucid MCP token manager ready")
+        except Exception:
+            log.warning("Lucid MCP token refresh failed — Lucid MCP tools will be unavailable", exc_info=True)
+            await lucid_token_manager.close()
+            lucid_token_manager = None
+
+    # Lucid MCP client (connects to Lucid's MCP server for diagram creation)
+    lucid_mcp = None
+    if lucid_token_manager:
+        from strike.services.lucid.mcp_client import LucidMcpClient
+
+        lucid_mcp = LucidMcpClient(
+            server_url=config.lucid_mcp_url,
+            token_manager=lucid_token_manager,
+        )
+        try:
+            await lucid_mcp.connect()
+            log.info("Lucid MCP client ready — tools: %s", lucid_mcp.get_tool_names())
+        except Exception:
+            log.warning("Lucid MCP client connection failed", exc_info=True)
+            lucid_mcp = None
 
     # Review tools service (worktree-based deep review)
     review_tools = None
@@ -188,7 +223,8 @@ async def _start() -> None:
         slack_context_client=slack_context_client,
         jam_client=jam_client,
         grafana_client=grafana_client,
-        lucid_client=lucid_client,
+        lucid_export_client=lucid_export_client,
+        lucid_mcp=lucid_mcp,
         session_factory=AsyncSessionFactory,
         review_tools=review_tools,
     )

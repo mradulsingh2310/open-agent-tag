@@ -54,7 +54,8 @@ class ToolDispatcher:
         slack_context_client=None,
         jam_client=None,
         grafana_client=None,
-        lucid_client=None,
+        lucid_export_client=None,
+        lucid_mcp=None,
         session_factory=None,
         review_tools=None,
     ):
@@ -66,7 +67,8 @@ class ToolDispatcher:
         self._slack = slack_context_client
         self._jam = jam_client
         self._grafana = grafana_client
-        self._lucid = lucid_client
+        self._lucid_export = lucid_export_client
+        self._lucid_mcp = lucid_mcp
         self._session_factory = session_factory
         self._review_tools = review_tools
 
@@ -452,30 +454,34 @@ class ToolDispatcher:
 
     # ── Lucid Charts tools ───────────────────────────────────────────
 
-    _LUCID_UNAVAILABLE = "Lucid tools not available — LUCID_API_KEY not configured."
-
-    async def _handle_search_lucid_documents(self, inp: dict) -> str:
-        if not self._lucid:
-            return self._LUCID_UNAVAILABLE
-        return await self._lucid.search_documents(keywords=inp.get("keywords"))
-
-    async def _handle_get_lucid_document(self, inp: dict) -> str:
-        if not self._lucid:
-            return self._LUCID_UNAVAILABLE
-        return await self._lucid.get_document(document_id=inp["document_id"])
-
-    async def _handle_get_lucid_document_pages(self, inp: dict) -> str:
-        if not self._lucid:
-            return self._LUCID_UNAVAILABLE
-        return await self._lucid.get_document_pages(document_id=inp["document_id"])
+    _LUCID_EXPORT_UNAVAILABLE = "Lucid export not available — LUCID_API_KEY not configured."
+    _LUCID_MCP_UNAVAILABLE = "Lucid MCP not available — run scripts/lucid_mcp_setup.py first."
 
     async def _handle_export_lucid_diagram(self, inp: dict) -> list[dict]:
-        if not self._lucid:
-            return [{"type": "text", "text": self._LUCID_UNAVAILABLE}]
-        return await self._lucid.export_document_image(
+        if not self._lucid_export:
+            return [{"type": "text", "text": self._LUCID_EXPORT_UNAVAILABLE}]
+        return await self._lucid_export.export_document_image(
             document_id=inp["document_id"],
             page_id=inp.get("page_id", "0_0"),
         )
+
+    async def _handle_lucid_mcp_call(self, inp: dict) -> str:
+        """Generic handler that forwards calls to any Lucid MCP tool."""
+        if not self._lucid_mcp:
+            return self._LUCID_MCP_UNAVAILABLE
+        tool_name = inp.get("tool_name", "")
+        arguments = inp.get("arguments", {})
+        return await self._lucid_mcp.call_tool(tool_name, arguments)
+
+    async def _handle_list_lucid_tools(self, inp: dict) -> str:
+        """List available Lucid MCP tools."""
+        if not self._lucid_mcp:
+            return self._LUCID_MCP_UNAVAILABLE
+        descs = self._lucid_mcp.get_tool_descriptions()
+        if not descs:
+            return "No Lucid MCP tools available. Server may not be connected."
+        lines = [f"- **{name}**: {desc}" for name, desc in descs.items()]
+        return f"Available Lucid MCP tools ({len(lines)}):\n\n" + "\n".join(lines)
 
     # ── Review tools ─────────────────────────────────────────────────
 

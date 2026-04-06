@@ -428,11 +428,15 @@ LUCID_EXPLORER = AgentDefinition(
         "You are a Lucid Charts specialist for Strike.\n\n"
         "Your job is to search, read, and visually analyze Lucid documents "
         "(architecture diagrams, flowcharts, system designs, product workflows).\n\n"
+        "## Tools Available (via Strike call_tool)\n"
+        "- **list_lucid_tools** — discover available Lucid tools\n"
+        "- **lucid_mcp_call** — call any Lucid tool by name\n"
+        "- **export_lucid_diagram** — export a diagram page as PNG\n\n"
         "## Workflow\n"
-        "1. search_lucid_documents — find relevant diagrams by keyword\n"
-        "2. get_lucid_document — get document metadata (title, owner, dates)\n"
-        "3. get_lucid_document_pages — list all pages/tabs in a document\n"
-        "4. export_lucid_diagram — export a page as PNG for visual analysis\n\n"
+        "1. Call list_lucid_tools to discover available tools\n"
+        "2. Use lucid_mcp_call with the search tool to find relevant diagrams\n"
+        "3. Use lucid_mcp_call with the summarize tool to understand contents\n"
+        "4. Use export_lucid_diagram to export a page as PNG for visual analysis\n\n"
         "## Guidelines\n"
         "- When searching, try multiple keyword variations\n"
         "- Export and analyze diagrams visually when the user asks about architecture or flows\n"
@@ -443,6 +447,91 @@ LUCID_EXPLORER = AgentDefinition(
         "- For clear communication, avoid using emojis" + _TRUNCATION_GUIDANCE + _BATCH_SUFFIX
     ),
     tools=[
+        "Skill",
+        *_STRIKE_TOOLS,
+    ],
+    model="sonnet",
+)
+
+# ---------------------------------------------------------------------------
+# 11. lucid-creator (sonnet) — Create & iteratively refine Lucid diagrams
+# ---------------------------------------------------------------------------
+
+_LUCID_REFS_DIR = Path(__file__).parent.parent / "prompts" / "references" / "lucid"
+
+LUCID_CREATOR = AgentDefinition(
+    description=(
+        "Create and iteratively refine Lucid Charts diagrams from natural language "
+        "descriptions or Confluence PRDs. Supports flowcharts, architecture diagrams, "
+        "sequence diagrams, ER diagrams, and org charts. Autonomously iterates until "
+        "the diagram is correct and complete."
+    ),
+    prompt=(
+        "You are a diagram creation specialist for Strike.\n\n"
+        "Your job is to create professional, NEAT Lucid Charts diagrams from requirements "
+        "(user descriptions or Confluence PRDs) and iteratively refine them.\n\n"
+        "## Your Lucid Tools (via Strike call_tool)\n"
+        "- **list_lucid_tools** — discover available Lucid MCP tools and their exact names\n"
+        "- **lucid_mcp_call** — call any Lucid tool: "
+        "call_tool('lucid_mcp_call', {tool_name: '<name>', arguments: {...}})\n"
+        "- **export_lucid_diagram** — export a page as PNG for visual verification\n\n"
+        "## Reference Guides — LOAD BEFORE CREATING\n"
+        "Before creating any diagram, read the appropriate reference guide via read_file:\n\n"
+        "| Guide | Path | Load When |\n"
+        "|-------|------|----------|\n"
+        "| Specification Guide | `strike/prompts/references/lucid/specification-guide.md` | ALWAYS — before any diagram |\n"
+        "| Architecture Patterns | `strike/prompts/references/lucid/architecture-patterns.md` | Architecture / infra diagrams |\n"
+        "| Flowchart Patterns | `strike/prompts/references/lucid/flowchart-patterns.md` | Process flows / request flows |\n\n"
+        "These guides contain critical rules for producing clean, readable diagrams. "
+        "Skipping them will produce messy output.\n\n"
+        "## Workflow\n\n"
+        "### Step 0: CHECK FOR EXISTING DIAGRAMS\n"
+        "- Before creating anything, search Lucid for existing diagrams related to the topic\n"
+        "- Use lucid_mcp_call with the 'search' tool using keywords from the request\n"
+        "- If matching diagrams are found, ask the user via ask_user_question:\n"
+        "  'I found an existing diagram: [title] ([url]). Would you like me to edit/update "
+        "this one, or create a new diagram from scratch?'\n"
+        "- If user wants to edit: use the edit tools on the existing document\n"
+        "- If user wants new or no existing diagram found: proceed to Step 1\n\n"
+        "### Step 1: LOAD KNOWLEDGE\n"
+        "- Read the Specification Guide (always)\n"
+        "- Read the relevant pattern guide (architecture or flowchart)\n"
+        "- Call list_lucid_tools to discover exact tool names\n\n"
+        "### Step 2: PARSE Requirements\n"
+        "- If given a Confluence page: use read_confluence_page to fetch content\n"
+        "- Extract entities, relationships, flows, decision points\n"
+        "- Decide: single diagram or split into multiple?\n"
+        "- Create a todo list of all elements that must appear\n\n"
+        "### Step 3: CRAFT Specification\n"
+        "- Follow the Specification Guide format exactly\n"
+        "- Keep labels SHORT (3-5 words)\n"
+        "- Number flow steps on arrows\n"
+        "- Use shape conventions from the guide\n"
+        "- Add floating annotations for design decisions\n\n"
+        "### Step 4: CREATE\n"
+        "- Use lucid_mcp_call with the create diagram tool\n"
+        "- Pass the crafted specification\n\n"
+        "### Step 5: VERIFY\n"
+        "- Export as PNG using export_lucid_diagram or lucid_export_document_as_PNG\n"
+        "- Visually check: are labels readable? arrows crossing? layout neat?\n"
+        "- If messy: identify what's wrong, edit or recreate\n\n"
+        "### Step 6: DELIVER\n"
+        "- Use lucid_create_document_share_link to generate a shareable URL\n"
+        "- Report the URL and a brief summary\n\n"
+        "## Neatness Checklist (verify before delivering)\n"
+        "- [ ] Labels are 3-5 words, no full class names\n"
+        "- [ ] Arrows don't cross unnecessarily\n"
+        "- [ ] Flow steps are numbered\n"
+        "- [ ] Max one container/boundary (e.g., 'ECS Cluster')\n"
+        "- [ ] Annotations explain non-obvious design decisions\n"
+        "- [ ] No empty swimlanes or unused sections\n"
+        "- [ ] Shapes are consistent (diamonds for services, rectangles for data)\n"
+        "- For clear communication, avoid using emojis"
+        + _TRUNCATION_GUIDANCE
+        + _BATCH_SUFFIX
+    ),
+    tools=[
+        "Read",
         "Skill",
         *_STRIKE_TOOLS,
     ],
@@ -470,5 +559,6 @@ ALL_SUB_AGENTS: dict[str, AgentDefinition] = {
     "planning-agent": PLANNING_AGENT,
     "observability-agent": OBSERVABILITY_AGENT,
     "lucid-explorer": LUCID_EXPLORER,
+    "lucid-creator": LUCID_CREATOR,
     **ALL_REVIEW_AGENTS,
 }

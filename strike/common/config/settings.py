@@ -197,7 +197,11 @@ class Settings:
     grafana_token: str = ""
 
     # Lucid Charts
-    lucid_api_key: str = ""
+    lucid_api_key: str = ""  # REST API key (kept for PNG export)
+    lucid_mcp_url: str = "https://mcp.lucid.app/mcp"
+    lucid_mcp_client_id: str = ""
+    lucid_mcp_client_secret: str = ""
+    lucid_mcp_refresh_token: str = ""
 
     # Bug automation
     bug_report_channel_id: str = ""
@@ -325,5 +329,9 @@ def load_config() -> Settings:
         grafana_url=os.getenv("GRAFANA_URL", ""),
         grafana_token=os.getenv("GRAFANA_TOKEN", ""),
         lucid_api_key=os.getenv("LUCID_API_KEY", ""),
+        lucid_mcp_url=os.getenv("LUCID_MCP_URL", "https://mcp.lucid.app/mcp"),
+        lucid_mcp_client_id=os.getenv("LUCID_MCP_CLIENT_ID", ""),
+        lucid_mcp_client_secret=os.getenv("LUCID_MCP_CLIENT_SECRET", ""),
+        lucid_mcp_refresh_token=os.getenv("LUCID_MCP_REFRESH_TOKEN", ""),
         bug_report_channel_id=os.getenv("BUG_REPORT_CHANNEL_ID", ""),
     )

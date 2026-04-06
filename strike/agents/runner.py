@@ -705,7 +705,7 @@ async def _run_single_attempt(
                 tool_end_queue=tool_end_queue,
                 thread_ts=session_id,
                 is_web=is_web,
-            )
+                )
 
         session = await sdk_manager.create_fresh_session(
             session_id,

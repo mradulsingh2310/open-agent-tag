@@ -29,6 +29,7 @@ from strike.agents.events import (
     TextDelta,
     ToolEnd,
     ToolStart,
+    Waiting,
 )
 from strike.agents.runner import derive_file_diff, run_agent
 from strike.agents.sdk_hooks import format_tool_status
@@ -471,12 +472,25 @@ async def _handle_slack_event(
 
     elif isinstance(event, Error):
         await _set_status(client, channel, thread_ts, "")
+        if stream and stream.is_active:
+            await stream.update_plan_title("Error")
+            await stream.stop()
+            current_stream.set(None)
         await client.chat_postMessage(
             channel=channel,
             thread_ts=thread_ts,
             text=f":warning: {event.message}",
         )
-        # Clear last_text since we've already sent the error
         last_text = None
+
+    elif isinstance(event, Waiting):
+        if stream and stream.is_active:
+            await stream.update_plan_title("Retrying...")
+            await stream.stop()
+            current_stream.set(None)
+        await _set_status(
+            client, channel, thread_ts,
+            f"Retrying... (attempt {event.attempt}/{event.max_attempts})",
+        )
 
     return last_text
