@@ -220,6 +220,7 @@ async def _handle_edit(
         db_user_id=db_user_id,
         session_store=ctx.session_store,
         session_factory=ctx.session_factory,
+        title_generator=ctx.title_generator,
     )
 
     # State 1: Message still queued
@@ -523,6 +524,7 @@ async def _handle_query(
             session_factory=ctx.session_factory,
             recipient_team_id=team_id,
             recipient_user_id=user_id,
+            title_generator=ctx.title_generator,
         )
     )
     session_manager.register_session(thread_ts, loop_task)

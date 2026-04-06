@@ -53,8 +53,10 @@ from strike.handlers.stream_manager import (
     unregister_stream,
 )
 from strike.db.engine import AsyncSessionFactory
+from strike.db.repositories.conversation_repo import ConversationRepository
 from strike.db.repositories.session_data_repo import PostgresSessionStore
 from strike.db.repositories.user_repo import UserRepository
+from strike.services.title_generator import TitleGenerator
 from strike.services.worktree import WorktreeManager
 
 log = structlog.get_logger("strike.agent_runner")
@@ -115,6 +117,28 @@ async def _set_status(client, channel: str, thread_ts: str, status: str) -> None
         log.debug("slack.set_status_unsupported", channel=channel, thread_ts=thread_ts)
 
 
+async def _generate_slack_title(
+    title_generator: TitleGenerator,
+    user_message: str,
+    assistant_response: str,
+    conversation_id: int,
+    session_factory: async_sessionmaker,
+) -> None:
+    """Background task: generate title for a Slack conversation if it has none."""
+    try:
+        async with session_factory() as session:
+            repo = ConversationRepository(session)
+            conv = await repo.get_by_id(conversation_id)
+            if conv is None or conv.title is not None:
+                return
+            title = await title_generator.generate(user_message, assistant_response)
+            conv.title = title
+            await session.commit()
+        log.info("slack_title.generated", conversation_id=conversation_id, title=title)
+    except Exception:
+        log.exception("slack_title.failed", conversation_id=conversation_id)
+
+
 async def run_agent_session(
     *,
     user_query: str,
@@ -138,6 +162,7 @@ async def run_agent_session(
     session_factory: async_sessionmaker | None = None,
     recipient_team_id: str | None = None,
     recipient_user_id: str | None = None,
+    title_generator: TitleGenerator | None = None,
 ) -> None:
     """Run a query through the Claude Agent SDK session (Slack consumer).
 
@@ -355,6 +380,18 @@ async def run_agent_session(
             thread_ts,
             last_text,
             config=config,
+        )
+
+    # Generate title for Slack conversations that don't have one yet
+    if got_result and title_generator and conversation_id and session_factory:
+        asyncio.create_task(
+            _generate_slack_title(
+                title_generator=title_generator,
+                user_message=user_query,
+                assistant_response=last_text or "",
+                conversation_id=conversation_id,
+                session_factory=session_factory,
+            )
         )
 
     # Send plan-mode buttons if the session was in plan mode

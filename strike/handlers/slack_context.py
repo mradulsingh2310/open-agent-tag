@@ -15,6 +15,7 @@ from strike.agents.sdk_session import SDKSessionManager
 from strike.common.config import Settings
 from strike.db.repositories.session_data_repo import PostgresSessionStore
 from strike.services.team_auth import TeamAuth
+from strike.services.title_generator import TitleGenerator
 from strike.services.worktree import WorktreeManager
 from strike.tools.dispatcher import ToolDispatcher
 
@@ -33,3 +34,4 @@ class SlackAppContext:
     team_auth: TeamAuth | None = None
     session_store: PostgresSessionStore | None = None
     session_factory: async_sessionmaker | None = None
+    title_generator: TitleGenerator | None = None

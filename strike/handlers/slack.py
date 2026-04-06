@@ -82,6 +82,7 @@ async def start_slack(
     session_store: PostgresSessionStore | None = None,
     sdk_manager: SDKSessionManager | None = None,
     session_factory=None,
+    title_generator=None,
 ) -> None:
     """Boot the Slack app and start listening via Socket Mode.
 
@@ -134,6 +135,7 @@ async def start_slack(
         team_auth=team_auth,
         session_store=session_store,
         session_factory=session_factory,
+        title_generator=title_generator,
     )
 
     # Start background cleanup task for idle sessions
