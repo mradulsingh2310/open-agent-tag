@@ -3,7 +3,7 @@
 from .auth import GitHubAppAuth
 from .checks import GitHubChecksMixin
 from .client import GitHubClientBase, parse_github_url
-from .git_api import FileChange, GitHubGitAPIMixin
+from .git_api import FileChange, GitHubGitAPIMixin, MergeConflictError
 from .prs import GitHubPRsMixin
 from .releases import GitHubReleasesMixin
 from .reviews import GitHubReviewsMixin
@@ -28,4 +28,10 @@ class GitHubClient(
     pass
 
 
-__all__ = ["FileChange", "GitHubAppAuth", "GitHubClient", "parse_github_url"]
+__all__ = [
+    "FileChange",
+    "GitHubAppAuth",
+    "GitHubClient",
+    "MergeConflictError",
+    "parse_github_url",
+]

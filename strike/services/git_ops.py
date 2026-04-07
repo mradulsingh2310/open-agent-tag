@@ -12,7 +12,7 @@ import logging
 import os
 import re
 
-from strike.services.github import FileChange, GitHubClient
+from strike.services.github import FileChange, GitHubClient, MergeConflictError
 from strike.services.github.client import parse_github_url
 
 log = logging.getLogger("strike.git_ops")
@@ -230,3 +230,82 @@ class GitOpsService:
         await self._git("fetch", "origin", branch, cwd=worktree_path)
         result = await self._git("merge", f"origin/{branch}", "--ff-only", cwd=worktree_path)
         return result or "Already up to date."
+
+    # ── API-based merge (replaces the need for rebase) ───────────────
+
+    async def merge_via_api(
+        self,
+        worktree_path: str,
+        source_branch: str,
+        commit_message: str | None = None,
+    ) -> str:
+        """Merge ``source_branch`` into the worktree's current branch via the API.
+
+        This is the replacement for ``git rebase`` / ``git pull --rebase`` —
+        it produces a real merge commit on the remote, signed by the bot
+        identity, and then syncs the local worktree to match. No local
+        commits are ever created, so the bot identity is preserved.
+
+        Returns a human-readable status string. Raises GitOpsError on
+        conflicts (so the MCP layer can surface a clean error to the agent
+        with instructions for manual resolution).
+        """
+        owner, repo = await self._get_owner_repo(worktree_path)
+        target_branch = await self.get_branch_name(worktree_path)
+
+        if target_branch == source_branch:
+            raise GitOpsError(
+                "git_merge",
+                f"Cannot merge branch '{source_branch}' into itself.",
+                1,
+            )
+
+        try:
+            merge_commit = await self._github.merge_branch(
+                owner=owner,
+                repo=repo,
+                base=target_branch,
+                head=source_branch,
+                commit_message=commit_message,
+            )
+        except MergeConflictError as exc:
+            raise GitOpsError(
+                "git_merge",
+                (
+                    f"{exc}\n\n"
+                    f"To resolve manually:\n"
+                    f"  1. Run `git fetch origin {source_branch}` (allowed via Bash)\n"
+                    f"  2. Inspect conflicts with `git diff origin/{source_branch}`\n"
+                    f"  3. Edit the conflicting files in the worktree to resolve them\n"
+                    f"  4. Call the `git_commit` MCP tool with a message describing the resolution"
+                ),
+                1,
+            ) from exc
+
+        if merge_commit is None:
+            log.info(
+                "Branch %s already up-to-date with %s in %s/%s",
+                target_branch,
+                source_branch,
+                owner,
+                repo,
+            )
+            return f"Already up to date — {target_branch} contains all of {source_branch}."
+
+        # Sync local worktree to match the new remote state
+        await self._git("fetch", "origin", target_branch, cwd=worktree_path)
+        await self._git("reset", "--hard", f"origin/{target_branch}", cwd=worktree_path)
+
+        merge_sha = merge_commit.get("sha", "?")[:8]
+        log.info(
+            "Merged %s into %s via API (%s) in %s/%s",
+            source_branch,
+            target_branch,
+            merge_sha,
+            owner,
+            repo,
+        )
+        return (
+            f"Merged {source_branch} into {target_branch} (verified merge commit {merge_sha}). "
+            f"Local worktree synced."
+        )

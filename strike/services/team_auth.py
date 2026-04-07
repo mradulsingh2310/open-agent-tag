@@ -17,6 +17,7 @@ CODING_TOOLS_BLOCKED_FOR_NON_ENGINEERS = {
     "mcp__strike__create_worktree",
     "mcp__strike__git_commit",
     "mcp__strike__git_create_pr",
+    "mcp__strike__git_merge",
 }
 
 

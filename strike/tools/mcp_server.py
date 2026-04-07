@@ -162,6 +162,16 @@ def create_strike_mcp_server(
             )
             return _text_result(result)
 
+        if tool_name == "git_merge":
+            if git_ops is None:
+                return _text_result("Git tools are not available.")
+            result = await git_ops.merge_via_api(
+                worktree_path=tool_args["worktree_path"],
+                source_branch=tool_args["source_branch"],
+                commit_message=tool_args.get("commit_message"),
+            )
+            return _text_result(result)
+
         if tool_name == "git_status":
             if git_ops is None:
                 return _text_result("Git tools are not available.")

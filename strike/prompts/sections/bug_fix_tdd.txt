@@ -42,6 +42,7 @@ Follow strict TDD — "If you didn't watch the test fail, you don't know if it t
 CRITICAL: No production code without a failing test first.
 
 ### Phase 5: Ship
-- Call `git_commit` with a descriptive message, then `git_create_pr` with title format: `bug[jam]: <concise description of fix>`
+- Call the `git_commit` MCP tool with a descriptive message — **never** run `git commit` via Bash (it's blocked by a hook because local commits bypass the GitHub App identity).
+- Then call `git_create_pr` with title format: `bug[jam]: <concise description of fix>`. Do not run `gh pr create` or `git push` via Bash — those are also blocked.
 - After PR is created, report the PR link and add the Jam link in the Slack thread
 - Report the PR link in the Slack thread with a summary of: what the bug was, root cause, what was fixed

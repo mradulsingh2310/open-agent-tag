@@ -63,9 +63,35 @@ RUN mkdir -p /opt/jdtls && \
         | tar -xz -C /opt/jdtls
 
 # ── Git config ───────────────────────────────────────────────────
-RUN git config --global commit.gpgsign false && \
-    git config --global user.email "msingh@dealmeridian.com" && \
-    git config --global user.name "Mradul Singh"
+# Defense-in-depth for the bot identity model.
+#
+# All real commits from Strike go through commit_files_via_api() in
+# strike/services/github/git_api.py, which posts to GitHub's Git Data
+# API with an installation token. Those commits are signed by GitHub
+# itself and authored as the strike-bot[bot] identity — they never
+# touch this local git config.
+#
+# However, if ANYTHING ever bypasses that path and runs a plain
+# `git commit` inside the container (a stray hook, a forgotten test
+# fixture, an agent that slipped past the Bash guard), we want it to
+# FAIL LOUDLY rather than silently produce a wrong-identity commit.
+#
+# To make that happen we:
+#   1. Set user.email/user.name to an obviously-fake bot identity, so
+#      that even if a leak does land, it's never attributed to a real
+#      human contributor.
+#   2. Enable commit.gpgsign with a non-existent signing key, so any
+#      local `git commit` aborts with:
+#        "gpg: signing failed: No secret key"
+#      The error is impossible to miss in CI logs.
+#
+# If you ever see "DOES_NOT_EXIST" in a stack trace, it means a code
+# path is doing local git commits when it should be using the
+# git_commit MCP tool — fix the call site, not this config.
+RUN git config --global commit.gpgsign true && \
+    git config --global user.signingkey "DOES_NOT_EXIST" && \
+    git config --global user.email "strike-bot@invalid.local" && \
+    git config --global user.name "strike-bot (use git_commit MCP tool)"
 
 # ── Build-time secrets → config files ────────────────────────────
 # Maven settings.xml (Buf + Confluent repos)

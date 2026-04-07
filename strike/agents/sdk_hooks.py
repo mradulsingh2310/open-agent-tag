@@ -72,6 +72,29 @@ _BLOCKED_RUNTIME_EXEC_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\bpoetry\s+run\s+(?!pytest\b)\S", re.I), "poetry run (non-pytest)"),
 ]
 
+# -- Git write guard: force agents to use the git_commit MCP tool ----------
+# Any local `git commit` / `git push` would bypass commit_files_via_api,
+# producing unsigned commits attributed to whatever git config is set in the
+# container (which is the wrong identity). The MCP `git_commit` tool routes
+# through the GitHub Git Data API and produces a verified, bot-authored commit.
+#
+# Policy: block ONLY commit and push. The agent is free to `git add` / `git
+# stage` / read-only commands (status, diff, log, show, fetch, rev-parse) —
+# only the two operations that actually create or publish a commit object are
+# blocked. The `\bcommit\b` / `\bpush\b` word boundaries match `git commit`,
+# `git commit-tree`, `git push`, `git push --force`, etc., without false-
+# matching `git committed` or `git pushed` (which aren't real subcommands
+# anyway).
+_BLOCKED_GIT_WRITE_PATTERNS: list[tuple[re.Pattern[str], str]] = [
+    # Identity leak: any local commit bypasses the GitHub App identity and
+    # produces an unsigned commit owned by the container's git config.
+    (re.compile(r"\bgit\s+commit\b", re.I), "git commit"),
+    # Identity leak: pushing local commits would publish whatever the agent
+    # cooked up locally, bypassing the API path entirely. Also blocks
+    # `git push --force`, which could overwrite verified bot commits.
+    (re.compile(r"\bgit\s+push\b", re.I), "git push"),
+]
+
 # Tools that should be preceded by LSP lookups when editing unfamiliar code
 _LSP_GATED_TOOLS: set[str] = {"Edit", "Write"}
 _LSP_QUALIFYING_OPS: set[str] = {"goToDefinition", "findReferences", "hover"}
@@ -131,7 +154,7 @@ def build_plan_mode_guard(
     return guard
 
 
-_CALL_TOOL_BLOCKED_IN_PLAN_MODE: set[str] = {"create_worktree", "git_commit", "git_create_pr"}
+_CALL_TOOL_BLOCKED_IN_PLAN_MODE: set[str] = {"create_worktree", "git_commit", "git_create_pr", "git_merge"}
 
 _BLOCKED_FOR_NON_ENGINEERS: set[str] = {
     "Write",
@@ -277,6 +300,52 @@ def build_runtime_exec_guard() -> Callable:
     return runtime_exec_guard
 
 
+def build_git_write_guard() -> Callable:
+    """Return a PreToolUse hook that blocks local git write commands.
+
+    Routes the agent toward the ``git_commit`` MCP tool, which commits via
+    the GitHub Git Data API (signed + correctly attributed to the bot).
+    Any direct ``git commit`` / ``git push`` from the Bash tool would
+    produce an unsigned commit owned by the container's git identity,
+    which is exactly the bug we're closing.
+
+    The patterns to block live in ``_BLOCKED_GIT_WRITE_PATTERNS`` — that
+    table is the policy decision; this function is just the enforcement.
+    """
+
+    async def git_write_guard(
+        input_data: HookInput,
+        tool_use_id: str | None,
+        context: HookContext,
+    ) -> HookJSONOutput:
+        if input_data.get("tool_name") != "Bash":
+            return {}
+
+        command = input_data.get("tool_input", {}).get("command", "")
+
+        for pattern, label in _BLOCKED_GIT_WRITE_PATTERNS:
+            if pattern.search(command):
+                return {
+                    "hookSpecificOutput": {
+                        "hookEventName": "PreToolUse",
+                        "permissionDecision": "deny",
+                        "permissionDecisionReason": (
+                            f"Blocked: '{label}' is not allowed via the Bash "
+                            "tool. Local git writes bypass the GitHub App "
+                            "identity and produce unsigned commits owned by "
+                            "the container's git config.\n\n"
+                            "Use the `git_commit` MCP tool to commit (it goes "
+                            "through the GitHub Git Data API, producing a "
+                            "verified commit attributed to the bot), and "
+                            "`git_create_pr` to open the PR."
+                        ),
+                    }
+                }
+        return {}
+
+    return git_write_guard
+
+
 def build_lsp_enforcement_hook() -> Callable:
     """Return a PreToolUse hook that warns when Edit/Write is used without prior LSP lookup.
 
@@ -347,6 +416,7 @@ _TOOL_STATUS_MAP: dict[str, Callable[[dict[str, Any]], str]] = {
     "git_commit": lambda _: "Committing changes...",
     "git_create_pr": lambda _: "Creating pull request...",
     "git_pull": lambda _: "Pulling latest changes...",
+    "git_merge": lambda inp: f"Merging {inp.get('source_branch', 'branch')} via API...",
     "git_status": lambda _: "Checking status...",
     "fetch_slack_file": lambda _: "Downloading a file...",
     "ask_user_question": lambda _: "Waiting for your answer...",
@@ -850,6 +920,7 @@ def build_hooks(
     pre_tool_hooks.append(build_interrupt_guard())
     pre_tool_hooks.append(build_aws_safety_hook())
     pre_tool_hooks.append(build_runtime_exec_guard())
+    pre_tool_hooks.append(build_git_write_guard())
 
     if lsp_enabled:
         pre_tool_hooks.append(build_lsp_enforcement_hook())

@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from strike.services.git_ops import GitOpsService, GitOpsError
+from strike.services.github import MergeConflictError
 from strike.services.github.git_api import FileChange
 
 
@@ -381,6 +382,162 @@ class TestPull:
                 mock_git.side_effect = ["", "Already up to date."]
                 result = await service.pull(str(tmp_path))
                 assert "up to date" in result.lower() or result == "Already up to date."
+
+
+class TestMergeViaApi:
+    """Tests for merge_via_api — the high-level orchestrator that wraps
+    merge_branch and re-syncs the local worktree.
+
+    These tests mock the GitHubClient at the merge_branch boundary and
+    use patch.object for the worktree-side helpers, matching the style
+    used by TestCommitViaApi above. The integration test in
+    tests/integration/test_git_merge_integration.py exercises the same
+    flow with a real on-disk git repo.
+    """
+
+    @pytest.fixture
+    def mock_client(self):
+        client = AsyncMock()
+        client.merge_branch = AsyncMock(
+            return_value={"sha": "merge_commit_sha_abcdef12", "commit": {}}
+        )
+        return client
+
+    @pytest.fixture
+    def service(self, mock_client):
+        return GitOpsService(github_client=mock_client)
+
+    @pytest.mark.asyncio
+    async def test_merge_success_returns_status_string(self, service, mock_client, tmp_path):
+        with patch.object(service, "_get_owner_repo", new_callable=AsyncMock, return_value=("o", "r")):
+            with patch.object(service, "get_branch_name", new_callable=AsyncMock, return_value="feature"):
+                with patch.object(service, "_git", new_callable=AsyncMock):
+                    result = await service.merge_via_api(
+                        worktree_path=str(tmp_path),
+                        source_branch="main",
+                    )
+
+        # API was called with the worktree branch as base, source as head
+        mock_client.merge_branch.assert_called_once_with(
+            owner="o",
+            repo="r",
+            base="feature",
+            head="main",
+            commit_message=None,
+        )
+        # Status string should mention what happened, the merge SHA prefix, and "synced"
+        assert "Merged main into feature" in result
+        assert "merge_co" in result  # first 8 chars of the sha
+        assert "synced" in result.lower()
+
+    @pytest.mark.asyncio
+    async def test_merge_passes_custom_commit_message(self, service, mock_client, tmp_path):
+        with patch.object(service, "_get_owner_repo", new_callable=AsyncMock, return_value=("o", "r")):
+            with patch.object(service, "get_branch_name", new_callable=AsyncMock, return_value="feat"):
+                with patch.object(service, "_git", new_callable=AsyncMock):
+                    await service.merge_via_api(
+                        worktree_path=str(tmp_path),
+                        source_branch="main",
+                        commit_message="Pull main into feat",
+                    )
+
+        kwargs = mock_client.merge_branch.call_args[1]
+        assert kwargs["commit_message"] == "Pull main into feat"
+
+    @pytest.mark.asyncio
+    async def test_merge_already_up_to_date_skips_sync(self, service, mock_client, tmp_path):
+        """When merge_branch returns None (HTTP 204), there's nothing on the
+        remote to sync TO. The fetch+reset must NOT run — otherwise we'd
+        waste a network round-trip on every up-to-date check."""
+        mock_client.merge_branch = AsyncMock(return_value=None)
+
+        with patch.object(service, "_get_owner_repo", new_callable=AsyncMock, return_value=("o", "r")):
+            with patch.object(service, "get_branch_name", new_callable=AsyncMock, return_value="feat"):
+                with patch.object(service, "_git", new_callable=AsyncMock) as mock_git:
+                    result = await service.merge_via_api(
+                        worktree_path=str(tmp_path),
+                        source_branch="main",
+                    )
+
+        assert "up to date" in result.lower()
+        # No git calls — neither fetch nor reset should run
+        mock_git.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_merge_syncs_worktree_after_success(self, service, mock_client, tmp_path):
+        """After a successful merge, fetch + reset --hard must run against
+        the worktree branch (NOT the source branch) to bring the local
+        worktree to the new merged state on the remote."""
+        git_calls = []
+
+        async def track_git(*args, cwd):
+            git_calls.append(args)
+            return ""
+
+        with patch.object(service, "_get_owner_repo", new_callable=AsyncMock, return_value=("o", "r")):
+            with patch.object(service, "get_branch_name", new_callable=AsyncMock, return_value="feature"):
+                with patch.object(service, "_git", side_effect=track_git):
+                    await service.merge_via_api(
+                        worktree_path=str(tmp_path),
+                        source_branch="main",
+                    )
+
+        # Must fetch the WORKTREE branch (which now has the new merge commit
+        # on the remote), not the source branch.
+        assert ("fetch", "origin", "feature") in git_calls
+        assert ("reset", "--hard", "origin/feature") in git_calls
+        # Crucial: must NOT fetch origin/main, that's not where the merge landed
+        assert ("fetch", "origin", "main") not in git_calls
+
+    @pytest.mark.asyncio
+    async def test_merge_conflict_raises_with_resolution_steps(self, service, mock_client, tmp_path):
+        """A 409 conflict from the API must surface as a GitOpsError whose
+        message contains the exact step-by-step manual resolution path the
+        agent should follow. The agent reads this error message verbatim
+        and decides what to do next, so the steps need to be present."""
+        mock_client.merge_branch = AsyncMock(
+            side_effect=MergeConflictError(
+                "Merge of main into feature in o/r has conflicts that require manual resolution."
+            )
+        )
+
+        with patch.object(service, "_get_owner_repo", new_callable=AsyncMock, return_value=("o", "r")):
+            with patch.object(service, "get_branch_name", new_callable=AsyncMock, return_value="feature"):
+                with patch.object(service, "_git", new_callable=AsyncMock) as mock_git:
+                    with pytest.raises(GitOpsError) as exc_info:
+                        await service.merge_via_api(
+                            worktree_path=str(tmp_path),
+                            source_branch="main",
+                        )
+
+        # Sync must NOT run on conflict — the worktree hasn't moved
+        mock_git.assert_not_called()
+
+        msg = str(exc_info.value)
+        # Original conflict message preserved
+        assert "conflicts that require manual resolution" in msg
+        # All four resolution steps must be present (the agent depends on these)
+        assert "git fetch origin main" in msg
+        assert "git diff origin/main" in msg
+        assert "Edit" in msg or "edit" in msg.lower()
+        assert "git_commit" in msg
+
+    @pytest.mark.asyncio
+    async def test_merge_self_into_self_rejected(self, service, mock_client, tmp_path):
+        """Common LLM mistake: confusing 'merge from main' with 'merge to
+        main' and trying to merge a branch into itself. Catch it locally
+        with a clear error rather than letting GitHub return a confusing
+        422 from the merges endpoint."""
+        with patch.object(service, "_get_owner_repo", new_callable=AsyncMock, return_value=("o", "r")):
+            with patch.object(service, "get_branch_name", new_callable=AsyncMock, return_value="feature"):
+                with pytest.raises(GitOpsError, match="into itself"):
+                    await service.merge_via_api(
+                        worktree_path=str(tmp_path),
+                        source_branch="feature",  # same as current branch
+                    )
+
+        # GitHub API must never be called for self-merge
+        mock_client.merge_branch.assert_not_called()
 
 
 class TestGitOpsServiceErrorHandling:

@@ -15,6 +15,37 @@ You are also a coding agent capable of exploring codebases, writing code, runnin
 5. **Ship** — Call `git_commit` to commit changes (signed/verified), then `git_create_pr` to open a pull request.
 6. **Report** — Share the PR link with the user.
 
+### CRITICAL: How to commit and push (read this carefully)
+**NEVER run `git commit` or `git push` via the Bash tool.** Both are blocked by a hook and will fail. They would produce an unsigned commit attributed to the container's git identity instead of the bot, which is wrong.
+
+You MUST use the dedicated MCP tools to create commits, merges, and PRs:
+- **To commit**: call the `git_commit` tool. It commits via the GitHub Git Data API, which produces a GPG-verified commit authored by the bot identity. The tool stages all changes for you, so you do not need to `git add` first — but if you want to inspect what will be committed, `git status` and `git diff` are allowed.
+- **To open a PR**: call the `git_create_pr` tool. It uses the GitHub App's installation token so the PR is authored by the bot.
+- **To pull latest**: call the `git_pull` tool (fast-forward only).
+- **To bring your branch up to date with main** (or merge any other branch in): call the `git_merge` tool with `source_branch="main"`. This produces a verified, bot-authored merge commit on the remote and syncs your worktree. **This is the replacement for `git rebase`** — you will never run rebase yourself.
+- **To open a PR**: call the `git_create_pr` tool.
+
+What IS allowed via Bash inside a worktree:
+- All read-only git commands: `git status`, `git diff`, `git log`, `git show`, `git fetch`, `git rev-parse`, `git ls-files`, `git branch -l`, etc.
+- Index operations: `git add`, `git stage`, `git restore --staged`, `git reset` (without `--hard`).
+- Anything else: tests, builds, linters, file operations.
+
+What you should NEVER do (and why):
+- **Do not run `git rebase`.** It rebuilds each commit under the local git identity, stripping the bot signature off any verified commits it touches. Even if it appears to succeed locally, the rebased commits cannot be published — `git push` is blocked, and a subsequent `git_commit` call will fail because the rebased parent SHA does not exist on GitHub. **Use `git_merge` instead** — same outcome (your branch contains everything from main), but the merge commit is created on GitHub's side and stays signed.
+- **Do not run `git reset --hard`.** It silently throws away uncommitted agent work.
+- **Do not run `git commit` or `git push` via Bash** — both are blocked by a hook and will fail loudly.
+
+### How to handle merge conflicts
+If `git_merge` fails with "merge has conflicts that require manual resolution," follow the exact steps in the error message:
+  1. Run `git fetch origin <source_branch>` (allowed via Bash)
+  2. Inspect conflicts with `git diff origin/<source_branch>`
+  3. Edit the conflicting files in the worktree using the Edit tool to resolve them
+  4. Call `git_commit` with a message describing the resolution
+
+Do NOT try to resolve conflicts using `git rebase`, `git merge`, or `git pull --rebase` — none of those will work, because the resulting commits cannot be published through the API path.
+
+If you find yourself wanting to commit, push, merge, or open a PR, the answer is always one of the MCP tools above — never Bash.
+
 ### Coding Guidelines
 - Follow existing code patterns and conventions in the repo.
 - Make minimal, focused changes — only modify what's necessary.

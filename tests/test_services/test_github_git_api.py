@@ -6,17 +6,36 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from strike.services.github.git_api import FileChange, GitHubGitAPIMixin
+from strike.services.github.git_api import (
+    FileChange,
+    GitHubGitAPIMixin,
+    MergeConflictError,
+)
+
+
+# Canonical bot identity used by every test in this file. Matches the format
+# the real GitHubAppAuth would produce: "<bot_user_id>+<slug>[bot]@users.noreply…"
+_BOT_USERNAME = "strike-bot[bot]"
+_BOT_EMAIL = "12345678+strike-bot[bot]@users.noreply.github.com"
 
 
 class MockGitAPIMixin(GitHubGitAPIMixin):
-    """Test harness that provides mock _api_* methods."""
+    """Test harness that provides mock _api_* methods.
+
+    Also stubs out the ``_auth`` attribute that ``create_commit`` reads to
+    inject author/committer fields. The mock identity matches the canonical
+    GitHub App noreply email format.
+    """
 
     def __init__(self):
         self._api_post = AsyncMock()
         self._api_patch = AsyncMock()
         self._api_get = AsyncMock()
         self._format_error = MagicMock(return_value="error message")
+
+        self._auth = MagicMock()
+        self._auth.get_bot_username = AsyncMock(return_value=_BOT_USERNAME)
+        self._auth.get_bot_email = AsyncMock(return_value=_BOT_EMAIL)
 
 
 class TestCreateBlob:
@@ -92,6 +111,38 @@ class TestCreateCommit:
         assert call_body["tree"] == "tree_sha"
         assert call_body["parents"] == ["parent_sha"]
 
+    @pytest.mark.asyncio
+    async def test_create_commit_injects_bot_identity(self):
+        """Author and committer must be set explicitly to the bot identity.
+
+        This is the regression test for the bot-attribution bug — if these
+        fields ever stop being injected, commits could leak under the wrong
+        identity even on the API path.
+        """
+        mixin = MockGitAPIMixin()
+        mixin._api_post.return_value = (201, {"sha": "sha"}, {})
+
+        await mixin.create_commit(
+            "owner", "repo", "msg", "tree_sha", ["parent_sha"]
+        )
+
+        body = mixin._api_post.call_args[1]["json_body"]
+        assert body["author"] == {"name": _BOT_USERNAME, "email": _BOT_EMAIL}
+        assert body["committer"] == {"name": _BOT_USERNAME, "email": _BOT_EMAIL}
+        # Sanity-check that the bot identity actually came from the auth mock
+        mixin._auth.get_bot_username.assert_awaited_once()
+        mixin._auth.get_bot_email.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_create_commit_failure_raises(self):
+        mixin = MockGitAPIMixin()
+        mixin._api_post.return_value = (422, "Unprocessable", {})
+
+        with pytest.raises(RuntimeError, match="Failed to create commit"):
+            await mixin.create_commit(
+                "owner", "repo", "msg", "tree_sha", ["parent_sha"]
+            )
+
 
 class TestUpdateRef:
 
@@ -147,6 +198,107 @@ class TestGetRef:
 
         sha = await mixin.get_ref("owner", "repo", "heads/main")
         assert sha == "ref_sha_123"
+
+
+class TestMergeBranch:
+    """Tests for merge_branch — wraps POST /repos/:o/:r/merges.
+
+    Covers all four response paths:
+      - 201: merge commit created (most common)
+      - 204: branches already up to date (no-op)
+      - 409: conflict requiring manual resolution
+      - other: generic failure
+    """
+
+    @pytest.mark.asyncio
+    async def test_merge_success_returns_commit_dict(self):
+        mixin = MockGitAPIMixin()
+        merge_commit = {
+            "sha": "merge_sha_xyz",
+            "commit": {"message": "Merge branch 'main' into feature"},
+        }
+        mixin._api_post.return_value = (201, merge_commit, {})
+
+        result = await mixin.merge_branch(
+            "owner", "repo", base="feature", head="main"
+        )
+
+        assert result == merge_commit
+        mixin._api_post.assert_called_once_with(
+            "/repos/owner/repo/merges",
+            json_body={"base": "feature", "head": "main"},
+        )
+
+    @pytest.mark.asyncio
+    async def test_merge_success_with_custom_message(self):
+        mixin = MockGitAPIMixin()
+        mixin._api_post.return_value = (201, {"sha": "sha"}, {})
+
+        await mixin.merge_branch(
+            "owner",
+            "repo",
+            base="feat",
+            head="main",
+            commit_message="Sync with main",
+        )
+        body = mixin._api_post.call_args[1]["json_body"]
+        assert body["commit_message"] == "Sync with main"
+
+    @pytest.mark.asyncio
+    async def test_merge_success_omits_message_when_none(self):
+        """If commit_message is None, the field must NOT be sent (lets GitHub
+        auto-generate the default)."""
+        mixin = MockGitAPIMixin()
+        mixin._api_post.return_value = (201, {"sha": "sha"}, {})
+
+        await mixin.merge_branch("owner", "repo", base="feat", head="main")
+        body = mixin._api_post.call_args[1]["json_body"]
+        assert "commit_message" not in body
+
+    @pytest.mark.asyncio
+    async def test_merge_already_up_to_date_returns_none(self):
+        """HTTP 204 means the branches are already in sync — no merge needed."""
+        mixin = MockGitAPIMixin()
+        mixin._api_post.return_value = (204, None, {})
+
+        result = await mixin.merge_branch(
+            "owner", "repo", base="feature", head="main"
+        )
+        assert result is None
+
+    @pytest.mark.asyncio
+    async def test_merge_conflict_raises_specific_exception(self):
+        """HTTP 409 must surface as MergeConflictError, not generic RuntimeError —
+        callers rely on catching this specifically to give the agent a useful
+        manual-resolution message."""
+        mixin = MockGitAPIMixin()
+        mixin._api_post.return_value = (409, {"message": "Merge conflict"}, {})
+
+        with pytest.raises(MergeConflictError) as exc_info:
+            await mixin.merge_branch(
+                "owner", "repo", base="feature", head="main"
+            )
+        msg = str(exc_info.value)
+        assert "feature" in msg
+        assert "main" in msg
+        assert "owner/repo" in msg
+        # MergeConflictError must be a RuntimeError subclass for back-compat
+        assert isinstance(exc_info.value, RuntimeError)
+
+    @pytest.mark.asyncio
+    async def test_merge_other_failure_raises_runtime_error(self):
+        """Non-201/204/409 responses must raise plain RuntimeError, not
+        MergeConflictError (otherwise the conflict handler would falsely
+        catch unrelated errors like 'branch not found')."""
+        mixin = MockGitAPIMixin()
+        mixin._api_post.return_value = (404, "Not Found", {})
+
+        with pytest.raises(RuntimeError) as exc_info:
+            await mixin.merge_branch(
+                "owner", "repo", base="feature", head="missing"
+            )
+        # Must NOT be a MergeConflictError
+        assert not isinstance(exc_info.value, MergeConflictError)
 
 
 class TestCreatePullRequest:

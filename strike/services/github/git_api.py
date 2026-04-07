@@ -17,6 +17,16 @@ log = logging.getLogger("strike.github.git_api")
 _MAX_BLOB_SIZE = 100 * 1024 * 1024  # 100 MB
 
 
+class MergeConflictError(RuntimeError):
+    """Raised when GitHub's /merges endpoint returns 409 — the branches
+    have diverged in a way that requires manual conflict resolution.
+
+    The agent should fetch the base branch locally, resolve conflicts in
+    the worktree using Edit/Write, and then commit the resolution via the
+    ``git_commit`` MCP tool.
+    """
+
+
 @dataclass
 class FileChange:
     """Represents a single file change to commit via the API."""
@@ -76,13 +86,31 @@ class GitHubGitAPIMixin:
         tree_sha: str,
         parent_shas: list[str],
     ) -> str:
-        """Create a commit and return its SHA. GitHub auto-signs this."""
+        """Create a commit and return its SHA.
+
+        GitHub automatically GPG-signs commits created via this endpoint when
+        the request is authenticated with a GitHub App installation token —
+        the resulting commit shows a green "Verified" badge in the UI.
+
+        We explicitly pass ``author`` and ``committer`` set to the bot's
+        canonical noreply identity so the commit is unambiguously attributed
+        to ``<slug>[bot]`` on GitHub's contribution graph. Omitting these
+        fields would *also* default to the authenticated identity (the App),
+        but being explicit defends against future refactors that might pass
+        a user-to-server token instead of a server-to-server one.
+        """
+        bot_username = await self._auth.get_bot_username()
+        bot_email = await self._auth.get_bot_email()
+        identity = {"name": bot_username, "email": bot_email}
+
         status, data, headers = await self._api_post(
             f"/repos/{owner}/{repo}/git/commits",
             json_body={
                 "message": message,
                 "tree": tree_sha,
                 "parents": parent_shas,
+                "author": identity,
+                "committer": identity,
             },
         )
         if status not in (200, 201):
@@ -132,6 +160,55 @@ class GitHubGitAPIMixin:
                 f"Failed to get ref {ref} in {owner}/{repo}: {self._format_error(status, data, headers)}"
             )
         return data["object"]["sha"]
+
+    # ── Branch merge ──────────────────────────────────────────────────
+
+    async def merge_branch(
+        self,
+        owner: str,
+        repo: str,
+        base: str,
+        head: str,
+        commit_message: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Merge ``head`` into ``base`` via the GitHub REST API.
+
+        Wraps ``POST /repos/:owner/:repo/merges``. The merge commit is
+        created on GitHub's side and signed with the App's identity, so
+        it's both verified and bot-authored — no local git involved.
+
+        Returns:
+            The merge commit dict on success (HTTP 201).
+            ``None`` if the branches were already up to date (HTTP 204).
+
+        Raises:
+            MergeConflictError: HTTP 409 — the merge has conflicts that
+                require manual resolution. The agent should resolve them
+                in the worktree and commit via ``git_commit``.
+            RuntimeError: any other failure (404 missing branch, 422 etc.)
+        """
+        body: dict[str, Any] = {"base": base, "head": head}
+        if commit_message:
+            body["commit_message"] = commit_message
+
+        status, data, headers = await self._api_post(
+            f"/repos/{owner}/{repo}/merges",
+            json_body=body,
+        )
+
+        if status == 201:
+            return data
+        if status == 204:
+            return None
+        if status == 409:
+            raise MergeConflictError(
+                f"Merge of {head} into {base} in {owner}/{repo} has conflicts "
+                "that require manual resolution."
+            )
+        raise RuntimeError(
+            f"Failed to merge {head} into {base} in {owner}/{repo}: "
+            f"{self._format_error(status, data, headers)}"
+        )
 
     # ── Pull Request creation ─────────────────────────────────────────
 

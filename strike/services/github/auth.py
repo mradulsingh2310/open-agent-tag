@@ -33,6 +33,9 @@ class GitHubAppAuth:
         self._cached_token: str | None = None
         self._token_expires_at: float = 0.0
         self._bot_username: str | None = None
+        self._bot_slug: str | None = None
+        self._bot_user_id: int | None = None
+        self._bot_email: str | None = None
 
     # ── JWT ────────────────────────────────────────────────────────────
 
@@ -109,6 +112,56 @@ class GitHubAppAuth:
                 data = await resp.json()
 
         slug = data["slug"]
+        self._bot_slug = slug
         self._bot_username = f"{slug}[bot]"
         log.info("GitHub App bot username: %s", self._bot_username)
         return self._bot_username
+
+    async def get_bot_email(self) -> str:
+        """Return the canonical noreply email for this App's bot account.
+
+        Format: ``<bot_user_id>+<slug>[bot]@users.noreply.github.com``
+
+        The numeric prefix is the **bot user ID** (a separate number from the
+        App ID), which we discover via ``GET /users/<slug>[bot]``. This is the
+        exact email format GitHub itself uses to attribute commits to App bots
+        (e.g. ``49699333+dependabot[bot]@users.noreply.github.com``).
+
+        Used by the Git Data API ``create_commit`` path so that even if a
+        commit somehow leaked through with a different code path, the email
+        would still resolve to the bot account on GitHub's side.
+
+        Cached after first call. Requires the App's installation token, not
+        the JWT — uses an authenticated REST call via the active session.
+        """
+        if self._bot_email is not None:
+            return self._bot_email
+
+        # Make sure slug is populated
+        if self._bot_slug is None:
+            await self.get_bot_username()
+
+        bot_login = f"{self._bot_slug}[bot]"
+        url = f"https://api.github.com/users/{bot_login}"
+        token = await self.get_token()
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
+
+        async with aiohttp.ClientSession() as session:
+            async with session.get(url, headers=headers) as resp:
+                if resp.status != 200:
+                    body = await resp.text()
+                    raise RuntimeError(
+                        f"Failed to look up bot user {bot_login} (HTTP {resp.status}): {body[:300]}"
+                    )
+                data = await resp.json()
+
+        self._bot_user_id = int(data["id"])
+        self._bot_email = (
+            f"{self._bot_user_id}+{self._bot_slug}[bot]@users.noreply.github.com"
+        )
+        log.info("GitHub App bot email resolved: %s", self._bot_email)
+        return self._bot_email

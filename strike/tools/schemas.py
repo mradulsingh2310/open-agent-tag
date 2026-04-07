@@ -83,7 +83,7 @@ _TOOL_GROUPS: dict[str, set[str]] = {
         "lucid_mcp_call",
         "list_lucid_tools",
     },
-    "worktree": {"create_worktree", "git_commit", "git_create_pr", "git_pull", "git_status"},
+    "worktree": {"create_worktree", "git_commit", "git_create_pr", "git_pull", "git_merge", "git_status"},
     "review": {
         "create_review_worktree",
         "cleanup_review_worktree",
@@ -231,6 +231,12 @@ _TOOL_SCHEMAS: dict[str, dict] = {
     "git_pull": _schema(
         ("worktree_path", "string", "Absolute path to the git worktree directory."),
     ),
+    "git_merge": _schema(
+        ("worktree_path", "string", "Absolute path to the git worktree directory."),
+        ("source_branch", "string", "The branch to merge INTO the current branch (e.g., 'main')."),
+        ("commit_message", "string", "Optional merge commit message. GitHub auto-generates one if omitted."),
+        required=["worktree_path", "source_branch"],
+    ),
     "git_status": _schema(
         ("worktree_path", "string", "Absolute path to the git worktree directory."),
     ),
@@ -299,6 +305,7 @@ _TOOL_DESCRIPTIONS: dict[str, str] = {
     "git_commit": "Commit all changes via the GitHub API (commits are GPG-signed/verified).",
     "git_create_pr": "Create a pull request via the GitHub API.",
     "git_pull": "Fetch and merge latest changes from the remote branch.",
+    "git_merge": "Merge another branch (e.g. main) into the current branch via the GitHub API. Produces a verified, bot-authored merge commit. Use this instead of `git rebase` to bring a branch up to date.",
     "git_status": "Show the working tree status (modified, added, deleted files).",
     "create_review_worktree": "Create a local worktree checked out to a PR's branch for deep code review.",
     "cleanup_review_worktree": "Remove a review worktree after the review is complete.",

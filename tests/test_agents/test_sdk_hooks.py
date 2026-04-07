@@ -14,6 +14,7 @@ from strike.agents.sdk_hooks import (
     _BLOCKED_BASH_PREFIXES,
     _BLOCKED_BASH_EXACT_COMMANDS,
     _BLOCKED_RUNTIME_EXEC_PATTERNS,
+    _BLOCKED_GIT_WRITE_PATTERNS,
     _LSP_GATED_TOOLS,
     _LSP_QUALIFYING_OPS,
     _TOOL_STATUS_MAP,
@@ -22,6 +23,7 @@ from strike.agents.sdk_hooks import (
     build_slack_status_hook,
     build_aws_safety_hook,
     build_runtime_exec_guard,
+    build_git_write_guard,
     build_lsp_enforcement_hook,
     build_team_auth_guard,
     build_stream_task_complete_hook,
@@ -855,6 +857,443 @@ class TestBuildRuntimeExecGuard:
             MagicMock(),
         )
         assert result == {}
+
+
+class TestBuildGitWriteGuard:
+    """Tests for build_git_write_guard hook.
+
+    The git write guard is the runtime enforcement layer for the bot
+    identity model — it blocks ``git commit`` and ``git push`` from
+    the Bash tool so the agent is forced to use the ``git_commit`` and
+    ``git_create_pr`` MCP tools (which go through the GitHub Git Data
+    API and produce signed, bot-authored commits).
+
+    Tests are organized into three groups:
+      1. Commands that MUST be blocked (commit + push family)
+      2. Commands that MUST be allowed (status, diff, fetch, add, etc.)
+      3. False-positive guards (substring matches, non-Bash tools)
+    """
+
+    # ── Should be BLOCKED ──────────────────────────────────────────
+
+    @pytest.mark.asyncio
+    async def test_blocks_git_commit_with_message(self):
+        hook = build_git_write_guard()
+        result = await hook(
+            {"tool_name": "Bash", "tool_input": {"command": "git commit -m 'fix bug'"}},
+            "tool_id",
+            MagicMock(),
+        )
+        assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
+        # Error message must point the agent at the right alternative
+        reason = result["hookSpecificOutput"]["permissionDecisionReason"]
+        assert "git_commit" in reason
+
+    @pytest.mark.asyncio
+    async def test_blocks_bare_git_commit(self):
+        hook = build_git_write_guard()
+        result = await hook(
+            {"tool_name": "Bash", "tool_input": {"command": "git commit"}},
+            "tool_id",
+            MagicMock(),
+        )
+        assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+    @pytest.mark.asyncio
+    async def test_blocks_git_commit_amend(self):
+        """`git commit --amend` is still a commit — must be blocked."""
+        hook = build_git_write_guard()
+        result = await hook(
+            {"tool_name": "Bash", "tool_input": {"command": "git commit --amend --no-edit"}},
+            "tool_id",
+            MagicMock(),
+        )
+        assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+    @pytest.mark.asyncio
+    async def test_blocks_git_commit_tree(self):
+        """`git commit-tree` is the low-level plumbing equivalent of commit
+        and is the way someone who knows git internals would try to bypass
+        a naive `git commit` block. The word-boundary regex must catch it
+        because `-` is a non-word character (so `\\bcommit\\b` matches
+        `commit-tree`)."""
+        hook = build_git_write_guard()
+        result = await hook(
+            {
+                "tool_name": "Bash",
+                "tool_input": {"command": "git commit-tree abc123 -m 'msg' -p def456"},
+            },
+            "tool_id",
+            MagicMock(),
+        )
+        assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+    @pytest.mark.asyncio
+    async def test_blocks_git_push(self):
+        hook = build_git_write_guard()
+        result = await hook(
+            {"tool_name": "Bash", "tool_input": {"command": "git push"}},
+            "tool_id",
+            MagicMock(),
+        )
+        assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+    @pytest.mark.asyncio
+    async def test_blocks_git_push_with_remote(self):
+        hook = build_git_write_guard()
+        result = await hook(
+            {"tool_name": "Bash", "tool_input": {"command": "git push origin main"}},
+            "tool_id",
+            MagicMock(),
+        )
+        assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+    @pytest.mark.asyncio
+    async def test_blocks_git_push_force_long(self):
+        """`--force` would silently overwrite verified bot commits with
+        unverified local ones. This is the most dangerous form of push."""
+        hook = build_git_write_guard()
+        result = await hook(
+            {
+                "tool_name": "Bash",
+                "tool_input": {"command": "git push --force origin feature"},
+            },
+            "tool_id",
+            MagicMock(),
+        )
+        assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+    @pytest.mark.asyncio
+    async def test_blocks_git_push_force_short(self):
+        """`-f` is the short form of --force; same risk."""
+        hook = build_git_write_guard()
+        result = await hook(
+            {"tool_name": "Bash", "tool_input": {"command": "git push -f origin feat"}},
+            "tool_id",
+            MagicMock(),
+        )
+        assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+    @pytest.mark.asyncio
+    async def test_blocks_chained_commit_with_cd(self):
+        """Chained command: `cd /tmp && git commit ...`. The regex matches
+        anywhere in the command string, not just the start."""
+        hook = build_git_write_guard()
+        result = await hook(
+            {
+                "tool_name": "Bash",
+                "tool_input": {"command": "cd /work && git commit -m 'msg'"},
+            },
+            "tool_id",
+            MagicMock(),
+        )
+        assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+    @pytest.mark.asyncio
+    async def test_blocks_add_then_commit_chain(self):
+        """`git add . && git commit -m ...` is the most natural pattern an
+        agent would try. Even though `git add` is allowed, the chained
+        commit must still be blocked."""
+        hook = build_git_write_guard()
+        result = await hook(
+            {
+                "tool_name": "Bash",
+                "tool_input": {"command": "git add . && git commit -m 'fix'"},
+            },
+            "tool_id",
+            MagicMock(),
+        )
+        assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+    @pytest.mark.asyncio
+    async def test_blocks_commit_then_push_chain(self):
+        """`git commit && git push` — the entire pipeline must be blocked
+        even though it would have been blocked at the commit step alone."""
+        hook = build_git_write_guard()
+        result = await hook(
+            {
+                "tool_name": "Bash",
+                "tool_input": {"command": "git commit -m 'x' && git push"},
+            },
+            "tool_id",
+            MagicMock(),
+        )
+        assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+    @pytest.mark.asyncio
+    async def test_blocks_case_insensitive(self):
+        """Some shells/tools normalize case. The regex uses re.I."""
+        hook = build_git_write_guard()
+        result = await hook(
+            {"tool_name": "Bash", "tool_input": {"command": "GIT COMMIT -m 'x'"}},
+            "tool_id",
+            MagicMock(),
+        )
+        assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+    # ── Should be ALLOWED ──────────────────────────────────────────
+
+    @pytest.mark.asyncio
+    async def test_allows_git_status(self):
+        hook = build_git_write_guard()
+        result = await hook(
+            {"tool_name": "Bash", "tool_input": {"command": "git status"}},
+            "tool_id",
+            MagicMock(),
+        )
+        assert result == {}
+
+    @pytest.mark.asyncio
+    async def test_allows_git_status_porcelain(self):
+        hook = build_git_write_guard()
+        result = await hook(
+            {"tool_name": "Bash", "tool_input": {"command": "git status --porcelain"}},
+            "tool_id",
+            MagicMock(),
+        )
+        assert result == {}
+
+    @pytest.mark.asyncio
+    async def test_allows_git_diff(self):
+        hook = build_git_write_guard()
+        result = await hook(
+            {"tool_name": "Bash", "tool_input": {"command": "git diff HEAD~1"}},
+            "tool_id",
+            MagicMock(),
+        )
+        assert result == {}
+
+    @pytest.mark.asyncio
+    async def test_allows_git_log(self):
+        hook = build_git_write_guard()
+        result = await hook(
+            {"tool_name": "Bash", "tool_input": {"command": "git log --oneline -10"}},
+            "tool_id",
+            MagicMock(),
+        )
+        assert result == {}
+
+    @pytest.mark.asyncio
+    async def test_allows_git_show(self):
+        hook = build_git_write_guard()
+        result = await hook(
+            {"tool_name": "Bash", "tool_input": {"command": "git show HEAD"}},
+            "tool_id",
+            MagicMock(),
+        )
+        assert result == {}
+
+    @pytest.mark.asyncio
+    async def test_allows_git_fetch(self):
+        """`git fetch` MUST be allowed — it's used by both git_ops.py:191
+        (post-commit sync) and the manual conflict resolution flow that
+        the merge_via_api error message instructs the agent to follow."""
+        hook = build_git_write_guard()
+        result = await hook(
+            {"tool_name": "Bash", "tool_input": {"command": "git fetch origin main"}},
+            "tool_id",
+            MagicMock(),
+        )
+        assert result == {}
+
+    @pytest.mark.asyncio
+    async def test_allows_git_rev_parse(self):
+        hook = build_git_write_guard()
+        result = await hook(
+            {"tool_name": "Bash", "tool_input": {"command": "git rev-parse HEAD"}},
+            "tool_id",
+            MagicMock(),
+        )
+        assert result == {}
+
+    @pytest.mark.asyncio
+    async def test_allows_git_ls_files(self):
+        hook = build_git_write_guard()
+        result = await hook(
+            {"tool_name": "Bash", "tool_input": {"command": "git ls-files -s"}},
+            "tool_id",
+            MagicMock(),
+        )
+        assert result == {}
+
+    @pytest.mark.asyncio
+    async def test_allows_git_add(self):
+        """The current policy explicitly allows `git add` and `git stage`
+        — they only stage the index, never create a commit object. The
+        commit step alone is the chokepoint."""
+        hook = build_git_write_guard()
+        result = await hook(
+            {"tool_name": "Bash", "tool_input": {"command": "git add file.py"}},
+            "tool_id",
+            MagicMock(),
+        )
+        assert result == {}
+
+    @pytest.mark.asyncio
+    async def test_allows_git_add_all(self):
+        hook = build_git_write_guard()
+        result = await hook(
+            {"tool_name": "Bash", "tool_input": {"command": "git add -A"}},
+            "tool_id",
+            MagicMock(),
+        )
+        assert result == {}
+
+    @pytest.mark.asyncio
+    async def test_allows_git_stage(self):
+        """`git stage` is an alias for `git add` and must be allowed too."""
+        hook = build_git_write_guard()
+        result = await hook(
+            {"tool_name": "Bash", "tool_input": {"command": "git stage src/"}},
+            "tool_id",
+            MagicMock(),
+        )
+        assert result == {}
+
+    @pytest.mark.asyncio
+    async def test_allows_git_restore_staged(self):
+        hook = build_git_write_guard()
+        result = await hook(
+            {"tool_name": "Bash", "tool_input": {"command": "git restore --staged file.py"}},
+            "tool_id",
+            MagicMock(),
+        )
+        assert result == {}
+
+    @pytest.mark.asyncio
+    async def test_allows_git_reset_soft(self):
+        """Plain `git reset` (without --hard) is allowed — it un-stages
+        but doesn't destroy work."""
+        hook = build_git_write_guard()
+        result = await hook(
+            {"tool_name": "Bash", "tool_input": {"command": "git reset HEAD~1"}},
+            "tool_id",
+            MagicMock(),
+        )
+        assert result == {}
+
+    @pytest.mark.asyncio
+    async def test_allows_git_checkout(self):
+        """Plain checkout for navigation; harmless."""
+        hook = build_git_write_guard()
+        result = await hook(
+            {"tool_name": "Bash", "tool_input": {"command": "git checkout other-branch"}},
+            "tool_id",
+            MagicMock(),
+        )
+        assert result == {}
+
+    @pytest.mark.asyncio
+    async def test_allows_git_branch_list(self):
+        hook = build_git_write_guard()
+        result = await hook(
+            {"tool_name": "Bash", "tool_input": {"command": "git branch -l"}},
+            "tool_id",
+            MagicMock(),
+        )
+        assert result == {}
+
+    @pytest.mark.asyncio
+    async def test_allows_git_rebase(self):
+        """Rebase is intentionally NOT in the block list — the prompt
+        discourages it but it's structurally neutralized by the rest of
+        the architecture (rebased commits can't reach the remote). See
+        the long discussion in coding_agent.txt."""
+        hook = build_git_write_guard()
+        result = await hook(
+            {"tool_name": "Bash", "tool_input": {"command": "git rebase main"}},
+            "tool_id",
+            MagicMock(),
+        )
+        assert result == {}
+
+    # ── False-positive guards ─────────────────────────────────────
+
+    @pytest.mark.asyncio
+    async def test_does_not_match_substring_in_other_word(self):
+        """The regex uses word boundaries — `committed` should NOT match
+        `commit`, and `pushed` should NOT match `push`. Both are not
+        real subcommands but a buggy regex could trip on them."""
+        hook = build_git_write_guard()
+        result = await hook(
+            {"tool_name": "Bash", "tool_input": {"command": "echo 'just committed a file'"}},
+            "tool_id",
+            MagicMock(),
+        )
+        assert result == {}
+
+    @pytest.mark.asyncio
+    async def test_does_not_match_unrelated_commands(self):
+        """Commands that happen to contain 'git' as a substring of an
+        unrelated word must not be blocked."""
+        hook = build_git_write_guard()
+        for cmd in (
+            "mkdir my-git-repo",
+            "echo 'this commit message has the word commit'",
+            "ls /usr/share/git-core",  # `git-core` is a substring containing "git "?
+        ):
+            result = await hook(
+                {"tool_name": "Bash", "tool_input": {"command": cmd}},
+                "tool_id",
+                MagicMock(),
+            )
+            assert result == {}, f"Command was unexpectedly blocked: {cmd!r}"
+
+    @pytest.mark.asyncio
+    async def test_ignores_non_bash_tools(self):
+        """Edit, Write, Read tools must pass through untouched even if
+        their input contains the literal string 'git commit'."""
+        hook = build_git_write_guard()
+        for tool_name in ("Write", "Edit", "Read", "mcp__strike__call_tool"):
+            result = await hook(
+                {
+                    "tool_name": tool_name,
+                    "tool_input": {"file_path": "/tmp/git commit notes.txt"},
+                },
+                "tool_id",
+                MagicMock(),
+            )
+            assert result == {}, f"Hook fired on non-Bash tool: {tool_name}"
+
+    @pytest.mark.asyncio
+    async def test_ignores_empty_command(self):
+        hook = build_git_write_guard()
+        result = await hook(
+            {"tool_name": "Bash", "tool_input": {"command": ""}},
+            "tool_id",
+            MagicMock(),
+        )
+        assert result == {}
+
+    @pytest.mark.asyncio
+    async def test_handles_missing_tool_input(self):
+        """Defensive: a malformed hook payload missing tool_input must
+        not crash the hook (which would crash the entire agent loop)."""
+        hook = build_git_write_guard()
+        result = await hook(
+            {"tool_name": "Bash"},  # no tool_input
+            "tool_id",
+            MagicMock(),
+        )
+        assert result == {}
+
+    # ── Pattern table sanity ──────────────────────────────────────
+
+    def test_blocked_patterns_table_has_commit_and_push(self):
+        """Defends against someone accidentally emptying the pattern
+        list during a refactor. The table is the source of truth and
+        must contain at least these two entries."""
+        labels = {label for _, label in _BLOCKED_GIT_WRITE_PATTERNS}
+        assert "git commit" in labels
+        assert "git push" in labels
+
+    def test_blocked_patterns_table_uses_word_boundaries(self):
+        """Every pattern in the table must use word boundaries on both
+        sides — otherwise we risk false positives like `git committed`."""
+        for pattern, _ in _BLOCKED_GIT_WRITE_PATTERNS:
+            src = pattern.pattern
+            assert src.startswith("\\bgit"), f"Pattern missing leading \\b: {src}"
+            assert src.endswith("\\b"), f"Pattern missing trailing \\b: {src}"
 
 
 class TestBlockedBashPatterns:
