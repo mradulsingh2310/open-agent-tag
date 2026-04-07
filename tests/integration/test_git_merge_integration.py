@@ -125,7 +125,8 @@ async def repo_with_remote(tmp_path: Path):
 
     # Now make a *fresh* clone that the test will treat as the agent's worktree.
     # Using a fresh clone (not the seed) ensures fetch/reset behave realistically.
-    await _git("clone", str(remote), str(work))
+    # clone is a repo-less operation, cwd is arbitrary but must exist.
+    await _git("clone", str(remote), str(work), cwd=str(tmp_path))
     await _git("checkout", "feature", cwd=str(work))
 
     yield {
@@ -142,6 +143,28 @@ async def repo_with_remote(tmp_path: Path):
 
 class TestMergeViaApiWithRealGit:
     """End-to-end tests of merge_via_api against a real git repository."""
+
+    @staticmethod
+    def _build_service(mock_merge_branch) -> GitOpsService:
+        """Build a GitOpsService with a mocked GitHub client AND a stubbed
+        ``_get_owner_repo``.
+
+        Why the stub? The fixture's ``origin`` remote is a local filesystem
+        path (``/tmp/.../remote.git``) so that real ``git fetch`` and
+        ``git reset --hard`` subprocess calls work. But ``_get_owner_repo``
+        calls ``parse_github_url`` on that remote URL, which only accepts
+        real github.com URLs and would raise ``ValueError``.
+
+        Stubbing the single method lets us keep the *real* git subprocess
+        calls (which is the whole point of the integration test) while
+        bypassing the URL-parsing concern (which is covered separately by
+        ``test_owner_repo_extracted_from_real_remote_url``).
+        """
+        mock_client = AsyncMock()
+        mock_client.merge_branch = mock_merge_branch
+        service = GitOpsService(github_client=mock_client)
+        service._get_owner_repo = AsyncMock(return_value=("test-org", "test-repo"))
+        return service
 
     @pytest.mark.asyncio
     async def test_successful_merge_updates_worktree(self, repo_with_remote):
@@ -173,7 +196,7 @@ class TestMergeViaApiWithRealGit:
         # Perform the server-side merge by using a temporary clone of the bare
         # remote (you cannot directly run merge in a bare repo).
         admin_clone = Path(ctx["remote"]).parent / "admin_clone"
-        await _git("clone", ctx["remote"], str(admin_clone))
+        await _git("clone", ctx["remote"], str(admin_clone), cwd=str(Path(ctx["remote"]).parent))
         await _git("checkout", "feature", cwd=str(admin_clone))
         await _git("merge", "origin/main", "--no-ff", "-m", "Merge main into feature", cwd=str(admin_clone))
         merge_sha = await _git("rev-parse", "HEAD", cwd=str(admin_clone))
@@ -181,11 +204,10 @@ class TestMergeViaApiWithRealGit:
 
         # Now wire up the GitOpsService with a mocked GitHub client whose
         # merge_branch returns the SHA we just produced on the remote.
-        mock_client = AsyncMock()
-        mock_client.merge_branch = AsyncMock(
-            return_value={"sha": merge_sha, "commit": {"message": "Merge"}}
+        service = self._build_service(
+            AsyncMock(return_value={"sha": merge_sha, "commit": {"message": "Merge"}})
         )
-        service = GitOpsService(github_client=mock_client)
+        mock_client = service._github  # grab the mocked client for assertions below
 
         # Sanity: before merge, the worktree does NOT have main_change.txt
         assert not (Path(ctx["work"]) / "main_change.txt").exists()
@@ -229,9 +251,7 @@ class TestMergeViaApiWithRealGit:
         before_files = sorted(os.listdir(ctx["work"]))
 
         # Mock GitHub client returns None (HTTP 204 = already up to date)
-        mock_client = AsyncMock()
-        mock_client.merge_branch = AsyncMock(return_value=None)
-        service = GitOpsService(github_client=mock_client)
+        service = self._build_service(AsyncMock(return_value=None))
 
         result = await service.merge_via_api(
             worktree_path=ctx["work"],
@@ -255,14 +275,14 @@ class TestMergeViaApiWithRealGit:
 
         before_head = await _git("rev-parse", "HEAD", cwd=ctx["work"])
 
-        mock_client = AsyncMock()
-        mock_client.merge_branch = AsyncMock(
-            side_effect=MergeConflictError(
-                "Merge of main into feature in test/repo has conflicts that "
-                "require manual resolution."
+        service = self._build_service(
+            AsyncMock(
+                side_effect=MergeConflictError(
+                    "Merge of main into feature in test/repo has conflicts "
+                    "that require manual resolution."
+                )
             )
         )
-        service = GitOpsService(github_client=mock_client)
 
         with pytest.raises(GitOpsError) as exc_info:
             await service.merge_via_api(
@@ -290,9 +310,7 @@ class TestMergeViaApiWithRealGit:
         caught locally with a clear error and the API must NOT be called."""
         ctx = repo_with_remote
 
-        mock_client = AsyncMock()
-        mock_client.merge_branch = AsyncMock()
-        service = GitOpsService(github_client=mock_client)
+        service = self._build_service(AsyncMock())
 
         with pytest.raises(GitOpsError, match="into itself"):
             await service.merge_via_api(
@@ -300,7 +318,7 @@ class TestMergeViaApiWithRealGit:
                 source_branch="feature",  # current branch == source
             )
 
-        mock_client.merge_branch.assert_not_called()
+        service._github.merge_branch.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_owner_repo_extracted_from_real_remote_url(self, repo_with_remote):
