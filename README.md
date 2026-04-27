@@ -71,7 +71,6 @@ Required variables (see `.env.example` for the full list):
 
 Optional:
 
-- `GITHUB_TOKEN` — Private repos, PR tools
 - `SLACK_USER_TOKEN` — Slack search, thread reading, context tools
 - `NVIDIA_NIM_API_KEY` — Embedded proxy for non-Anthropic models
 - `JAM_API_KEY` — Jam.dev bug automation
