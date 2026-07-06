@@ -1,15 +1,15 @@
-"""Tests for strike.slack_handler DM support."""
+"""Tests for open_agent_tag.slack_handler DM support."""
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, patch, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from strike.agents.sdk_hooks import format_tool_status as _format_tool_status
-from strike.handlers.slack_helpers import _should_handle_dm
-from strike.handlers.slack_events import _handle_query
-from strike.handlers.slack_context import SlackAppContext
+from open_agent_tag.agents.sdk_hooks import format_tool_status as _format_tool_status
+from open_agent_tag.handlers.slack_context import SlackAppContext
+from open_agent_tag.handlers.slack_events import _handle_query
+from open_agent_tag.handlers.slack_helpers import _should_handle_dm
 
 BOT_ID = "U1234BOT"
 
@@ -95,7 +95,7 @@ class TestFormatToolStatus:
         """call_tool should be unwrapped to show the inner tool name."""
         assert (
             _format_tool_status(
-                "mcp__strike__call_tool",
+                "mcp__open_agent_tag__call_tool",
                 {"tool_name": "search_code", "arguments": {"pattern": "auth", "repo": "backend"}},
             )
             == "Searching for 'auth' in backend..."
@@ -147,7 +147,7 @@ class TestHandleQuery:
         assert "Ask me a question" in say.call_args.kwargs["text"]
         client.chat_postMessage.assert_not_awaited()
 
-    @patch("strike.handlers.slack_events._run_session_loop", new_callable=AsyncMock)
+    @patch("open_agent_tag.handlers.slack_events._run_session_loop", new_callable=AsyncMock)
     async def test_normal_query(self, mock_run_loop):
         say, client = _make_mocks()
         mock_sdk = MagicMock()
@@ -169,7 +169,7 @@ class TestHandleQuery:
         await asyncio.sleep(0)
         mock_run_loop.assert_called_once()
 
-    @patch("strike.handlers.slack_events._run_session_loop", new_callable=AsyncMock)
+    @patch("open_agent_tag.handlers.slack_events._run_session_loop", new_callable=AsyncMock)
     async def test_thread_followup_builds_context(self, mock_run_loop):
         say, client = _make_mocks()
         client.conversations_replies.return_value = {
@@ -201,7 +201,7 @@ class TestHandleQuery:
         call_kwargs = mock_run_loop.call_args.kwargs
         assert call_kwargs["thread_ts"] == "1.0"
 
-    @patch("strike.handlers.slack_events.run_agent_session", new_callable=AsyncMock)
+    @patch("open_agent_tag.handlers.slack_events.run_agent_session", new_callable=AsyncMock)
     async def test_agent_exception_shows_error(self, mock_run_agent):
         mock_run_agent.side_effect = RuntimeError("boom")
         say, client = _make_mocks()

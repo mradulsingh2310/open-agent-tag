@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from strike.agents.sdk_hooks import format_tool_status
-from strike.handlers.stream_manager import current_subagent
+from open_agent_tag.agents.sdk_hooks import format_tool_status
+from open_agent_tag.handlers.stream_manager import current_subagent
 
 
 class TestSubagentDetection:
@@ -39,9 +39,9 @@ class TestSubagentMap:
         parent_id = "toolu_abc123"
         prefix = subagent_map.get(parent_id, "")
         title = format_tool_status(
-            "mcp__strike__search_code", {"pattern": "auth", "repo": "zeus"}, prefix=prefix
+            "mcp__open_agent_tag__search_code", {"pattern": "auth", "repo": "backend"}, prefix=prefix
         )
-        assert title == "bug-detective: Searching for 'auth' in zeus..."
+        assert title == "bug-detective: Searching for 'auth' in backend..."
 
     def test_no_prefix_without_parent_tool_use_id(self):
         """Parent-level messages have no parent_tool_use_id."""
@@ -49,9 +49,9 @@ class TestSubagentMap:
         parent_id = None
         prefix = subagent_map.get(parent_id, "") if parent_id else ""
         title = format_tool_status(
-            "mcp__strike__search_code", {"pattern": "auth", "repo": "zeus"}, prefix=prefix
+            "mcp__open_agent_tag__search_code", {"pattern": "auth", "repo": "backend"}, prefix=prefix
         )
-        assert title == "Searching for 'auth' in zeus..."
+        assert title == "Searching for 'auth' in backend..."
 
 
 class TestCurrentSubagentContextVar:

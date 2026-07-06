@@ -11,9 +11,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from strike.handlers.slack_helpers import _fetch_thread_context_for_reply
-from strike.handlers.slack_events import _handle_query, _handle_edit
-from strike.handlers.slack_context import SlackAppContext
+from open_agent_tag.handlers.slack_context import SlackAppContext
+from open_agent_tag.handlers.slack_events import _handle_edit, _handle_query
+from open_agent_tag.handlers.slack_helpers import _fetch_thread_context_for_reply
 
 BOT_ID = "U1234BOT"
 
@@ -229,7 +229,7 @@ class TestHandleQueryWithThreadContext:
         return say, client, ctx
 
     @pytest.mark.asyncio
-    @patch("strike.handlers.slack_events._run_session_loop", new_callable=AsyncMock)
+    @patch("open_agent_tag.handlers.slack_events._run_session_loop", new_callable=AsyncMock)
     async def test_parent_message_no_context_fetched(self, mock_run_loop, mock_deps):
         """When ts == thread_ts (parent message), don't fetch context."""
         say, client, ctx = mock_deps
@@ -254,7 +254,7 @@ class TestHandleQueryWithThreadContext:
         assert "**Thread Context:**" not in call_kwargs["initial_query"]
 
     @pytest.mark.asyncio
-    @patch("strike.handlers.slack_events._run_session_loop", new_callable=AsyncMock)
+    @patch("open_agent_tag.handlers.slack_events._run_session_loop", new_callable=AsyncMock)
     async def test_reply_fetches_and_includes_context(self, mock_run_loop, mock_deps):
         """When ts != thread_ts (reply), fetch context and prepend to query."""
         say, client, ctx = mock_deps
@@ -289,7 +289,7 @@ class TestHandleQueryWithThreadContext:
         assert "**Your task:** fix this" in call_kwargs["initial_query"]
 
     @pytest.mark.asyncio
-    @patch("strike.handlers.slack_events._run_session_loop", new_callable=AsyncMock)
+    @patch("open_agent_tag.handlers.slack_events._run_session_loop", new_callable=AsyncMock)
     async def test_reply_with_jam_url_gets_combined_context(self, mock_run_loop, mock_deps):
         """Thread context + Jam URL auto-upgrade should both work together."""
         say, client, ctx = mock_deps
@@ -322,7 +322,7 @@ class TestHandleQueryWithThreadContext:
         assert "[BUG-FIX AUTOMATION]" in call_kwargs["initial_query"]
 
     @pytest.mark.asyncio
-    @patch("strike.handlers.slack_events._run_session_loop", new_callable=AsyncMock)
+    @patch("open_agent_tag.handlers.slack_events._run_session_loop", new_callable=AsyncMock)
     async def test_context_fetch_failure_graceful(self, mock_run_loop, mock_deps):
         """If context fetch fails, query should proceed without context."""
         say, client, ctx = mock_deps
@@ -372,7 +372,7 @@ class TestHandleEditWithThreadContext:
         return client, ctx
 
     @pytest.mark.asyncio
-    @patch("strike.handlers.slack_events.get_session_manager")
+    @patch("open_agent_tag.handlers.slack_events.get_session_manager")
     async def test_edit_in_thread_fetches_context(self, mock_session_mgr, mock_deps):
         """When editing a message in a thread, fetch context."""
         client, ctx = mock_deps
@@ -385,7 +385,7 @@ class TestHandleEditWithThreadContext:
         client.conversations_replies.return_value = {
             "messages": [
                 {"ts": "1.0", "text": "Original issue", "user": "U1"},
-                {"ts": "2.0", "text": "Updated: @Strike help", "user": "U1"},
+                {"ts": "2.0", "text": "Updated: @Open Agent Tag help", "user": "U1"},
             ]
         }
 
@@ -414,7 +414,7 @@ class TestHandleEditWithThreadContext:
         client.conversations_replies.assert_called_once()
 
     @pytest.mark.asyncio
-    @patch("strike.handlers.slack_events.get_session_manager")
+    @patch("open_agent_tag.handlers.slack_events.get_session_manager")
     async def test_edit_parent_message_no_context(self, mock_session_mgr, mock_deps):
         """When editing parent message (ts == thread_ts), don't fetch context."""
         client, ctx = mock_deps

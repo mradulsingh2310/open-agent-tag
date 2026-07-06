@@ -1,4 +1,4 @@
-"""Tests for strike/services/team_auth.py - Team authorization service."""
+"""Tests for open-agent-tag/services/team_auth.py - Team authorization service."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from strike.services.team_auth import TeamAuth, CODING_TOOLS_BLOCKED_FOR_NON_ENGINEERS
+from open_agent_tag.services.team_auth import CODING_TOOLS_BLOCKED_FOR_NON_ENGINEERS, TeamAuth
 
 
 class TestCodingToolsBlockedForNonEngineers:

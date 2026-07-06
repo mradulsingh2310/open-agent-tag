@@ -1,4 +1,4 @@
-"""Tests for strike/services/github/reviews.py — GitHubReviewsMixin."""
+"""Tests for open-agent-tag/services/github/reviews.py — GitHubReviewsMixin."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ class FakeReviewsClient:
     """Minimal stub combining base methods + GitHubReviewsMixin for testing."""
 
     def __init__(self):
-        self._repo_map = {"zeus": ("acme-org", "zeus")}
+        self._repo_map = {"backend": ("acme-org", "backend")}
         self._api_get = AsyncMock()
         self._api_post = AsyncMock()
 
@@ -26,7 +26,7 @@ class FakeReviewsClient:
 
 
 # Dynamically mix in the real mixin
-from strike.services.github.reviews import GitHubReviewsMixin
+from open_agent_tag.services.github.reviews import GitHubReviewsMixin  # noqa: E402
 
 # Attach mixin methods to FakeReviewsClient
 for name in dir(GitHubReviewsMixin):
@@ -47,11 +47,11 @@ class TestPostReview:
     async def test_post_review_success(self, client):
         client._api_post.return_value = (
             200,
-            {"html_url": "https://github.com/acme-org/zeus/pull/42#pullrequestreview-123"},
+            {"html_url": "https://github.com/acme-org/backend/pull/42#pullrequestreview-123"},
             {},
         )
         result = await client.post_review(
-            repo="zeus",
+            repo="backend",
             pr_number=42,
             body="## Summary\nLooks good.",
             event="COMMENT",
@@ -65,7 +65,7 @@ class TestPostReview:
 
         # Verify API call
         call_args = client._api_post.call_args
-        assert call_args[0][0] == "/repos/acme-org/zeus/pulls/42/reviews"
+        assert call_args[0][0] == "/repos/acme-org/backend/pulls/42/reviews"
         payload = call_args[1]["json_body"]
         assert payload["event"] == "COMMENT"
         assert len(payload["comments"]) == 2
@@ -76,7 +76,7 @@ class TestPostReview:
     async def test_post_review_with_multi_line_comment(self, client):
         client._api_post.return_value = (201, {"html_url": "https://example.com"}, {})
         await client.post_review(
-            repo="zeus",
+            repo="backend",
             pr_number=1,
             body="Review",
             event="COMMENT",
@@ -93,7 +93,7 @@ class TestPostReview:
     async def test_post_review_api_error(self, client):
         client._api_post.return_value = (422, "Validation failed", {})
         result = await client.post_review(
-            repo="zeus", pr_number=42, body="x", event="COMMENT", comments=[]
+            repo="backend", pr_number=42, body="x", event="COMMENT", comments=[]
         )
         assert "Error 422" in result
 
@@ -136,7 +136,7 @@ class TestGetReviewComments:
             ],
             {},
         )
-        result = await client.get_review_comments(repo="zeus", pr_number=42)
+        result = await client.get_review_comments(repo="backend", pr_number=42)
         assert "Comment #100" in result
         assert "alice" in result
         assert "src/main.py:42" in result
@@ -146,13 +146,13 @@ class TestGetReviewComments:
     @pytest.mark.asyncio
     async def test_get_review_comments_empty(self, client):
         client._api_get.return_value = (200, [], {})
-        result = await client.get_review_comments(repo="zeus", pr_number=42)
+        result = await client.get_review_comments(repo="backend", pr_number=42)
         assert "No review comments" in result
 
     @pytest.mark.asyncio
     async def test_get_review_comments_api_error(self, client):
         client._api_get.return_value = (404, "Not found", {})
-        result = await client.get_review_comments(repo="zeus", pr_number=999)
+        result = await client.get_review_comments(repo="backend", pr_number=999)
         assert "Error 404" in result
 
 
@@ -167,7 +167,7 @@ class TestReplyToReviewComment:
     async def test_reply_success(self, client):
         client._api_post.return_value = (201, {"id": 200}, {})
         result = await client.reply_to_review_comment(
-            repo="zeus", pr_number=42, comment_id=100, body="Good point, will fix."
+            repo="backend", pr_number=42, comment_id=100, body="Good point, will fix."
         )
         assert "Reply posted" in result
         assert "#100" in result
@@ -180,6 +180,6 @@ class TestReplyToReviewComment:
     async def test_reply_api_error(self, client):
         client._api_post.return_value = (403, "Forbidden", {})
         result = await client.reply_to_review_comment(
-            repo="zeus", pr_number=42, comment_id=100, body="test"
+            repo="backend", pr_number=42, comment_id=100, body="test"
         )
         assert "Error 403" in result

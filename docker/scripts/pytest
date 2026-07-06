@@ -2,5 +2,5 @@
 set -e
 source /usr/local/bin/builder-common.sh
 
-ensure_container "iris-builder" "iris-builder" "poetry-cache:/root/.cache/pypoetry"
-exec docker exec -w "$PWD" iris-builder poetry run pytest "$@"
+ensure_container "agent_service-builder" "agent_service-builder" "poetry-cache:/root/.cache/pypoetry"
+exec docker exec -w "$PWD" agent_service-builder poetry run pytest "$@"

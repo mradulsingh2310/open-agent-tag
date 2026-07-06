@@ -13,19 +13,27 @@ from tests.evals.models import ReviewAgent
 
 # Java FP traps
 from tests.evals.scenarios.java.advanced import CORRECT_METRIC_TYPES, TEMPORAL_IDEMPOTENT_START
-from tests.evals.scenarios.java.verification import SEVERITY_INFLATION
-from tests.evals.scenarios.java.test_coverage import TRIVIAL_CHANGE_NO_TEST_NEEDED, BUGFIX_WITH_REGRESSION_TEST
 from tests.evals.scenarios.java.context import CORRECT_PR_ALIGNMENT
+from tests.evals.scenarios.java.test_coverage import (
+    BUGFIX_WITH_REGRESSION_TEST,
+    TRIVIAL_CHANGE_NO_TEST_NEEDED,
+)
+from tests.evals.scenarios.java.verification import SEVERITY_INFLATION
+
 # Python FP traps
 from tests.evals.scenarios.python.advanced import CORRECT_TEMPORAL_WORKFLOW
 from tests.evals.scenarios.python.goated import CORRECT_EVAL_USAGE
-from tests.evals.scenarios.python.verification import CORRECT_EXCEPTION_CHAINING, CORRECT_GLOBALS
 from tests.evals.scenarios.python.test_coverage import REFACTOR_WITH_EXISTING_TESTS
-# TypeScript FP traps
-from tests.evals.scenarios.typescript.verification import CORRECT_NULLISH_COALESCING, CORRECT_ERROR_BOUNDARY
-from tests.evals.scenarios.typescript.goated import CORRECT_DYNAMIC_IMPORT
+from tests.evals.scenarios.python.verification import CORRECT_EXCEPTION_CHAINING, CORRECT_GLOBALS
 from tests.evals.scenarios.typescript.context import WELL_SCOPED_PR
+from tests.evals.scenarios.typescript.goated import CORRECT_DYNAMIC_IMPORT
 from tests.evals.scenarios.typescript.test_coverage import COMPONENT_WITH_TESTS
+
+# TypeScript FP traps
+from tests.evals.scenarios.typescript.verification import (
+    CORRECT_ERROR_BOUNDARY,
+    CORRECT_NULLISH_COALESCING,
+)
 
 BOTH_AGENTS = [ReviewAgent.CODE_QUALITY, ReviewAgent.SECURITY]
 

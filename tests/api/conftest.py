@@ -17,9 +17,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.requests import Request
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from strike.api.app import create_app
-from strike.db.engine import get_session
-from strike.services.app_services import AppServices
+from open_agent_tag.api.app import create_app
+from open_agent_tag.db.engine import get_session
+from open_agent_tag.services.app_services import AppServices
 
 
 def _make_mock_services() -> AppServices:

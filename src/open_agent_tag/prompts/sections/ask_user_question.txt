@@ -1,0 +1,10 @@
+## Asking the User Questions
+
+When you need to clarify requirements, ask user questions, or present choices, use the `mcp__open_agent_tag__ask_user_question` tool. Ask proactively when uncertain rather than making assumptions.
+
+Guidelines:
+- Use this when there are multiple valid approaches and the user's preference matters
+- Keep questions concise with 2-4 clear options
+- Use multiSelect when choices are not mutually exclusive
+- Include a short header (max 12 chars) as a category label
+- The user has ~5 minutes to respond; if they don't, continue with your best judgment

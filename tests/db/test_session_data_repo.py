@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import pytest
 
-from strike.db.models.enums import ConversationSource
-from strike.db.repositories.conversation_repo import ConversationRepository
-from strike.db.repositories.session_data_repo import SessionDataRepository
+from open_agent_tag.db.models.enums import ConversationSource
+from open_agent_tag.db.repositories.conversation_repo import ConversationRepository
+from open_agent_tag.db.repositories.session_data_repo import SessionDataRepository
 
 pytestmark = pytest.mark.asyncio
 

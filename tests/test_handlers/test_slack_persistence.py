@@ -16,7 +16,7 @@ import pytest
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from strike.agents.events import (
+from open_agent_tag.agents.events import (
     Error,
     Result,
     RunnerEvent,
@@ -24,16 +24,16 @@ from strike.agents.events import (
     ToolEnd,
     ToolStart,
 )
-from strike.db.models.enums import (
+from open_agent_tag.db.models.enums import (
     ConversationSource,
     ConversationStatus,
     MessageRole,
     MessageType,
 )
-from strike.db.repositories.conversation_repo import ConversationRepository
-from strike.db.repositories.message_repo import MessageRepository
-from strike.db.repositories.user_repo import UserRepository
-from strike.handlers.slack_events import _resolve_slack_conversation
+from open_agent_tag.db.repositories.conversation_repo import ConversationRepository
+from open_agent_tag.db.repositories.message_repo import MessageRepository
+from open_agent_tag.db.repositories.user_repo import UserRepository
+from open_agent_tag.handlers.slack_events import _resolve_slack_conversation
 
 pytestmark = pytest.mark.asyncio
 
@@ -203,12 +203,12 @@ class TestResolveSlackConversation:
 class TestSlackSessionPersistence:
     """Test that run_agent_session persists messages via MessagePersister."""
 
-    @patch("strike.handlers.agent_runner.run_agent")
-    @patch("strike.handlers.agent_runner._set_status", new_callable=AsyncMock)
+    @patch("open_agent_tag.handlers.agent_runner.run_agent")
+    @patch("open_agent_tag.handlers.agent_runner._set_status", new_callable=AsyncMock)
     async def test_persists_user_and_assistant_messages(
         self, mock_status, mock_run, db_session, user_factory
     ):
-        from strike.handlers.agent_runner import run_agent_session
+        from open_agent_tag.handlers.agent_runner import run_agent_session
 
         mock_run.side_effect = _mock_run_agent_simple
 
@@ -261,10 +261,10 @@ class TestSlackSessionPersistence:
         assert assistant_msg.metadata_ is not None
         assert assistant_msg.metadata_["last_model"] == "claude-sonnet-4-6"
 
-    @patch("strike.handlers.agent_runner.run_agent")
-    @patch("strike.handlers.agent_runner._set_status", new_callable=AsyncMock)
+    @patch("open_agent_tag.handlers.agent_runner.run_agent")
+    @patch("open_agent_tag.handlers.agent_runner._set_status", new_callable=AsyncMock)
     async def test_persists_tool_messages(self, mock_status, mock_run, db_session, user_factory):
-        from strike.handlers.agent_runner import run_agent_session
+        from open_agent_tag.handlers.agent_runner import run_agent_session
 
         mock_run.side_effect = _mock_run_agent_with_tools
 
@@ -305,12 +305,12 @@ class TestSlackSessionPersistence:
         assert tool_data["tool_name"] == "Read"
         assert tool_data["status"] == "completed"
 
-    @patch("strike.handlers.agent_runner.run_agent")
-    @patch("strike.handlers.agent_runner._set_status", new_callable=AsyncMock)
+    @patch("open_agent_tag.handlers.agent_runner.run_agent")
+    @patch("open_agent_tag.handlers.agent_runner._set_status", new_callable=AsyncMock)
     async def test_persists_error_with_partial_text(
         self, mock_status, mock_run, db_session, user_factory
     ):
-        from strike.handlers.agent_runner import run_agent_session
+        from open_agent_tag.handlers.agent_runner import run_agent_session
 
         mock_run.side_effect = _mock_run_agent_error
 
@@ -353,13 +353,13 @@ class TestSlackSessionPersistence:
         error_data = json.loads(error_msgs[0].text)
         assert "Agent failed" in error_data["message"]
 
-    @patch("strike.handlers.agent_runner.run_agent")
-    @patch("strike.handlers.agent_runner._set_status", new_callable=AsyncMock)
+    @patch("open_agent_tag.handlers.agent_runner.run_agent")
+    @patch("open_agent_tag.handlers.agent_runner._set_status", new_callable=AsyncMock)
     async def test_no_persistence_without_session_factory(
         self, mock_status, mock_run, db_session, user_factory
     ):
         """When session_factory is None, no messages are persisted (graceful degradation)."""
-        from strike.handlers.agent_runner import run_agent_session
+        from open_agent_tag.handlers.agent_runner import run_agent_session
 
         mock_run.side_effect = _mock_run_agent_simple
 

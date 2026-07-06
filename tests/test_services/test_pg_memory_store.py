@@ -3,24 +3,34 @@
 from __future__ import annotations
 
 import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from strike.services.memory.pg_store import PostgresMemoryStore
+from open_agent_tag.services.memory.pg_store import PostgresMemoryStore
 
 pytestmark = pytest.mark.asyncio
 
 
+class _SessionFactory:
+    def __init__(self, session):
+        self._session = session
+
+    def __call__(self):
+        return self
+
+    async def __aenter__(self):
+        return self._session
+
+    async def __aexit__(self, *args):
+        pass
+
+
 @pytest.fixture
-def memory_store(test_engine) -> PostgresMemoryStore:
-    """Create a PostgresMemoryStore backed by the test engine."""
-    factory = async_sessionmaker(test_engine, expire_on_commit=False)
-    return PostgresMemoryStore(factory)
+def memory_store(db_session) -> PostgresMemoryStore:
+    """Create a PostgresMemoryStore backed by the transactional test session."""
+    return PostgresMemoryStore(_SessionFactory(db_session))
 
 
 async def test_store_returns_structured_dict(memory_store, db_session, user_factory):
     user = await user_factory()
-    # Commit the user so the memory_store's separate session can see it
-    await db_session.commit()
 
     result = await memory_store.store(
         content="Python is a great language",
@@ -40,7 +50,6 @@ async def test_store_returns_structured_dict(memory_store, db_session, user_fact
 
 async def test_search_returns_structured_list(memory_store, db_session, user_factory):
     user = await user_factory()
-    await db_session.commit()
 
     await memory_store.store(
         content="PostgreSQL supports full text search",
@@ -61,7 +70,6 @@ async def test_search_user_isolation(memory_store, db_session, user_factory):
     """Users can only search their own memories."""
     user1 = await user_factory()
     user2 = await user_factory()
-    await db_session.commit()
 
     await memory_store.store(
         content="User1 secret deployment procedure",
@@ -89,7 +97,6 @@ async def test_search_user_isolation(memory_store, db_session, user_factory):
 
 async def test_search_no_results(memory_store, db_session, user_factory):
     user = await user_factory()
-    await db_session.commit()
 
     await memory_store.store(
         content="This is about cooking pasta",
@@ -104,7 +111,6 @@ async def test_search_no_results(memory_store, db_session, user_factory):
 
 async def test_search_increments_access_count(memory_store, db_session, user_factory):
     user = await user_factory()
-    await db_session.commit()
 
     stored = await memory_store.store(
         content="Important deployment configuration",

@@ -52,7 +52,7 @@ def _register_client(client: httpx.Client) -> tuple[str, str]:
     resp = client.post(
         REGISTRATION_ENDPOINT,
         json={
-            "client_name": "Strike Lucid Integration",
+            "client_name": "Open Agent Tag Lucid Integration",
             "redirect_uris": [REDIRECT_URI],
             "grant_types": ["authorization_code", "refresh_token"],
             "response_types": ["code"],
@@ -200,7 +200,7 @@ def main() -> None:
     print()
     print(f"Access token (for testing, expires soon): {access_token[:20]}...")
     print()
-    print("Strike will automatically refresh the access token on startup")
+    print("Open Agent Tag will automatically refresh the access token on startup")
     print("using the refresh token above.")
 
 

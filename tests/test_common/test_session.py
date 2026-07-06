@@ -1,4 +1,4 @@
-"""Tests for strike/common/session.py - AgentSessionManager.
+"""Tests for src/open_agent_tag/common/session.py - AgentSessionManager.
 
 Includes unit tests with mocked async operations and integration tests
 for the singleton session management behavior.
@@ -12,8 +12,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from strike.common.session import AgentSessionManager, get_session_manager
-from strike.common.models import QueuedMessage, AgentCheckpoint
+from open_agent_tag.common.models import AgentCheckpoint, QueuedMessage
+from open_agent_tag.common.session import AgentSessionManager, get_session_manager
 
 
 class TestAgentSessionManagerSingleton:

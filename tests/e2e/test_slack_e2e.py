@@ -36,7 +36,7 @@ log = structlog.get_logger("tests.e2e.slack")
 # ── Constants ─────────────────────────────────────────────────────────────────
 
 E2E_TEST_CHANNEL = "C0ADN50RBL6"
-E2E_SIMPLE_QUERY = "Reply with exactly three words: hello from strike"
+E2E_SIMPLE_QUERY = "Reply with exactly three words: hello from open_agent_tag"
 E2E_RESPONSE_POLL_SECONDS = 120
 E2E_RESPONSE_POLL_INTERVAL = 3
 
@@ -101,17 +101,17 @@ async def test_runner_yields_text_delta_and_result():
     This test doesn't touch Slack at all — it just runs the transport-agnostic
     runner directly and verifies the event stream is correct.
     """
-    from strike.agents.events import Error, Result, TextDelta
-    from strike.agents.runner import run_agent
-    from strike.agents.sdk_session import SDKSessionManager
-    from strike.common.flags import MessageFlags
-    from strike.db.repositories.session_data_repo import PostgresSessionStore
+    from open_agent_tag.agents.events import Error, Result, TextDelta
+    from open_agent_tag.agents.runner import run_agent
+    from open_agent_tag.agents.sdk_session import SDKSessionManager
+    from open_agent_tag.common.flags import MessageFlags
+    from open_agent_tag.db.repositories.session_data_repo import PostgresSessionStore
 
     _require_env("ANTHROPIC_API_KEY")
 
     # Minimal MCP server (no tools — just connectivity)
     mcp_server = MagicMock()
-    mcp_server.name = "strike-e2e"
+    mcp_server.name = "open-agent-tag-e2e"
 
     # Mock session store for E2E (no PostgreSQL in E2E context)
     store = MagicMock(spec=PostgresSessionStore)
@@ -195,11 +195,11 @@ async def test_slack_consumer_posts_real_message():
       3. Polls for the bot reply in the thread
       4. Asserts the reply appeared and contains text
     """
-    from strike.agents.sdk_session import SDKSessionManager
-    from strike.common.flags import MessageFlags
-    from strike.common.session import get_session_manager
-    from strike.handlers.agent_runner import run_agent_session
-    from strike.db.repositories.session_data_repo import PostgresSessionStore
+    from open_agent_tag.agents.sdk_session import SDKSessionManager
+    from open_agent_tag.common.flags import MessageFlags
+    from open_agent_tag.common.session import get_session_manager
+    from open_agent_tag.db.repositories.session_data_repo import PostgresSessionStore
+    from open_agent_tag.handlers.agent_runner import run_agent_session
 
     bot_token = _require_env("SLACK_BOT_TOKEN")
     _require_env("ANTHROPIC_API_KEY")
@@ -222,7 +222,7 @@ async def test_slack_consumer_posts_real_message():
 
     # Minimal MCP server (no tools needed for a simple text query)
     mcp_server = MagicMock()
-    mcp_server.name = "strike-e2e"
+    mcp_server.name = "open-agent-tag-e2e"
 
     # Mock session store for E2E (no PostgreSQL in E2E context)
     store = MagicMock(spec=PostgresSessionStore)
@@ -292,7 +292,7 @@ async def test_slack_consumer_posts_real_message():
 
 def test_event_types_are_defined():
     """Smoke test — all RunnerEvent subclasses are importable and have correct types."""
-    from strike.agents.events import (
+    from open_agent_tag.agents.events import (
         Error,
         Result,
         RunnerEventType,
@@ -312,7 +312,7 @@ def test_event_types_are_defined():
 
 def test_text_delta_instantiation():
     """TextDelta can be instantiated and serialized."""
-    from strike.agents.events import TextDelta
+    from open_agent_tag.agents.events import TextDelta
 
     event = TextDelta(text="hello world", subagent_name="")
     assert event.text == "hello world"
@@ -324,7 +324,7 @@ def test_text_delta_instantiation():
 
 def test_result_instantiation():
     """Result event carries cost and token data."""
-    from strike.agents.events import Result
+    from open_agent_tag.agents.events import Result
 
     event = Result(
         context_tokens=5000,
@@ -341,7 +341,7 @@ def test_result_instantiation():
 
 def test_error_instantiation():
     """Error event carries message and recoverability."""
-    from strike.agents.events import Error
+    from open_agent_tag.agents.events import Error
 
     event = Error(message="something went wrong", recoverable=True)
     assert event.recoverable is True

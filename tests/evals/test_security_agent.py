@@ -5,26 +5,28 @@ from __future__ import annotations
 import pytest
 
 from tests.evals.models import ReviewAgent
+from tests.evals.scenarios.java.advanced import CORRECT_METRIC_TYPES, TEMPORAL_IDEMPOTENT_START
+from tests.evals.scenarios.java.beginner import HARDCODED_SECRET
 
 # Java
 from tests.evals.scenarios.java.easy import SQL_INJECTION
-from tests.evals.scenarios.java.beginner import HARDCODED_SECRET
-from tests.evals.scenarios.java.advanced import CORRECT_METRIC_TYPES, TEMPORAL_IDEMPOTENT_START
 from tests.evals.scenarios.java.goated import DESERIALIZATION_GADGET, SPRING_SECURITY_BYPASS
 from tests.evals.scenarios.java.verification import SEVERITY_INFLATION
+from tests.evals.scenarios.python.advanced import PICKLE_DESERIALIZATION, SSRF_VIA_WEBHOOK
+from tests.evals.scenarios.python.beginner import HARDCODED_SECRET_PY
+
 # Python
 from tests.evals.scenarios.python.easy import COMMAND_INJECTION
-from tests.evals.scenarios.python.beginner import HARDCODED_SECRET_PY
-from tests.evals.scenarios.python.medium import BROKEN_AUTH_CHECK
-from tests.evals.scenarios.python.advanced import SSRF_VIA_WEBHOOK, PICKLE_DESERIALIZATION
 from tests.evals.scenarios.python.goated import CORRECT_EVAL_USAGE
-from tests.evals.scenarios.python.verification import REAL_BUG_AMONG_CLEAN, CORRECT_GLOBALS
+from tests.evals.scenarios.python.medium import BROKEN_AUTH_CHECK
+from tests.evals.scenarios.python.verification import CORRECT_GLOBALS, REAL_BUG_AMONG_CLEAN
+from tests.evals.scenarios.typescript.advanced import IDOR_MISSING_AUTHZ, REDOS_REGEX
+from tests.evals.scenarios.typescript.beginner import EXPOSED_API_KEY_IN_CLIENT
+
 # TypeScript
 from tests.evals.scenarios.typescript.easy import XSS_INNERHTML
-from tests.evals.scenarios.typescript.beginner import EXPOSED_API_KEY_IN_CLIENT
+from tests.evals.scenarios.typescript.goated import CORRECT_DYNAMIC_IMPORT, SERVER_ACTION_DATA_LEAK
 from tests.evals.scenarios.typescript.medium import PROTOTYPE_POLLUTION
-from tests.evals.scenarios.typescript.advanced import IDOR_MISSING_AUTHZ, REDOS_REGEX
-from tests.evals.scenarios.typescript.goated import SERVER_ACTION_DATA_LEAK, CORRECT_DYNAMIC_IMPORT
 from tests.evals.scenarios.typescript.verification import CORRECT_ERROR_BOUNDARY
 
 AGENT = ReviewAgent.SECURITY

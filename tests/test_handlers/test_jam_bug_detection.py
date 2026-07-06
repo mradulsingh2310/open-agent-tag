@@ -6,9 +6,9 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from strike.handlers.slack_helpers import (
-    _build_jam_bug_query,
+from open_agent_tag.handlers.slack_helpers import (
     _JAM_LINK_RE,
+    _build_jam_bug_query,
     _should_handle_jam_bug,
 )
 

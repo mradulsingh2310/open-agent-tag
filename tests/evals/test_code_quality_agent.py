@@ -5,29 +5,41 @@ from __future__ import annotations
 import pytest
 
 from tests.evals.models import ReviewAgent
+from tests.evals.scenarios.java.advanced import CORRECT_METRIC_TYPES, TEMPORAL_IDEMPOTENT_START
+from tests.evals.scenarios.java.beginner import NPE_CHAIN
 
 # Java
 from tests.evals.scenarios.java.easy import UNCLOSED_RESOURCE
-from tests.evals.scenarios.java.beginner import NPE_CHAIN
-from tests.evals.scenarios.java.medium import TRANSACTION_ROLLBACK_COUPLING, RACE_CONDITION_CHECK_THEN_ACT
-from tests.evals.scenarios.java.advanced import CORRECT_METRIC_TYPES, TEMPORAL_IDEMPOTENT_START
 from tests.evals.scenarios.java.goated import STREAM_DATA_LOSS
+from tests.evals.scenarios.java.medium import (
+    RACE_CONDITION_CHECK_THEN_ACT,
+    TRANSACTION_ROLLBACK_COUPLING,
+)
 from tests.evals.scenarios.java.verification import MIXED_FINDINGS_EASY, SEVERITY_INFLATION
+from tests.evals.scenarios.python.advanced import CORRECT_TEMPORAL_WORKFLOW
+from tests.evals.scenarios.python.beginner import MUTABLE_DEFAULT_ARG
+
 # Python
 from tests.evals.scenarios.python.easy import SILENT_EXCEPTION_SWALLOW
-from tests.evals.scenarios.python.beginner import MUTABLE_DEFAULT_ARG
+from tests.evals.scenarios.python.goated import ASYNC_GENERATOR_LEAK, CORRECT_EVAL_USAGE
 from tests.evals.scenarios.python.medium import ASYNC_CONTEXT_LEAK
-from tests.evals.scenarios.python.advanced import CORRECT_TEMPORAL_WORKFLOW
-from tests.evals.scenarios.python.goated import CORRECT_EVAL_USAGE
-from tests.evals.scenarios.python.goated import ASYNC_GENERATOR_LEAK
-from tests.evals.scenarios.python.verification import CORRECT_EXCEPTION_CHAINING, REAL_BUG_AMONG_CLEAN, CORRECT_GLOBALS
+from tests.evals.scenarios.python.verification import (
+    CORRECT_EXCEPTION_CHAINING,
+    CORRECT_GLOBALS,
+    REAL_BUG_AMONG_CLEAN,
+)
+from tests.evals.scenarios.typescript.advanced import RACE_CONDITION_REACT
+from tests.evals.scenarios.typescript.beginner import TYPE_COERCION_BUG
+
 # TypeScript
 from tests.evals.scenarios.typescript.easy import MISSING_AWAIT
-from tests.evals.scenarios.typescript.beginner import TYPE_COERCION_BUG
-from tests.evals.scenarios.typescript.medium import REACT_USEEFFECT_CLEANUP
-from tests.evals.scenarios.typescript.advanced import RACE_CONDITION_REACT
 from tests.evals.scenarios.typescript.goated import CORRECT_DYNAMIC_IMPORT
-from tests.evals.scenarios.typescript.verification import CORRECT_NULLISH_COALESCING, MEMORY_LEAK_IN_CACHE, CORRECT_ERROR_BOUNDARY
+from tests.evals.scenarios.typescript.medium import REACT_USEEFFECT_CLEANUP
+from tests.evals.scenarios.typescript.verification import (
+    CORRECT_ERROR_BOUNDARY,
+    CORRECT_NULLISH_COALESCING,
+    MEMORY_LEAK_IN_CACHE,
+)
 
 AGENT = ReviewAgent.CODE_QUALITY
 

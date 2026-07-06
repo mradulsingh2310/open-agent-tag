@@ -10,13 +10,12 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from strike.common.flags import MessageFlags
-from strike.common.llm_settings import is_anthropic_model, build_model_env
-from strike.agents.runner import (
+from open_agent_tag.agents.runner import (
     _MODEL_ALIASES,
     resolve_model,
 )
-
+from open_agent_tag.common.flags import MessageFlags
+from open_agent_tag.common.llm_settings import build_model_env, is_anthropic_model
 
 # ── Helpers ────────────────────────────────────────────────────────────
 
@@ -154,7 +153,7 @@ class TestBuildModelEnv:
 
     def test_non_anthropic_sets_auth_token(self):
         env = build_model_env("moonshotai/kimi-k2.5", 8082)
-        assert env["ANTHROPIC_AUTH_TOKEN"] == "strike-proxy"
+        assert env["ANTHROPIC_AUTH_TOKEN"] == "open-agent-tag-proxy"
 
     def test_non_anthropic_overrides_all_model_tiers(self):
         env = build_model_env("nvidia/llama-3.1-70b", 8082)

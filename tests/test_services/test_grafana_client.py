@@ -1,4 +1,4 @@
-"""Tests for strike.services.grafana.client — Grafana REST API client."""
+"""Tests for open_agent_tag.services.grafana.client — Grafana REST API client."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from strike.services.grafana.client import GrafanaClient
+from open_agent_tag.services.grafana.client import GrafanaClient
 
 
 @pytest.fixture
@@ -35,7 +35,7 @@ class TestFormatLokiResults:
             "data": {
                 "result": [
                     {
-                        "stream": {"app": "zeus", "level": "error"},
+                        "stream": {"app": "backend", "level": "error"},
                         "values": [
                             ["1706000000000000000", "NullPointerException at line 42"],
                             ["1706000001000000000", "Connection refused"],
@@ -48,7 +48,7 @@ class TestFormatLokiResults:
         assert "Found 2 log entries" in result
         assert "NullPointerException" in result
         assert "Connection refused" in result
-        assert "app=zeus" in result
+        assert "app=backend" in result
 
     def test_success_empty_results(self, client):
         data = {"status": "success", "data": {"result": []}}
@@ -65,11 +65,11 @@ class TestFormatLokiResults:
             "data": {
                 "result": [
                     {
-                        "stream": {"app": "zeus"},
+                        "stream": {"app": "backend"},
                         "values": [["1", "err1"]],
                     },
                     {
-                        "stream": {"app": "hera"},
+                        "stream": {"app": "worker"},
                         "values": [["2", "err2"]],
                     },
                 ],
@@ -77,8 +77,8 @@ class TestFormatLokiResults:
         }
         result = client._format_loki_results(data)
         assert "Found 2 log entries" in result
-        assert "app=zeus" in result
-        assert "app=hera" in result
+        assert "app=backend" in result
+        assert "app=worker" in result
 
 
 class TestQueryLoki:
@@ -92,7 +92,7 @@ class TestQueryLoki:
                 "data": {
                     "result": [
                         {
-                            "stream": {"app": "zeus"},
+                            "stream": {"app": "backend"},
                             "values": [["1", "error line"]],
                         }
                     ],
@@ -110,7 +110,7 @@ class TestQueryLoki:
         )
         client._session = mock_session
 
-        result = await client.query_loki('{app="zeus"} |= "error"')
+        result = await client.query_loki('{app="backend"} |= "error"')
         assert "error line" in result
 
     @pytest.mark.asyncio
@@ -153,7 +153,7 @@ class TestQueryLoki:
         )
         client._session = mock_session
 
-        await client.query_loki('{app="zeus"}', start="now-1h", end="now", limit=50)
+        await client.query_loki('{app="backend"}', start="now-1h", end="now", limit=50)
 
         call_kwargs = mock_session.get.call_args
         params = (
@@ -171,7 +171,7 @@ class TestSearchDashboards:
         mock_resp.status = 200
         mock_resp.json = AsyncMock(
             return_value=[
-                {"title": "Zeus Errors", "uid": "abc123", "url": "/d/abc123/zeus-errors"},
+                {"title": "Backend Errors", "uid": "abc123", "url": "/d/abc123/backend-errors"},
                 {"title": "API Latency", "uid": "def456", "url": "/d/def456/api-latency"},
             ]
         )
@@ -186,9 +186,9 @@ class TestSearchDashboards:
         )
         client._session = mock_session
 
-        result = await client.search_dashboards("zeus")
+        result = await client.search_dashboards("backend")
         assert "Found 2 dashboards" in result
-        assert "Zeus Errors" in result
+        assert "Backend Errors" in result
         assert "abc123" in result
 
     @pytest.mark.asyncio
@@ -226,7 +226,7 @@ class TestSearchDashboards:
         )
         client._session = mock_session
 
-        result = await client.search_dashboards("zeus")
+        result = await client.search_dashboards("backend")
         assert "Grafana search error (403)" in result
 
 

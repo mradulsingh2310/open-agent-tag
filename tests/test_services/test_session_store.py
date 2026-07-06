@@ -13,9 +13,9 @@ from __future__ import annotations
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from strike.db.models.enums import ConversationSource
-from strike.db.repositories.conversation_repo import ConversationRepository
-from strike.db.repositories.session_data_repo import PostgresSessionStore
+from open_agent_tag.db.models.enums import ConversationSource
+from open_agent_tag.db.repositories.conversation_repo import ConversationRepository
+from open_agent_tag.db.repositories.session_data_repo import PostgresSessionStore
 
 pytestmark = pytest.mark.asyncio
 
@@ -35,7 +35,7 @@ def committed_session_factory(test_engine):
 
 async def _create_conversation(session_factory, source=ConversationSource.WEB):
     """Create a user + conversation with a real commit (visible to other sessions)."""
-    from strike.db.repositories.user_repo import UserRepository
+    from open_agent_tag.db.repositories.user_repo import UserRepository
 
     async with session_factory() as session:
         user_repo = UserRepository(session)

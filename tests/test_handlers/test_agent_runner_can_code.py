@@ -1,4 +1,4 @@
-"""Tests for strike/handlers/agent_runner.py - build_options with can_code parameter."""
+"""Tests for src/open_agent_tag/handlers/agent_runner.py - build_options with can_code parameter."""
 
 from __future__ import annotations
 
@@ -6,8 +6,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from strike.common.flags import MessageFlags
-from strike.agents.runner import build_options
+from open_agent_tag.agents.runner import build_options
+from open_agent_tag.common.flags import MessageFlags
 
 
 def _make_config(
@@ -50,7 +50,7 @@ class TestBuildOptionsWithCanCode:
         assert "Write" in allowed
         assert "Edit" in allowed
         assert "Bash" in allowed
-        assert "mcp__strike__*" in allowed
+        assert "mcp__open_agent_tag__*" in allowed
 
     def test_can_code_false_removes_coding_tools(self):
         config = _make_config()
@@ -114,9 +114,9 @@ class TestBuildOptionsWithCanCode:
         )
 
         allowed = options.allowed_tools
-        assert "mcp__strike__create_worktree" not in allowed
-        assert "mcp__strike__git_commit" not in allowed
-        assert "mcp__strike__git_create_pr" not in allowed
+        assert "mcp__open_agent_tag__create_worktree" not in allowed
+        assert "mcp__open_agent_tag__git_commit" not in allowed
+        assert "mcp__open_agent_tag__git_create_pr" not in allowed
 
     def test_can_code_defaults_to_true(self):
         config = _make_config()

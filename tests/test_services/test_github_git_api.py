@@ -1,4 +1,4 @@
-"""Tests for strike/services/github/git_api.py - GitHubGitAPIMixin."""
+"""Tests for open-agent-tag/services/github/git_api.py - GitHubGitAPIMixin."""
 
 from __future__ import annotations
 
@@ -6,17 +6,16 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from strike.services.github.git_api import (
+from open_agent_tag.services.github.git_api import (
     FileChange,
     GitHubGitAPIMixin,
     MergeConflictError,
 )
 
-
 # Canonical bot identity used by every test in this file. Matches the format
 # the real GitHubAppAuth would produce: "<bot_user_id>+<slug>[bot]@users.noreply…"
-_BOT_USERNAME = "strike-bot[bot]"
-_BOT_EMAIL = "12345678+strike-bot[bot]@users.noreply.github.com"
+_BOT_USERNAME = "open-agent-tag-bot[bot]"
+_BOT_EMAIL = "12345678+open-agent-tag-bot[bot]@users.noreply.github.com"
 
 
 class MockGitAPIMixin(GitHubGitAPIMixin):

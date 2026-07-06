@@ -3,9 +3,9 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "strike"
+name = "open-agent-tag"
 version = "0.1.0"
-description = "Slack AI agent that cross-references GitHub, Confluence, and Figma"
+description = "Agentic engineering assistant for Slack, GitHub, docs, design, observability, and coding workflows"
 requires-python = ">=3.11"
 dependencies = [
     "anthropic>=0.42.0",
@@ -48,7 +48,18 @@ dev = [
 ]
 
 [project.scripts]
-strike = "strike.main:main"
+open-agent-tag = "open_agent_tag.main:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/open_agent_tag"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "/src",
+    "/config",
+    "/README.md",
+    "/LICENSE",
+]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
@@ -73,4 +84,4 @@ line-length = 100
 select = ["E402", "I"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["strike"]
+known-first-party = ["open_agent_tag"]

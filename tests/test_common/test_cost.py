@@ -1,4 +1,4 @@
-"""Tests for strike.cost_tracker."""
+"""Tests for open_agent_tag.cost_tracker."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from strike.common.cost import CostEntry, CostTracker, TrackedAnthropic, TrackedMessages
+from open_agent_tag.common.cost import CostEntry, CostTracker, TrackedAnthropic, TrackedMessages
 
 PRICING = {
     "claude-haiku-4-5-20251001": {"input": 1.0, "output": 5.0},

@@ -1,4 +1,4 @@
-"""Tests for strike.services.lucid.oauth — Lucid MCP OAuth token manager."""
+"""Tests for open_agent_tag.services.lucid.oauth — Lucid MCP OAuth token manager."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from strike.services.lucid.oauth import LucidTokenManager, TOKEN_BUFFER_SECONDS
+from open_agent_tag.services.lucid.oauth import TOKEN_BUFFER_SECONDS, LucidTokenManager
 
 
 @pytest.fixture

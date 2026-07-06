@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import json
 
-from strike.handlers.plan_buttons import (
-    build_plan_buttons,
-    build_proceed_selected_blocks,
+from open_agent_tag.handlers.plan_buttons import (
     build_cancelled_blocks,
+    build_feedback_modal,
     build_feedback_selected_blocks,
     build_feedback_submitted_blocks,
-    build_feedback_modal,
+    build_plan_buttons,
+    build_proceed_selected_blocks,
 )
 
 

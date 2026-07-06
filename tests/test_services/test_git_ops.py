@@ -1,4 +1,4 @@
-"""Tests for strike/services/git_ops.py - GitOpsService.
+"""Tests for open-agent-tag/services/git_ops.py - GitOpsService.
 
 Tests for API-based commit and PR operations.
 """
@@ -10,9 +10,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from strike.services.git_ops import GitOpsService, GitOpsError
-from strike.services.github import MergeConflictError
-from strike.services.github.git_api import FileChange
+from open_agent_tag.services.git_ops import GitOpsError, GitOpsService
+from open_agent_tag.services.github import MergeConflictError
+from open_agent_tag.services.github.git_api import FileChange
 
 
 class TestGitOpsError:

@@ -1,4 +1,4 @@
-"""Tests for strike/handlers/delivery.py - Response delivery.
+"""Tests for src/open_agent_tag/handlers/delivery.py - Response delivery.
 
 Includes unit tests for LLM summary and Slack delivery tiers.
 """
@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from strike.handlers.delivery import (
+from open_agent_tag.handlers.delivery import (
     _SHORT_LIMIT,
     deliver_response,
 )
@@ -85,7 +85,7 @@ class TestDeliverResponse:
         fake_response.content = [MagicMock(text="This is an LLM summary.")]
         fake_response.usage = MagicMock(input_tokens=100, output_tokens=20)
 
-        with patch("strike.common.cost.TrackedAnthropic") as MockLLM:
+        with patch("open_agent_tag.common.cost.TrackedAnthropic") as MockLLM:
             instance = MockLLM.return_value
             instance.messages = MagicMock()
             instance.messages.create = AsyncMock(return_value=fake_response)
@@ -118,7 +118,7 @@ class TestDeliverResponse:
 
         answer = "First line\nSecond line\n" + "x" * 50_000
 
-        with patch("strike.common.cost.TrackedAnthropic") as MockLLM:
+        with patch("open_agent_tag.common.cost.TrackedAnthropic") as MockLLM:
             instance = MockLLM.return_value
             instance.messages = MagicMock()
             instance.messages.create = AsyncMock(side_effect=RuntimeError("API error"))
@@ -364,7 +364,7 @@ Overall, the PR looks good! Just a few minor suggestions.
         assert mock_client.chat_postMessage.call_count == 2
         first_call = mock_client.chat_postMessage.call_args_list[0][1]
         # Text is converted from markdown to mrkdwn (## → *bold*, etc.)
-        from strike.common.formatting.slack import markdown_to_mrkdwn
+        from open_agent_tag.common.formatting.slack import markdown_to_mrkdwn
 
         assert first_call["text"] == markdown_to_mrkdwn(answer)
         assert "blocks" not in first_call

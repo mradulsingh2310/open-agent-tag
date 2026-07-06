@@ -1,19 +1,20 @@
 #!/bin/bash
 set -euo pipefail
 
-ECR_REGISTRY="${ECR_REGISTRY:?Set ECR_REGISTRY}"
+REGISTRY="${REGISTRY:?Set REGISTRY}"
 
-for builder in zeus iris ui proto; do
-  echo "Building strike-$builder-builder..."
+for builder in java node protobuf python; do
+  image="$REGISTRY/open-agent-tag-$builder-builder:latest"
+  echo "Building $image..."
   docker build \
     --secret id=BUF_TOKEN \
     --secret id=BRYNTUM_AUTH_TOKEN \
     --secret id=TIPTAP_PRO_TOKEN \
-    -t "$ECR_REGISTRY/strike-$builder-builder:latest" \
+    -t "$image" \
     -f "docker/builders/$builder/Dockerfile" \
     "docker/builders/$builder/"
-  echo "Pushing strike-$builder-builder..."
-  docker push "$ECR_REGISTRY/strike-$builder-builder:latest"
+  echo "Pushing $image..."
+  docker push "$image"
 done
 
 echo "All builder images built and pushed."

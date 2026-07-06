@@ -1,4 +1,4 @@
-"""Tests for strike/infra/tracing.py - MLflow tracing setup.
+"""Tests for open-agent-tag/infra/tracing.py - MLflow tracing setup.
 
 Includes unit tests with mocked MLflow and integration tests for
 tracing initialization scenarios.
@@ -20,7 +20,7 @@ class TestSetupMlflowTracing:
         monkeypatch.setenv("DATABRICKS_CLIENT_ID", "client_id")
         monkeypatch.setenv("DATABRICKS_CLIENT_SECRET", "secret")
 
-        from strike.infra.tracing import setup_mlflow_tracing
+        from open_agent_tag.infra.tracing import setup_mlflow_tracing
 
         result = setup_mlflow_tracing()
 
@@ -31,7 +31,7 @@ class TestSetupMlflowTracing:
         monkeypatch.delenv("DATABRICKS_CLIENT_ID", raising=False)
         monkeypatch.setenv("DATABRICKS_CLIENT_SECRET", "secret")
 
-        from strike.infra.tracing import setup_mlflow_tracing
+        from open_agent_tag.infra.tracing import setup_mlflow_tracing
 
         result = setup_mlflow_tracing()
 
@@ -42,7 +42,7 @@ class TestSetupMlflowTracing:
         monkeypatch.setenv("DATABRICKS_CLIENT_ID", "client_id")
         monkeypatch.delenv("DATABRICKS_CLIENT_SECRET", raising=False)
 
-        from strike.infra.tracing import setup_mlflow_tracing
+        from open_agent_tag.infra.tracing import setup_mlflow_tracing
 
         result = setup_mlflow_tracing()
 
@@ -53,7 +53,7 @@ class TestSetupMlflowTracing:
         monkeypatch.delenv("DATABRICKS_CLIENT_ID", raising=False)
         monkeypatch.delenv("DATABRICKS_CLIENT_SECRET", raising=False)
 
-        from strike.infra.tracing import setup_mlflow_tracing
+        from open_agent_tag.infra.tracing import setup_mlflow_tracing
 
         result = setup_mlflow_tracing()
 
@@ -78,13 +78,13 @@ class TestSetupMlflowTracingWithCredentials:
             "sys.modules",
             {"mlflow": mock_mlflow, "mlflow.anthropic": mock_mlflow.anthropic},
         ):
-            from strike.infra.tracing import setup_mlflow_tracing
+            from open_agent_tag.infra.tracing import setup_mlflow_tracing
 
             result = setup_mlflow_tracing()
 
             assert result is True
             mock_mlflow.set_tracking_uri.assert_called_once_with("databricks")
-            mock_mlflow.set_experiment.assert_called_once_with("/Shared/strike-agent")
+            mock_mlflow.set_experiment.assert_called_once_with("/Shared/open-agent-tag-agent")
             mock_mlflow.anthropic.autolog.assert_called_once()
 
     def test_sets_tracking_uri_to_databricks(self, mock_env):
@@ -96,7 +96,7 @@ class TestSetupMlflowTracingWithCredentials:
             "sys.modules",
             {"mlflow": mock_mlflow, "mlflow.anthropic": mock_mlflow.anthropic},
         ):
-            from strike.infra.tracing import setup_mlflow_tracing
+            from open_agent_tag.infra.tracing import setup_mlflow_tracing
 
             setup_mlflow_tracing()
 
@@ -111,11 +111,11 @@ class TestSetupMlflowTracingWithCredentials:
             "sys.modules",
             {"mlflow": mock_mlflow, "mlflow.anthropic": mock_mlflow.anthropic},
         ):
-            from strike.infra.tracing import setup_mlflow_tracing
+            from open_agent_tag.infra.tracing import setup_mlflow_tracing
 
             setup_mlflow_tracing()
 
-            mock_mlflow.set_experiment.assert_called_with("/Shared/strike-agent")
+            mock_mlflow.set_experiment.assert_called_with("/Shared/open-agent-tag-agent")
 
     def test_enables_anthropic_autolog(self, mock_env):
         mock_mlflow = MagicMock()
@@ -126,7 +126,7 @@ class TestSetupMlflowTracingWithCredentials:
             "sys.modules",
             {"mlflow": mock_mlflow, "mlflow.anthropic": mock_mlflow.anthropic},
         ):
-            from strike.infra.tracing import setup_mlflow_tracing
+            from open_agent_tag.infra.tracing import setup_mlflow_tracing
 
             setup_mlflow_tracing()
 
@@ -145,10 +145,11 @@ class TestSetupMlflowTracingErrors:
     def test_handles_import_error(self, mock_env):
         with patch.dict("sys.modules", {}):
             import importlib
-            import strike.infra.tracing
 
-            importlib.reload(strike.infra.tracing)
-            from strike.infra.tracing import setup_mlflow_tracing
+            import open_agent_tag.infra.tracing
+
+            importlib.reload(open_agent_tag.infra.tracing)
+            from open_agent_tag.infra.tracing import setup_mlflow_tracing
 
             with patch("builtins.__import__", side_effect=ImportError("mlflow not installed")):
                 result = setup_mlflow_tracing()
@@ -160,7 +161,7 @@ class TestSetupMlflowTracingErrors:
         mock_mlflow.set_tracking_uri.side_effect = RuntimeError("Connection failed")
 
         with patch.dict("sys.modules", {"mlflow": mock_mlflow}):
-            from strike.infra.tracing import setup_mlflow_tracing
+            from open_agent_tag.infra.tracing import setup_mlflow_tracing
 
             result = setup_mlflow_tracing()
 
@@ -171,7 +172,7 @@ class TestSetupMlflowTracingErrors:
         mock_mlflow.set_tracking_uri.side_effect = PermissionError("Authentication failed")
 
         with patch.dict("sys.modules", {"mlflow": mock_mlflow}):
-            from strike.infra.tracing import setup_mlflow_tracing
+            from open_agent_tag.infra.tracing import setup_mlflow_tracing
 
             result = setup_mlflow_tracing()
 
@@ -186,7 +187,7 @@ class TestIsMlflowEnabled:
         monkeypatch.delenv("DATABRICKS_CLIENT_ID", raising=False)
         monkeypatch.delenv("DATABRICKS_CLIENT_SECRET", raising=False)
 
-        from strike.infra.tracing import setup_mlflow_tracing, is_mlflow_enabled
+        from open_agent_tag.infra.tracing import is_mlflow_enabled, setup_mlflow_tracing
 
         setup_mlflow_tracing()
 
@@ -205,7 +206,7 @@ class TestIsMlflowEnabled:
             "sys.modules",
             {"mlflow": mock_mlflow, "mlflow.anthropic": mock_mlflow.anthropic},
         ):
-            from strike.infra.tracing import setup_mlflow_tracing, is_mlflow_enabled
+            from open_agent_tag.infra.tracing import is_mlflow_enabled, setup_mlflow_tracing
 
             setup_mlflow_tracing()
 
@@ -217,7 +218,7 @@ class TestIsMlflowEnabled:
         monkeypatch.setenv("DATABRICKS_CLIENT_SECRET", "test_secret")
 
         with patch.dict("sys.modules", {}):
-            from strike.infra.tracing import setup_mlflow_tracing, is_mlflow_enabled
+            from open_agent_tag.infra.tracing import is_mlflow_enabled, setup_mlflow_tracing
 
             with patch("builtins.__import__", side_effect=ImportError()):
                 result = setup_mlflow_tracing()
@@ -241,7 +242,7 @@ class TestMlflowTracingIntegration:
             "sys.modules",
             {"mlflow": mock_mlflow, "mlflow.anthropic": mock_mlflow.anthropic},
         ):
-            from strike.infra.tracing import setup_mlflow_tracing, is_mlflow_enabled
+            from open_agent_tag.infra.tracing import is_mlflow_enabled, setup_mlflow_tracing
 
             result = setup_mlflow_tracing()
 
@@ -257,7 +258,7 @@ class TestMlflowTracingIntegration:
         monkeypatch.delenv("DATABRICKS_CLIENT_ID", raising=False)
         monkeypatch.setenv("DATABRICKS_CLIENT_SECRET", "secret")
 
-        from strike.infra.tracing import setup_mlflow_tracing
+        from open_agent_tag.infra.tracing import setup_mlflow_tracing
 
         result = setup_mlflow_tracing()
 
@@ -268,7 +269,7 @@ class TestMlflowTracingIntegration:
         monkeypatch.setenv("DATABRICKS_CLIENT_ID", "client_id")
         monkeypatch.setenv("DATABRICKS_CLIENT_SECRET", "secret")
 
-        from strike.infra.tracing import setup_mlflow_tracing
+        from open_agent_tag.infra.tracing import setup_mlflow_tracing
 
         result = setup_mlflow_tracing()
 
@@ -291,7 +292,7 @@ class TestMlflowTracingEnvironmentVariations:
             "sys.modules",
             {"mlflow": mock_mlflow, "mlflow.anthropic": mock_mlflow.anthropic},
         ):
-            from strike.infra.tracing import setup_mlflow_tracing
+            from open_agent_tag.infra.tracing import setup_mlflow_tracing
 
             result = setup_mlflow_tracing()
 
@@ -310,7 +311,7 @@ class TestMlflowTracingEnvironmentVariations:
             "sys.modules",
             {"mlflow": mock_mlflow, "mlflow.anthropic": mock_mlflow.anthropic},
         ):
-            from strike.infra.tracing import setup_mlflow_tracing
+            from open_agent_tag.infra.tracing import setup_mlflow_tracing
 
             result = setup_mlflow_tracing()
 
@@ -329,7 +330,7 @@ class TestMlflowTracingEnvironmentVariations:
             "sys.modules",
             {"mlflow": mock_mlflow, "mlflow.anthropic": mock_mlflow.anthropic},
         ):
-            from strike.infra.tracing import setup_mlflow_tracing
+            from open_agent_tag.infra.tracing import setup_mlflow_tracing
 
             result = setup_mlflow_tracing()
 
@@ -348,7 +349,7 @@ class TestMlflowTracingEnvironmentVariations:
             "sys.modules",
             {"mlflow": mock_mlflow, "mlflow.anthropic": mock_mlflow.anthropic},
         ):
-            from strike.infra.tracing import setup_mlflow_tracing
+            from open_agent_tag.infra.tracing import setup_mlflow_tracing
 
             result = setup_mlflow_tracing()
 
@@ -370,7 +371,7 @@ class TestMlflowAutologSetup:
         mock_mlflow.anthropic = mock_anthropic
 
         with patch.dict("sys.modules", {"mlflow": mock_mlflow, "mlflow.anthropic": mock_anthropic}):
-            from strike.infra.tracing import setup_mlflow_tracing
+            from open_agent_tag.infra.tracing import setup_mlflow_tracing
 
             setup_mlflow_tracing()
 
@@ -385,11 +386,11 @@ class TestMlflowAutologSetup:
             "sys.modules",
             {"mlflow": mock_mlflow, "mlflow.anthropic": mock_mlflow.anthropic},
         ):
-            from strike.infra.tracing import setup_mlflow_tracing
+            from open_agent_tag.infra.tracing import setup_mlflow_tracing
 
             setup_mlflow_tracing()
 
-            mock_mlflow.set_experiment.assert_called_with("/Shared/strike-agent")
+            mock_mlflow.set_experiment.assert_called_with("/Shared/open-agent-tag-agent")
 
 
 class TestMlflowTracingIdempotency:
@@ -410,7 +411,7 @@ class TestMlflowTracingIdempotency:
             "sys.modules",
             {"mlflow": mock_mlflow, "mlflow.anthropic": mock_mlflow.anthropic},
         ):
-            from strike.infra.tracing import setup_mlflow_tracing
+            from open_agent_tag.infra.tracing import setup_mlflow_tracing
 
             result1 = setup_mlflow_tracing()
             result2 = setup_mlflow_tracing()
@@ -427,7 +428,7 @@ class TestMlflowTracingIdempotency:
             "sys.modules",
             {"mlflow": mock_mlflow, "mlflow.anthropic": mock_mlflow.anthropic},
         ):
-            from strike.infra.tracing import setup_mlflow_tracing, is_mlflow_enabled
+            from open_agent_tag.infra.tracing import is_mlflow_enabled, setup_mlflow_tracing
 
             setup_mlflow_tracing()
             assert is_mlflow_enabled() is True

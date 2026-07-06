@@ -4014,7 +4014,7 @@ wheels = [
 ]
 
 [[package]]
-name = "strike"
+name = "open-agent-tag"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [

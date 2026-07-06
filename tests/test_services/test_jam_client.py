@@ -1,4 +1,4 @@
-"""Tests for strike.services.jam.client — Jam.dev MCP HTTP client."""
+"""Tests for open_agent_tag.services.jam.client — Jam.dev MCP HTTP client."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from strike.services.jam.client import JamClient
+from open_agent_tag.services.jam.client import JamClient
 
 
 @pytest.fixture

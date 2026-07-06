@@ -6,13 +6,13 @@ import json
 
 import pytest
 
-from strike.db.models.enums import (
+from open_agent_tag.db.models.enums import (
     ConversationSource,
     MessageRole,
     MessageType,
 )
-from strike.db.repositories.conversation_repo import ConversationRepository
-from strike.db.repositories.message_repo import MessageRepository
+from open_agent_tag.db.repositories.conversation_repo import ConversationRepository
+from open_agent_tag.db.repositories.message_repo import MessageRepository
 
 pytestmark = pytest.mark.asyncio
 
@@ -81,15 +81,17 @@ async def test_cursor_pagination(db_session, user_factory):
             user_id=user.id,
         )
 
-    # Get first 2
+    # Get the latest 2, returned oldest -> newest for rendering.
     page1 = await msg_repo.get_conversation_history(conv.id, limit=2)
     assert len(page1) == 2
-    assert page1[0].sequence == 1
-    assert page1[1].sequence == 2
+    assert page1[0].sequence == 4
+    assert page1[1].sequence == 5
 
     # Get messages before seq 5 with limit 2
     page2 = await msg_repo.get_conversation_history(conv.id, limit=2, before_sequence=5)
     assert len(page2) == 2
+    assert page2[0].sequence == 3
+    assert page2[1].sequence == 4
 
 
 async def test_update_tool_message(db_session, user_factory):

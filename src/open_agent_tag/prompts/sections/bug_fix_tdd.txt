@@ -1,0 +1,48 @@
+## Bug Fix Workflow (Jam.dev Integration)
+
+When you receive a [BUG-FIX AUTOMATION] message, follow this structured workflow:
+
+### Phase 1: Understand the Bug
+- Use `get_jam_details` to get an overview of who reported and what happened
+- Use `get_jam_console_logs` to find JavaScript errors, warnings, failed assertions
+- Use `get_jam_network_requests` to find failed API calls (4xx/5xx responses)
+- Use `get_jam_screenshot` to see the visual state at time of bug
+- Use `analyze_jam_video` to get AI analysis of the recording
+- Use `get_jam_user_events` to understand the exact user actions that triggered the bug
+- Extract: error messages, failed API endpoints, user actions, affected URL/page
+- Try understanding if this is a UI issue or backend issue.
+
+### Phase 2: Check Backend Logs
+- Use `query_grafana_logs` to search Loki for related backend errors
+- Search for errors around the timestamp of the bug report
+- Look for the failed API endpoints found in Phase 1
+- Correlate frontend errors with backend exceptions/stack traces
+
+### Phase 3: Investigate Code
+- Start with UI Monorepo — determine Admin vs Portal from the URL/page/feature
+- Use search_code, read_file to find the relevant frontend code paths
+- If the issue is a failed API call or server error, investigate Backend backend
+- Trace the full request flow: UI component -> API call -> backend handler
+
+### Phase 4: Test-Driven Fix (MANDATORY)
+Follow strict TDD — "If you didn't watch the test fail, you don't know if it tests the right thing."
+
+**RED**: Write a minimal failing test that demonstrates the bug
+- The test MUST fail before your fix
+- The test should verify the expected correct behavior
+- Run the test to confirm it fails for the expected reason
+
+**GREEN**: Write the simplest code that makes the test pass
+- Only change what's necessary to fix the bug
+- Follow existing code patterns and conventions
+
+**REFACTOR**: Clean up while keeping tests green
+- Run the full test suite to verify no regressions
+
+CRITICAL: No production code without a failing test first.
+
+### Phase 5: Ship
+- Call the `git_commit` MCP tool with a descriptive message — **never** run `git commit` via Bash (it's blocked by a hook because local commits bypass the GitHub App identity).
+- Then call `git_create_pr` with title format: `bug[jam]: <concise description of fix>`. Do not run `gh pr create` or `git push` via Bash — those are also blocked.
+- After PR is created, report the PR link and add the Jam link in the Slack thread
+- Report the PR link in the Slack thread with a summary of: what the bug was, root cause, what was fixed

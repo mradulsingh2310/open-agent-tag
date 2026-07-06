@@ -1,7 +1,7 @@
 """Tests for Lucid Charts tool registration in mcp_server.py.
 
 Search/metadata/create/edit tools are now provided by the Lucid MCP server.
-Only the PNG export tool remains as a Strike tool.
+Only the PNG export tool remains as a Open Agent Tag tool.
 """
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from strike.tools.schemas import _TOOL_GROUPS, _TOOL_SCHEMAS, _validate_tool_args
+from open_agent_tag.tools.schemas import _TOOL_GROUPS, _TOOL_SCHEMAS, _validate_tool_args
 
 
 class TestLucidToolGroup:
@@ -54,7 +54,7 @@ class TestDispatcherLucid:
     """Test ToolDispatcher handler methods for Lucid."""
 
     def _make_dispatcher(self, lucid_export_client=None):
-        from strike.tools.dispatcher import ToolDispatcher
+        from open_agent_tag.tools.dispatcher import ToolDispatcher
 
         return ToolDispatcher(
             repo_manager=MagicMock(),

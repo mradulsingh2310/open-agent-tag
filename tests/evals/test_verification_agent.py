@@ -11,20 +11,22 @@ from tests.evals.models import ReviewAgent
 
 # Java
 from tests.evals.scenarios.java.verification import MIXED_FINDINGS_EASY, SEVERITY_INFLATION
+from tests.evals.scenarios.python.goated import CORRECT_EVAL_USAGE
+
 # Python
 from tests.evals.scenarios.python.verification import (
     CORRECT_EXCEPTION_CHAINING,
-    REAL_BUG_AMONG_CLEAN,
     CORRECT_GLOBALS,
-)
-from tests.evals.scenarios.python.goated import CORRECT_EVAL_USAGE
-# TypeScript
-from tests.evals.scenarios.typescript.verification import (
-    CORRECT_NULLISH_COALESCING,
-    MEMORY_LEAK_IN_CACHE,
-    CORRECT_ERROR_BOUNDARY,
+    REAL_BUG_AMONG_CLEAN,
 )
 from tests.evals.scenarios.typescript.goated import CORRECT_DYNAMIC_IMPORT
+
+# TypeScript
+from tests.evals.scenarios.typescript.verification import (
+    CORRECT_ERROR_BOUNDARY,
+    CORRECT_NULLISH_COALESCING,
+    MEMORY_LEAK_IN_CACHE,
+)
 
 CQ = ReviewAgent.CODE_QUALITY
 SEC = ReviewAgent.SECURITY

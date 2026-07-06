@@ -13,7 +13,7 @@ import tempfile
 
 import pytest
 
-from strike.services.snapshot import Patch, SnapshotService
+from open_agent_tag.services.snapshot import Patch, SnapshotService
 
 pytestmark = pytest.mark.asyncio
 

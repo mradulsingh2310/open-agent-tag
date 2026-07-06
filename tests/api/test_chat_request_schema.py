@@ -1,15 +1,16 @@
 """Tests for the updated ChatRequest schema that accepts both simple and AI SDK formats."""
 
 import pytest
-from strike.api.schemas import ChatRequest
+
+from open_agent_tag.api.schemas import ChatRequest
 
 
 class TestChatRequestSimpleFormat:
     """Tests for the original simple format: { message, conversation_id }."""
 
     def test_simple_format_basic(self):
-        req = ChatRequest(message="Hello Strike")
-        assert req.resolve_message_text() == "Hello Strike"
+        req = ChatRequest(message="Hello Open Agent Tag")
+        assert req.resolve_message_text() == "Hello Open Agent Tag"
         assert req.resolve_conversation_id() is None
 
     def test_simple_format_with_conversation_id(self):

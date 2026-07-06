@@ -1,4 +1,4 @@
-"""Tests for strike.agents.base — AgentBase utility methods."""
+"""Tests for open_agent_tag.agents.base — AgentBase utility methods."""
 
 from __future__ import annotations
 
@@ -6,9 +6,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from strike.agents.base import AgentBase
-from strike.common.cost import CostTracker
-from strike.common.config import Settings
+from open_agent_tag.agents.base import AgentBase
+from open_agent_tag.common.config import Settings
+from open_agent_tag.common.cost import CostTracker
 
 
 class TestCreateTrackedClient:
@@ -18,7 +18,7 @@ class TestCreateTrackedClient:
         config.model_pricing = {"claude-sonnet-4-6": {"input": 3.0, "output": 15.0}}
         tracker = CostTracker("test")
 
-        with patch("strike.agents.base.TrackedAnthropic") as MockTracked:
+        with patch("open_agent_tag.agents.base.TrackedAnthropic") as MockTracked:
             AgentBase.create_tracked_client(config, tracker)
 
             MockTracked.assert_called_once_with(
@@ -105,7 +105,7 @@ class TestEmitMetrics:
         pricing = {"claude-sonnet-4-6": {"input": 3.0, "output": 15.0}}
         tracker.record("claude-sonnet-4-6", 1000, 500, pricing)
 
-        with patch("strike.agents.base.get_instruments") as mock_get:
+        with patch("open_agent_tag.agents.base.get_instruments") as mock_get:
             mock_duration = MagicMock()
             mock_rounds = MagicMock()
             mock_tokens_in = MagicMock()
@@ -139,7 +139,7 @@ class TestEmitMetrics:
 
     def test_no_instruments_no_crash(self):
         tracker = CostTracker("test")
-        with patch("strike.agents.base.get_instruments") as mock_get:
+        with patch("open_agent_tag.agents.base.get_instruments") as mock_get:
             mock_get.return_value = {
                 "agent_duration": None,
                 "agent_rounds": None,
@@ -158,7 +158,7 @@ class TestEmitMetrics:
 
 class TestIncrementQueryCounter:
     def test_increments_counter(self):
-        with patch("strike.agents.base.get_instruments") as mock_get:
+        with patch("open_agent_tag.agents.base.get_instruments") as mock_get:
             mock_counter = MagicMock()
             mock_get.return_value = {"query_count": mock_counter}
 
@@ -167,7 +167,7 @@ class TestIncrementQueryCounter:
             mock_counter.add.assert_called_once_with(1)
 
     def test_no_counter_no_crash(self):
-        with patch("strike.agents.base.get_instruments") as mock_get:
+        with patch("open_agent_tag.agents.base.get_instruments") as mock_get:
             mock_get.return_value = {"query_count": None}
 
             AgentBase.increment_query_counter()  # Should not raise
@@ -175,7 +175,7 @@ class TestIncrementQueryCounter:
 
 class TestIncrementErrorCounter:
     def test_increments_error_counter(self):
-        with patch("strike.agents.base.get_instruments") as mock_get:
+        with patch("open_agent_tag.agents.base.get_instruments") as mock_get:
             mock_counter = MagicMock()
             mock_get.return_value = {"query_errors": mock_counter}
 
@@ -184,7 +184,7 @@ class TestIncrementErrorCounter:
             mock_counter.add.assert_called_once_with(1)
 
     def test_no_counter_no_crash(self):
-        with patch("strike.agents.base.get_instruments") as mock_get:
+        with patch("open_agent_tag.agents.base.get_instruments") as mock_get:
             mock_get.return_value = {"query_errors": None}
 
             AgentBase.increment_error_counter()  # Should not raise

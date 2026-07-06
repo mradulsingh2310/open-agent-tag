@@ -1,4 +1,4 @@
-"""Tests for strike/handlers/question_blocks.py — Block Kit builders."""
+"""Tests for src/open_agent_tag/handlers/question_blocks.py — Block Kit builders."""
 
 from __future__ import annotations
 
@@ -6,12 +6,11 @@ import json
 
 import pytest
 
-from strike.handlers.question_blocks import (
+from open_agent_tag.handlers.question_blocks import (
     build_answered_blocks,
     build_question_modal,
     build_question_preview_blocks,
 )
-
 
 # ── Fixtures ──────────────────────────────────────────────────────────
 

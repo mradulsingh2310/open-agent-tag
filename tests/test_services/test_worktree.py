@@ -1,4 +1,4 @@
-"""Tests for strike/services/worktree.py - WorktreeManager.
+"""Tests for open-agent-tag/services/worktree.py - WorktreeManager.
 
 Includes unit tests with mocked git commands and integration tests
 for worktree lifecycle management.
@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from strike.services.worktree import WorktreeManager
+from open_agent_tag.services.worktree import WorktreeManager
 
 
 class TestWorktreeManagerInit:
@@ -40,11 +40,11 @@ class TestWorktreeManagerHelpers:
 
     def test_base_repo_dir(self):
         manager = WorktreeManager(base_repos="/repos")
-        assert manager._base_repo_dir("zeus") == "/repos/zeus"
+        assert manager._base_repo_dir("backend") == "/repos/backend"
 
     def test_worktree_path(self):
         manager = WorktreeManager(worktree_root="/worktrees")
-        assert manager._worktree_path("task123", "zeus") == "/worktrees/task123/zeus"
+        assert manager._worktree_path("task123", "backend") == "/worktrees/task123/backend"
 
 
 class TestWorktreeManagerGit:
@@ -103,11 +103,11 @@ class TestWorktreeManagerCreate:
 
         result = await manager.create_worktree(
             task_id="task_abc123",
-            repo="zeus",
+            repo="backend",
         )
 
         assert "task_abc123" in result
-        assert "zeus" in result
+        assert "backend" in result
 
     @pytest.mark.asyncio
     async def test_create_worktree_from_pr(self, manager, mock_git):
@@ -123,7 +123,7 @@ class TestWorktreeManagerCreate:
 
         result = await manager.create_worktree(
             task_id="task_pr",
-            repo="zeus",
+            repo="backend",
             from_pr=142,
         )
 
@@ -145,7 +145,7 @@ class TestWorktreeManagerCreate:
 
         result = await manager.create_worktree(
             task_id="task_branch",
-            repo="zeus",
+            repo="backend",
             branch="feature/auth",
         )
 
@@ -166,7 +166,7 @@ class TestWorktreeManagerCreate:
 
         result = await manager.create_worktree(
             task_id="task_new",
-            repo="zeus",
+            repo="backend",
             new_branch="feature/oauth",
         )
 
@@ -185,7 +185,7 @@ class TestWorktreeManagerCreate:
         with pytest.raises(RuntimeError, match="Failed to create worktree"):
             await manager.create_worktree(
                 task_id="task_fail",
-                repo="zeus",
+                repo="backend",
             )
 
     @pytest.mark.asyncio
@@ -200,7 +200,7 @@ class TestWorktreeManagerCreate:
         with pytest.raises(RuntimeError, match="Failed to create worktree from PR"):
             await manager.create_worktree(
                 task_id="task_pr_fail",
-                repo="zeus",
+                repo="backend",
                 from_pr=142,
             )
 
@@ -216,7 +216,7 @@ class TestWorktreeManagerCreate:
         with pytest.raises(RuntimeError, match="Failed to create worktree for branch"):
             await manager.create_worktree(
                 task_id="task_branch_fail",
-                repo="zeus",
+                repo="backend",
                 branch="feature/auth",
             )
 
@@ -234,7 +234,7 @@ class TestWorktreeManagerCleanup:
     @pytest.mark.asyncio
     async def test_cleanup_worktree(self, manager, tmp_path):
         task_dir = tmp_path / "worktrees" / "task_cleanup"
-        repo_dir = task_dir / "zeus"
+        repo_dir = task_dir / "backend"
         repo_dir.mkdir(parents=True)
 
         git_calls = []
@@ -245,7 +245,7 @@ class TestWorktreeManagerCleanup:
 
         manager._git = tracking_git
 
-        await manager.cleanup_worktree("task_cleanup", "zeus")
+        await manager.cleanup_worktree("task_cleanup", "backend")
 
         assert not repo_dir.exists()
         prune_call = next((c for c in git_calls if "prune" in c), None)
@@ -253,7 +253,7 @@ class TestWorktreeManagerCleanup:
 
     @pytest.mark.asyncio
     async def test_cleanup_worktree_nonexistent(self, manager, tmp_path):
-        base_repo = tmp_path / "repos" / "zeus"
+        base_repo = tmp_path / "repos" / "backend"
         base_repo.mkdir(parents=True)
 
         git_calls = []
@@ -264,13 +264,13 @@ class TestWorktreeManagerCleanup:
 
         manager._git = tracking_git
 
-        await manager.cleanup_worktree("nonexistent", "zeus")
+        await manager.cleanup_worktree("nonexistent", "backend")
 
     @pytest.mark.asyncio
     async def test_cleanup_task(self, manager, tmp_path):
         task_dir = tmp_path / "worktrees" / "task_multi"
-        (task_dir / "zeus").mkdir(parents=True)
-        (task_dir / "athena").mkdir(parents=True)
+        (task_dir / "backend").mkdir(parents=True)
+        (task_dir / "admin").mkdir(parents=True)
 
         git_calls = []
 
@@ -343,14 +343,14 @@ class TestWorktreeManagerList:
     async def test_list_active_with_worktrees(self, manager, tmp_path):
         worktree_root = tmp_path / "worktrees"
 
-        task1_zeus = worktree_root / "task1" / "zeus"
-        task1_zeus.mkdir(parents=True)
+        task1_backend = worktree_root / "task1" / "backend"
+        task1_backend.mkdir(parents=True)
 
-        task1_athena = worktree_root / "task1" / "athena"
-        task1_athena.mkdir(parents=True)
+        task1_admin = worktree_root / "task1" / "admin"
+        task1_admin.mkdir(parents=True)
 
-        task2_zeus = worktree_root / "task2" / "zeus"
-        task2_zeus.mkdir(parents=True)
+        task2_backend = worktree_root / "task2" / "backend"
+        task2_backend.mkdir(parents=True)
 
         result = await manager.list_active()
 
@@ -361,8 +361,8 @@ class TestWorktreeManagerList:
 
         assert "task1" in task_ids
         assert "task2" in task_ids
-        assert "zeus" in repos
-        assert "athena" in repos
+        assert "backend" in repos
+        assert "admin" in repos
 
     @pytest.mark.asyncio
     async def test_list_active_no_worktree_root(self, manager):
@@ -393,7 +393,7 @@ class TestWorktreeManagerIntegration:
     @pytest.mark.asyncio
     async def test_full_worktree_lifecycle(self, manager, tmp_path):
         worktree_root = tmp_path / "worktrees"
-        base_repo = tmp_path / "repos" / "zeus"
+        base_repo = tmp_path / "repos" / "backend"
         base_repo.mkdir(parents=True)
 
         async def mock_git(*args, cwd):
@@ -403,7 +403,7 @@ class TestWorktreeManagerIntegration:
 
         wt_path = await manager.create_worktree(
             task_id="lifecycle_task",
-            repo="zeus",
+            repo="backend",
             new_branch="feature/test",
         )
 
@@ -415,17 +415,17 @@ class TestWorktreeManagerIntegration:
         assert len(active) == 1
         assert active[0]["task_id"] == "lifecycle_task"
 
-        await manager.cleanup_worktree("lifecycle_task", "zeus")
+        await manager.cleanup_worktree("lifecycle_task", "backend")
 
         active = await manager.list_active()
         assert len(active) == 0
 
     @pytest.mark.asyncio
     async def test_multiple_repos_same_task(self, manager, tmp_path):
-        base_zeus = tmp_path / "repos" / "zeus"
-        base_athena = tmp_path / "repos" / "athena"
-        base_zeus.mkdir(parents=True)
-        base_athena.mkdir(parents=True)
+        base_backend = tmp_path / "repos" / "backend"
+        base_admin = tmp_path / "repos" / "admin"
+        base_backend.mkdir(parents=True)
+        base_admin.mkdir(parents=True)
 
         async def mock_git(*args, cwd):
             return (0, "", "")
@@ -434,11 +434,11 @@ class TestWorktreeManagerIntegration:
 
         path1 = await manager.create_worktree(
             task_id="multi_repo_task",
-            repo="zeus",
+            repo="backend",
         )
         path2 = await manager.create_worktree(
             task_id="multi_repo_task",
-            repo="athena",
+            repo="admin",
         )
 
         os.makedirs(path1, exist_ok=True)
@@ -458,7 +458,7 @@ class TestWorktreeManagerIntegration:
 
         for i in range(5):
             task_dir = worktree_root / f"task_{i}"
-            (task_dir / "zeus").mkdir(parents=True)
+            (task_dir / "backend").mkdir(parents=True)
 
         async def mock_git(*args, cwd):
             return (0, "", "")
@@ -484,7 +484,7 @@ class TestWorktreeManagerEdgeCases:
     @pytest.mark.asyncio
     async def test_cleanup_worktree_with_stuck_directory(self, manager, tmp_path):
         task_dir = tmp_path / "worktrees" / "stuck_task"
-        repo_dir = task_dir / "zeus"
+        repo_dir = task_dir / "backend"
         repo_dir.mkdir(parents=True)
 
         async def failing_git(*args, cwd):
@@ -492,7 +492,7 @@ class TestWorktreeManagerEdgeCases:
 
         manager._git = failing_git
 
-        await manager.cleanup_worktree("stuck_task", "zeus")
+        await manager.cleanup_worktree("stuck_task", "backend")
 
         assert not repo_dir.exists()
 
@@ -505,7 +505,7 @@ class TestWorktreeManagerEdgeCases:
 
         result = await manager.create_worktree(
             task_id="new_task",
-            repo="zeus",
+            repo="backend",
         )
 
         parent_dir = os.path.dirname(result)
@@ -523,14 +523,14 @@ class TestWorktreeManagerEdgeCases:
 
         await manager.create_worktree(
             task_id="very_long_task_id_that_should_be_truncated",
-            repo="zeus",
+            repo="backend",
         )
 
         worktree_call = next((c for c in calls if "worktree" in c), None)
         branch_arg_idx = worktree_call.index("-b") + 1
         branch_name = worktree_call[branch_arg_idx]
-        assert branch_name.startswith("strike/")
-        assert len(branch_name) <= 16
+        assert branch_name.startswith("open-agent-tag/")
+        assert len(branch_name) <= 32
 
     @pytest.mark.asyncio
     async def test_priority_from_pr_over_branch(self, manager, tmp_path):
@@ -544,7 +544,7 @@ class TestWorktreeManagerEdgeCases:
 
         await manager.create_worktree(
             task_id="priority_task",
-            repo="zeus",
+            repo="backend",
             branch="feature/auth",
             from_pr=142,
         )
@@ -564,7 +564,7 @@ class TestWorktreeManagerEdgeCases:
 
         await manager.create_worktree(
             task_id="priority_task2",
-            repo="zeus",
+            repo="backend",
             branch="feature/auth",
             new_branch="feature/oauth",
         )

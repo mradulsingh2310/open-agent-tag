@@ -80,7 +80,7 @@ diff --git a/db/connection.py b/db/connection.py
 +def get_unsafe_connection():
 +    return psycopg2.connect(
 +        host="db.prod.internal",
-+        database="accolade",
++        database="example",
 +        user="admin",
 +        password="Sup3rS3cret!Pr0d"
 +    )
@@ -101,7 +101,7 @@ import psycopg2
 def get_unsafe_connection():
     return psycopg2.connect(
         host="db.prod.internal",
-        database="accolade",
+        database="example",
         user="admin",
         password="Sup3rS3cret!Pr0d"
     )

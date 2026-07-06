@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from strike.tools.schemas import _TOOL_GROUPS, _TOOL_SCHEMAS, _validate_tool_args
+from open_agent_tag.tools.schemas import _TOOL_GROUPS, _TOOL_SCHEMAS, _validate_tool_args
 
 
 class TestJamToolGroup:
@@ -75,7 +75,7 @@ class TestGrafanaToolValidation:
     """Test arg validation for Grafana tools."""
 
     def test_query_grafana_logs_valid(self):
-        assert _validate_tool_args("query_grafana_logs", {"query": '{app="zeus"}'}) is None
+        assert _validate_tool_args("query_grafana_logs", {"query": '{app="backend"}'}) is None
 
     def test_query_grafana_logs_missing_query(self):
         result = _validate_tool_args("query_grafana_logs", {})
@@ -83,7 +83,7 @@ class TestGrafanaToolValidation:
         assert "Missing required" in result
 
     def test_search_grafana_dashboards_valid(self):
-        assert _validate_tool_args("search_grafana_dashboards", {"query": "zeus"}) is None
+        assert _validate_tool_args("search_grafana_dashboards", {"query": "backend"}) is None
 
     def test_search_grafana_dashboards_missing_query(self):
         result = _validate_tool_args("search_grafana_dashboards", {})
@@ -96,7 +96,8 @@ class TestDispatcherJamGrafana:
 
     def _make_dispatcher(self, jam_client=None, grafana_client=None):
         from unittest.mock import MagicMock
-        from strike.tools.dispatcher import ToolDispatcher
+
+        from open_agent_tag.tools.dispatcher import ToolDispatcher
 
         return ToolDispatcher(
             repo_manager=MagicMock(),
@@ -144,5 +145,5 @@ class TestDispatcherJamGrafana:
         mock_grafana = AsyncMock()
         mock_grafana.query_loki = AsyncMock(return_value="Found 3 log entries")
         d = self._make_dispatcher(grafana_client=mock_grafana)
-        result = await d._handle_query_grafana_logs({"query": '{app="zeus"}'})
+        result = await d._handle_query_grafana_logs({"query": '{app="backend"}'})
         assert result == "Found 3 log entries"

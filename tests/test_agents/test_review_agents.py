@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from strike.agents.review_definitions import (
+from open_agent_tag.agents.review_definitions import (
     ALL_REVIEW_AGENTS,
     CODE_QUALITY_REVIEWER,
     CONTEXT_REVIEWER,
@@ -39,13 +39,13 @@ class TestReviewAgentRegistry:
         assert len(ALL_REVIEW_AGENTS) == 8
 
     def test_review_agents_in_main_registry(self):
-        from strike.agents.definitions import ALL_SUB_AGENTS
+        from open_agent_tag.agents.definitions import ALL_SUB_AGENTS
 
         for name in self.EXPECTED_AGENTS:
             assert name in ALL_SUB_AGENTS, f"{name} missing from main ALL_SUB_AGENTS"
 
     def test_main_registry_still_has_original_agents(self):
-        from strike.agents.definitions import ALL_SUB_AGENTS
+        from open_agent_tag.agents.definitions import ALL_SUB_AGENTS
 
         original_agents = [
             "code-explorer",
@@ -83,16 +83,16 @@ class TestReviewAgentDefinitions:
             assert agent.prompt, f"{name} has empty prompt"
             assert len(agent.prompt) > 100, f"{name} prompt too short"
 
-    def test_all_agents_have_strike_tools(self):
-        strike_tools = {
-            "mcp__strike__call_tool",
-            "mcp__strike__list_tools",
-            "mcp__strike__process_large_result",
+    def test_all_agents_have_open_agent_tag_tools(self):
+        open_agent_tag_tools = {
+            "mcp__open_agent_tag__call_tool",
+            "mcp__open_agent_tag__list_tools",
+            "mcp__open_agent_tag__process_large_result",
         }
         for name, agent in ALL_REVIEW_AGENTS.items():
             agent_tools = set(agent.tools)
-            assert strike_tools.issubset(agent_tools), (
-                f"{name} missing Strike meta-tools: {strike_tools - agent_tools}"
+            assert open_agent_tag_tools.issubset(agent_tools), (
+                f"{name} missing Open Agent Tag meta-tools: {open_agent_tag_tools - agent_tools}"
             )
 
     def test_feedback_learner_has_write_tools(self):
@@ -109,7 +109,7 @@ class TestReviewAgentDefinitions:
         assert "Grep" in tools
 
     def test_triage_is_lightweight(self):
-        """Triage agent should not have file system tools — only Strike meta-tools."""
+        """Triage agent should not have file system tools — only Open Agent Tag meta-tools."""
         tools = set(PR_TRIAGE.tools)
         assert "Read" not in tools
         assert "Write" not in tools

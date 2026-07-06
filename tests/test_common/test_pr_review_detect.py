@@ -1,10 +1,10 @@
-"""Tests for strike/common/pr_review_detect.py."""
+"""Tests for src/open_agent_tag/common/pr_review_detect.py."""
 
 from __future__ import annotations
 
 import pytest
 
-from strike.common.pr_review_detect import detect_pr_review
+from open_agent_tag.common.pr_review_detect import detect_pr_review
 
 
 class TestDetectPrReview:

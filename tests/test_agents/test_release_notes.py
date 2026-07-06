@@ -1,4 +1,4 @@
-"""Tests for strike.services.release_notes — pure functions + mocked generator."""
+"""Tests for open_agent_tag.services.release_notes — pure functions + mocked generator."""
 
 from __future__ import annotations
 
@@ -7,15 +7,14 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from strike.common.cost import CostTracker, TrackedAnthropic
-from strike.tools.dispatcher import _filter_diff_files
-from strike.services.release_notes import (
+from open_agent_tag.common.config import ChangelogAppConfig, ChangelogConfig
+from open_agent_tag.common.cost import CostTracker, TrackedAnthropic
+from open_agent_tag.services.release_notes import (
     ReleaseNotesGenerator,
     _build_index_html,
     _classify_pr_files,
 )
-from strike.common.config import ChangelogAppConfig, ChangelogConfig
-
+from open_agent_tag.tools.dispatcher import _filter_diff_files
 
 # ── Helper to build generator ──────────────────────────────────────────
 
@@ -59,23 +58,23 @@ class TestGenerateForDeploy:
     async def test_no_changelog_config(self):
         gen = _make_generator()
         repo = MagicMock()
-        repo.name = "Zeus"
+        repo.name = "Backend"
         repo.changelog = None
         gen._config.repos = [repo]
 
-        result = await gen.generate_for_deploy("Zeus", "v1.0.0")
+        result = await gen.generate_for_deploy("Backend", "v1.0.0")
         assert "No changelog config" in result
 
     async def test_no_previous_tag_creates_initial(self):
         gen = _make_generator()
         repo = MagicMock()
-        repo.name = "Zeus"
+        repo.name = "Backend"
         repo.changelog = MagicMock(enabled=True)
         gen._config.repos = [repo]
         gen._github.get_previous_tag = AsyncMock(return_value=None)
         gen._publish_to_confluence = AsyncMock(return_value="https://confluence/page/123")
 
-        result = await gen.generate_for_deploy("Zeus", "v1.0.0")
+        result = await gen.generate_for_deploy("Backend", "v1.0.0")
 
         gen._publish_to_confluence.assert_awaited_once()
         call_args = gen._publish_to_confluence.call_args
@@ -86,31 +85,31 @@ class TestGenerateForDeploy:
     async def test_no_commits_returns_message(self):
         gen = _make_generator()
         repo = MagicMock()
-        repo.name = "Zeus"
+        repo.name = "Backend"
         repo.changelog = MagicMock(enabled=True)
         gen._config.repos = [repo]
         gen._github.get_previous_tag = AsyncMock(return_value="v0.9.0")
         gen._github.compare_tags = AsyncMock(return_value={"commits": []})
 
-        result = await gen.generate_for_deploy("Zeus", "v1.0.0")
+        result = await gen.generate_for_deploy("Backend", "v1.0.0")
         assert "No commits found" in result
 
     async def test_compare_fails_returns_error(self):
         gen = _make_generator()
         repo = MagicMock()
-        repo.name = "Zeus"
+        repo.name = "Backend"
         repo.changelog = MagicMock(enabled=True)
         gen._config.repos = [repo]
         gen._github.get_previous_tag = AsyncMock(return_value="v0.9.0")
         gen._github.compare_tags = AsyncMock(return_value=None)
 
-        result = await gen.generate_for_deploy("Zeus", "v1.0.0")
+        result = await gen.generate_for_deploy("Backend", "v1.0.0")
         assert "Failed to compare" in result
 
     async def test_no_prs_returns_message(self):
         gen = _make_generator()
         repo = MagicMock()
-        repo.name = "Zeus"
+        repo.name = "Backend"
         repo.changelog = MagicMock(enabled=True)
         gen._config.repos = [repo]
         gen._github.get_previous_tag = AsyncMock(return_value="v0.9.0")
@@ -121,13 +120,13 @@ class TestGenerateForDeploy:
         )
         gen._github.get_prs_for_commits = AsyncMock(return_value=[])
 
-        result = await gen.generate_for_deploy("Zeus", "v1.0.0")
+        result = await gen.generate_for_deploy("Backend", "v1.0.0")
         assert "No relevant PRs" in result
 
     async def test_happy_path_calls_triage_and_agentic(self):
         gen = _make_generator()
         repo = MagicMock()
-        repo.name = "Zeus"
+        repo.name = "Backend"
         repo.changelog = MagicMock(enabled=True, apps=[])
         gen._config.repos = [repo]
         gen._github.get_previous_tag = AsyncMock(return_value="v0.9.0")
@@ -155,7 +154,7 @@ class TestGenerateForDeploy:
         gen._generate_release_title = AsyncMock(return_value="Add new auth feature")
         gen._publish_to_confluence = AsyncMock(return_value="https://confluence/page/999")
 
-        result = await gen.generate_for_deploy("Zeus", "v1.0.0")
+        result = await gen.generate_for_deploy("Backend", "v1.0.0")
 
         gen._triage_prs.assert_awaited_once()
         gen._agentic_generation.assert_awaited_once()
@@ -163,9 +162,9 @@ class TestGenerateForDeploy:
         assert gen._generate_release_title.await_count == 1
         call_args = gen._generate_release_title.call_args
         assert call_args.args[0] == "# Final notes"
-        assert call_args.args[1] == "Zeus"
+        assert call_args.args[1] == "Backend"
         gen._publish_to_confluence.assert_awaited_once_with(
-            "Zeus",
+            "Backend",
             "v1.0.0",
             "# Final notes",
             "Add new auth feature",
@@ -177,8 +176,8 @@ class TestGenerateForDeploy:
         repo = MagicMock()
         repo.name = "UI Monorepo"
         app_config = MagicMock()
-        app_config.name = "Athena"
-        app_config.staging_workflow = "athena-promote-staging.yaml"
+        app_config.name = "Admin"
+        app_config.staging_workflow = "admin-promote-staging.yaml"
         repo.changelog = MagicMock(enabled=True, apps=[app_config], staging_workflow="")
         gen._config.repos = [repo]
         gen._github.get_previous_tag = AsyncMock(return_value="v0.9.0")
@@ -207,9 +206,9 @@ class TestGenerateForDeploy:
         gen._generate_release_title = AsyncMock(return_value="title")
         gen._publish_to_confluence = AsyncMock(return_value="url")
 
-        await gen.generate_for_deploy("UI Monorepo", "v2.0.0", app_name="Athena")
+        await gen.generate_for_deploy("UI Monorepo", "v2.0.0", app_name="Admin")
 
-        gen._filter_prs_for_app.assert_awaited_once_with("UI Monorepo", "Athena", prs)
+        gen._filter_prs_for_app.assert_awaited_once_with("UI Monorepo", "Admin", prs)
         # Only 1 PR after filtering
         triage_call = gen._triage_prs.call_args
         assert len(triage_call.args[0]) == 1
@@ -217,7 +216,7 @@ class TestGenerateForDeploy:
     async def test_caps_prs_at_max(self):
         gen = _make_generator()
         repo = MagicMock()
-        repo.name = "Zeus"
+        repo.name = "Backend"
         repo.changelog = MagicMock(enabled=True, apps=[])
         gen._config.repos = [repo]
         gen._github.get_previous_tag = AsyncMock(return_value="v0.9.0")
@@ -237,7 +236,7 @@ class TestGenerateForDeploy:
         gen._generate_release_title = AsyncMock(return_value="title")
         gen._publish_to_confluence = AsyncMock(return_value="url")
 
-        await gen.generate_for_deploy("Zeus", "v1.0.0")
+        await gen.generate_for_deploy("Backend", "v1.0.0")
 
         # Should be capped at 30
         triage_prs = gen._triage_prs.call_args.args[0]
@@ -379,13 +378,13 @@ class TestAgenticGeneration:
         app_config = ChangelogConfig(enabled=True)
 
         with patch(
-            "strike.services.release_notes.run_release_notes_agent", new_callable=AsyncMock
+            "open_agent_tag.services.release_notes.run_release_notes_agent", new_callable=AsyncMock
         ) as mock_agent:
             mock_agent.return_value = "<h1>Summary</h1><p>OAuth2 login</p>"
 
             result = await gen._agentic_generation(
-                repo_name="Zeus",
-                display_name="Zeus",
+                repo_name="Backend",
+                display_name="Backend",
                 tag="v1.0.0",
                 prs=prs,
                 triage_results=triage,
@@ -418,8 +417,8 @@ class TestAgenticGeneration:
         app_config = ChangelogConfig(enabled=True)
 
         result = await gen._agentic_generation(
-            repo_name="Zeus",
-            display_name="Zeus",
+            repo_name="Backend",
+            display_name="Backend",
             tag="v1.0.0",
             prs=prs,
             triage_results=triage,
@@ -438,7 +437,7 @@ class TestChangelogSystemPrompt:
     def test_standard_prompt(self):
         gen = _make_generator()
         app_config = ChangelogConfig(enabled=True)
-        prompt = gen._build_system_prompt(app_config, repo_name="Zeus")
+        prompt = gen._build_system_prompt(app_config, repo_name="Backend")
 
         assert "release notes generator" in prompt
         assert "Summary" in prompt
@@ -450,27 +449,27 @@ class TestChangelogSystemPrompt:
     def test_in_depth_testing_prompt(self):
         gen = _make_generator()
         app_config = ChangelogAppConfig(
-            name="Athena",
-            staging_workflow="athena-promote-staging.yaml",
-            staging_url="https://athena.staging.accoladehq.com/",
+            name="Admin",
+            staging_workflow="admin-promote-staging.yaml",
+            staging_url="https://admin.staging.example.com/",
             in_depth_testing=True,
         )
-        prompt = gen._build_system_prompt(app_config, repo_name="Zeus")
+        prompt = gen._build_system_prompt(app_config, repo_name="Backend")
 
         assert "In-Depth Testing" in prompt
-        assert "athena.staging.accoladehq.com" in prompt
+        assert "admin.staging.example.com" in prompt
         assert "step-by-step" in prompt.lower()
         assert "[Required]" in prompt
 
     def test_in_depth_without_url_skips_section(self):
         gen = _make_generator()
         app_config = ChangelogAppConfig(
-            name="Athena",
-            staging_workflow="athena-promote-staging.yaml",
+            name="Admin",
+            staging_workflow="admin-promote-staging.yaml",
             staging_url="",
             in_depth_testing=True,
         )
-        prompt = gen._build_system_prompt(app_config, repo_name="Zeus")
+        prompt = gen._build_system_prompt(app_config, repo_name="Backend")
         assert "In-Depth Testing" not in prompt
 
     def test_monorepo_context_in_prompt(self):
@@ -479,11 +478,11 @@ class TestChangelogSystemPrompt:
         prompt = gen._build_system_prompt(
             app_config,
             repo_name="UI Monorepo",
-            app_paths=["apps/athena/**"],
-            all_app_paths={"Athena": ["apps/athena/**"], "Apollo": ["apps/apollo/**"]},
+            app_paths=["apps/admin/**"],
+            all_app_paths={"Admin": ["apps/admin/**"], "Portal": ["apps/portal/**"]},
         )
         assert "Monorepo Context" in prompt
-        assert "apps/athena/**" in prompt
+        assert "apps/admin/**" in prompt
         assert "all_app_paths" in prompt
 
     def test_no_monorepo_context_when_no_paths(self):
@@ -491,7 +490,7 @@ class TestChangelogSystemPrompt:
         app_config = ChangelogConfig(enabled=True)
         prompt = gen._build_system_prompt(
             app_config,
-            repo_name="Zeus",
+            repo_name="Backend",
             app_paths=[],
             all_app_paths={},
         )
@@ -505,17 +504,17 @@ class TestResolveAppConfig:
     def test_app_level_config(self):
         gen = _make_generator()
         app = ChangelogAppConfig(
-            name="Athena",
-            staging_workflow="athena-promote-staging.yaml",
-            staging_url="https://athena.staging.accoladehq.com/",
+            name="Admin",
+            staging_workflow="admin-promote-staging.yaml",
+            staging_url="https://admin.staging.example.com/",
             in_depth_testing=True,
         )
         repo_config = MagicMock()
         repo_config.changelog = ChangelogConfig(enabled=True, apps=[app])
 
-        result = gen._resolve_app_config(repo_config, "Athena")
+        result = gen._resolve_app_config(repo_config, "Admin")
         assert isinstance(result, ChangelogAppConfig)
-        assert result.name == "Athena"
+        assert result.name == "Admin"
         assert result.in_depth_testing is True
 
     def test_repo_level_config_when_no_app(self):
@@ -623,31 +622,31 @@ class TestBuildIndexHtml:
 
 
 ALL_APP_PATHS = {
-    "Athena": ["apps/athena/**"],
-    "Apollo": ["apps/apollo/**"],
+    "Admin": ["apps/admin/**"],
+    "Portal": ["apps/portal/**"],
 }
 
 
 class TestClassifyPrFiles:
     def test_this_app_only(self):
-        files = ["apps/athena/src/index.ts"]
+        files = ["apps/admin/src/index.ts"]
         this, other, shared = _classify_pr_files(
             files,
-            ALL_APP_PATHS["Athena"],
+            ALL_APP_PATHS["Admin"],
             ALL_APP_PATHS,
-            "Athena",
+            "Admin",
         )
         assert this is True
         assert other is False
         assert shared is False
 
     def test_other_app_only(self):
-        files = ["apps/apollo/src/main.ts"]
+        files = ["apps/portal/src/main.ts"]
         this, other, shared = _classify_pr_files(
             files,
-            ALL_APP_PATHS["Athena"],
+            ALL_APP_PATHS["Admin"],
             ALL_APP_PATHS,
-            "Athena",
+            "Admin",
         )
         assert this is False
         assert other is True
@@ -657,9 +656,9 @@ class TestClassifyPrFiles:
         files = ["packages/utils/helper.ts", "package.json"]
         this, other, shared = _classify_pr_files(
             files,
-            ALL_APP_PATHS["Athena"],
+            ALL_APP_PATHS["Admin"],
             ALL_APP_PATHS,
-            "Athena",
+            "Admin",
         )
         assert this is False
         assert other is False
@@ -667,39 +666,39 @@ class TestClassifyPrFiles:
 
     def test_all_three_mixed(self):
         files = [
-            "apps/athena/src/index.ts",
-            "apps/apollo/src/main.ts",
+            "apps/admin/src/index.ts",
+            "apps/portal/src/main.ts",
             "packages/shared/lib.ts",
         ]
         this, other, shared = _classify_pr_files(
             files,
-            ALL_APP_PATHS["Athena"],
+            ALL_APP_PATHS["Admin"],
             ALL_APP_PATHS,
-            "Athena",
+            "Admin",
         )
         assert this is True
         assert other is True
         assert shared is True
 
     def test_this_app_plus_shared(self):
-        files = ["apps/athena/src/page.tsx", "packages/ui/button.tsx"]
+        files = ["apps/admin/src/page.tsx", "packages/ui/button.tsx"]
         this, other, shared = _classify_pr_files(
             files,
-            ALL_APP_PATHS["Athena"],
+            ALL_APP_PATHS["Admin"],
             ALL_APP_PATHS,
-            "Athena",
+            "Admin",
         )
         assert this is True
         assert other is False
         assert shared is True
 
     def test_other_app_plus_shared(self):
-        files = ["apps/apollo/src/page.tsx", "packages/ui/button.tsx"]
+        files = ["apps/portal/src/page.tsx", "packages/ui/button.tsx"]
         this, other, shared = _classify_pr_files(
             files,
-            ALL_APP_PATHS["Athena"],
+            ALL_APP_PATHS["Admin"],
             ALL_APP_PATHS,
-            "Athena",
+            "Admin",
         )
         assert this is False
         assert other is True
@@ -710,22 +709,22 @@ class TestClassifyPrFiles:
 
 
 def _make_repo_with_apps() -> tuple:
-    """Set up a generator with Athena+Apollo monorepo config."""
+    """Set up a generator with Admin+Portal monorepo config."""
     gen = _make_generator()
 
-    athena = ChangelogAppConfig(
-        name="Athena",
-        staging_workflow="athena-promote-staging.yaml",
-        paths=["apps/athena/**"],
+    admin = ChangelogAppConfig(
+        name="Admin",
+        staging_workflow="admin-promote-staging.yaml",
+        paths=["apps/admin/**"],
     )
-    apollo = ChangelogAppConfig(
-        name="Apollo",
-        staging_workflow="apollo-promote-staging.yaml",
-        paths=["apps/apollo/**"],
+    portal = ChangelogAppConfig(
+        name="Portal",
+        staging_workflow="portal-promote-staging.yaml",
+        paths=["apps/portal/**"],
     )
     repo = MagicMock()
     repo.name = "UI Monorepo"
-    repo.changelog = ChangelogConfig(enabled=True, apps=[athena, apollo])
+    repo.changelog = ChangelogConfig(enabled=True, apps=[admin, portal])
     gen._config.repos = [repo]
     return gen
 
@@ -736,24 +735,24 @@ class TestFilterPrsForApp:
         gen = _make_repo_with_apps()
         gen._github.get_pr_files_list = AsyncMock(
             return_value=[
-                {"filename": "apps/athena/src/index.ts"},
+                {"filename": "apps/admin/src/index.ts"},
             ]
         )
         prs = [{"number": 1}]
 
-        result = await gen._filter_prs_for_app("UI Monorepo", "Athena", prs)
+        result = await gen._filter_prs_for_app("UI Monorepo", "Admin", prs)
         assert len(result) == 1
 
     async def test_pr_touching_only_other_app_excluded(self):
         gen = _make_repo_with_apps()
         gen._github.get_pr_files_list = AsyncMock(
             return_value=[
-                {"filename": "apps/apollo/src/main.ts"},
+                {"filename": "apps/portal/src/main.ts"},
             ]
         )
         prs = [{"number": 1}]
 
-        result = await gen._filter_prs_for_app("UI Monorepo", "Athena", prs)
+        result = await gen._filter_prs_for_app("UI Monorepo", "Admin", prs)
         assert len(result) == 0
 
     async def test_pr_touching_only_shared_included(self):
@@ -766,47 +765,47 @@ class TestFilterPrsForApp:
         )
         prs = [{"number": 1}]
 
-        result = await gen._filter_prs_for_app("UI Monorepo", "Athena", prs)
+        result = await gen._filter_prs_for_app("UI Monorepo", "Admin", prs)
         assert len(result) == 1
 
     async def test_pr_touching_other_app_plus_shared_excluded(self):
-        """Key fix: Apollo PR that also touches shared packages is excluded from Athena."""
+        """Key fix: Portal PR that also touches shared packages is excluded from Admin."""
         gen = _make_repo_with_apps()
         gen._github.get_pr_files_list = AsyncMock(
             return_value=[
-                {"filename": "apps/apollo/src/feature.ts"},
+                {"filename": "apps/portal/src/feature.ts"},
                 {"filename": "packages/shared/utils.ts"},
             ]
         )
         prs = [{"number": 1}]
 
-        result = await gen._filter_prs_for_app("UI Monorepo", "Athena", prs)
+        result = await gen._filter_prs_for_app("UI Monorepo", "Admin", prs)
         assert len(result) == 0
 
     async def test_pr_touching_both_apps_included(self):
         gen = _make_repo_with_apps()
         gen._github.get_pr_files_list = AsyncMock(
             return_value=[
-                {"filename": "apps/athena/src/shared.ts"},
-                {"filename": "apps/apollo/src/shared.ts"},
+                {"filename": "apps/admin/src/shared.ts"},
+                {"filename": "apps/portal/src/shared.ts"},
             ]
         )
         prs = [{"number": 1}]
 
-        result = await gen._filter_prs_for_app("UI Monorepo", "Athena", prs)
+        result = await gen._filter_prs_for_app("UI Monorepo", "Admin", prs)
         assert len(result) == 1
 
     async def test_no_paths_configured_returns_all(self):
         gen = _make_generator()
         # No paths on the app config
-        app = ChangelogAppConfig(name="Athena", staging_workflow="x.yaml", paths=[])
+        app = ChangelogAppConfig(name="Admin", staging_workflow="x.yaml", paths=[])
         repo = MagicMock()
         repo.name = "UI Monorepo"
         repo.changelog = ChangelogConfig(enabled=True, apps=[app])
         gen._config.repos = [repo]
 
         prs = [{"number": 1}, {"number": 2}, {"number": 3}]
-        result = await gen._filter_prs_for_app("UI Monorepo", "Athena", prs)
+        result = await gen._filter_prs_for_app("UI Monorepo", "Admin", prs)
         assert len(result) == 3
 
     async def test_mixed_batch_correct_subset(self):
@@ -814,14 +813,14 @@ class TestFilterPrsForApp:
 
         async def files_for_pr(repo, pr_num):
             if pr_num == 1:
-                return [{"filename": "apps/athena/src/a.ts"}]
+                return [{"filename": "apps/admin/src/a.ts"}]
             elif pr_num == 2:
-                return [{"filename": "apps/apollo/src/b.ts"}]
+                return [{"filename": "apps/portal/src/b.ts"}]
             elif pr_num == 3:
                 return [{"filename": "packages/shared/c.ts"}]
             elif pr_num == 4:
                 return [
-                    {"filename": "apps/apollo/src/d.ts"},
+                    {"filename": "apps/portal/src/d.ts"},
                     {"filename": "packages/shared/e.ts"},
                 ]
             return []
@@ -829,8 +828,8 @@ class TestFilterPrsForApp:
         gen._github.get_pr_files_list = AsyncMock(side_effect=files_for_pr)
         prs = [{"number": i} for i in range(1, 5)]
 
-        result = await gen._filter_prs_for_app("UI Monorepo", "Athena", prs)
-        # PR 1 (Athena) ✓, PR 2 (Apollo) ✗, PR 3 (shared) ✓, PR 4 (Apollo+shared) ✗
+        result = await gen._filter_prs_for_app("UI Monorepo", "Admin", prs)
+        # PR 1 (Admin) ✓, PR 2 (Portal) ✗, PR 3 (shared) ✓, PR 4 (Portal+shared) ✗
         assert [pr["number"] for pr in result] == [1, 3]
 
 
@@ -840,21 +839,21 @@ class TestFilterPrsForApp:
 class TestDiffFiltering:
     def test_filters_other_app_keeps_shared(self):
         files = [
-            {"filename": "apps/athena/src/page.tsx", "status": "modified", "patch": "+x"},
-            {"filename": "apps/apollo/src/main.ts", "status": "modified", "patch": "+y"},
+            {"filename": "apps/admin/src/page.tsx", "status": "modified", "patch": "+x"},
+            {"filename": "apps/portal/src/main.ts", "status": "modified", "patch": "+y"},
             {"filename": "packages/ui/button.tsx", "status": "modified", "patch": "+z"},
             {"filename": "package.json", "status": "modified", "patch": "+w"},
         ]
         result = _filter_diff_files(
             files,
-            app_paths=["apps/athena/**"],
+            app_paths=["apps/admin/**"],
             all_app_paths=ALL_APP_PATHS,
         )
         names = [f["filename"] for f in result]
-        assert "apps/athena/src/page.tsx" in names
+        assert "apps/admin/src/page.tsx" in names
         assert "packages/ui/button.tsx" in names
         assert "package.json" in names
-        assert "apps/apollo/src/main.ts" not in names
+        assert "apps/portal/src/main.ts" not in names
 
     def test_no_app_paths_returns_all(self):
         files = [
@@ -866,12 +865,12 @@ class TestDiffFiltering:
 
     def test_all_files_from_other_app_returns_empty(self):
         files = [
-            {"filename": "apps/apollo/src/x.ts", "status": "modified", "patch": "+a"},
-            {"filename": "apps/apollo/src/y.ts", "status": "modified", "patch": "+b"},
+            {"filename": "apps/portal/src/x.ts", "status": "modified", "patch": "+a"},
+            {"filename": "apps/portal/src/y.ts", "status": "modified", "patch": "+b"},
         ]
         result = _filter_diff_files(
             files,
-            app_paths=["apps/athena/**"],
+            app_paths=["apps/admin/**"],
             all_app_paths=ALL_APP_PATHS,
         )
         assert len(result) == 0
@@ -883,7 +882,7 @@ class TestDiffFiltering:
 @pytest.mark.asyncio
 class TestFetchChangelogPrDiff:
     async def test_no_app_paths_returns_raw_diff(self):
-        from strike.tools.dispatcher import ToolDispatcher
+        from open_agent_tag.tools.dispatcher import ToolDispatcher
 
         github = MagicMock()
         github.get_pr_diff = AsyncMock(return_value="raw diff content")
@@ -897,29 +896,29 @@ class TestFetchChangelogPrDiff:
 
         result = await dispatcher._handle_fetch_changelog_pr_diff(
             {
-                "repo": "Zeus",
+                "repo": "Backend",
                 "pr_number": 42,
             }
         )
 
         assert result == "raw diff content"
-        github.get_pr_diff.assert_awaited_once_with(repo="Zeus", pr_number=42)
+        github.get_pr_diff.assert_awaited_once_with(repo="Backend", pr_number=42)
 
     async def test_with_app_paths_filters_files(self):
-        from strike.tools.dispatcher import ToolDispatcher
+        from open_agent_tag.tools.dispatcher import ToolDispatcher
 
         github = MagicMock()
         github.get_pr_files_list = AsyncMock(
             return_value=[
                 {
-                    "filename": "apps/athena/src/page.tsx",
+                    "filename": "apps/admin/src/page.tsx",
                     "status": "modified",
                     "additions": 10,
                     "deletions": 2,
                     "patch": "+code",
                 },
                 {
-                    "filename": "apps/apollo/src/main.ts",
+                    "filename": "apps/portal/src/main.ts",
                     "status": "modified",
                     "additions": 5,
                     "deletions": 1,
@@ -946,22 +945,22 @@ class TestFetchChangelogPrDiff:
             {
                 "repo": "UI Monorepo",
                 "pr_number": 10,
-                "app_paths": ["apps/athena/**"],
-                "all_app_paths": {"Athena": ["apps/athena/**"], "Apollo": ["apps/apollo/**"]},
+                "app_paths": ["apps/admin/**"],
+                "all_app_paths": {"Admin": ["apps/admin/**"], "Portal": ["apps/portal/**"]},
             }
         )
 
-        assert "apps/athena/src/page.tsx" in result
+        assert "apps/admin/src/page.tsx" in result
         assert "packages/shared/utils.ts" in result
-        assert "apps/apollo/src/main.ts" not in result
+        assert "apps/portal/src/main.ts" not in result
 
     async def test_no_relevant_files_returns_message(self):
-        from strike.tools.dispatcher import ToolDispatcher
+        from open_agent_tag.tools.dispatcher import ToolDispatcher
 
         github = MagicMock()
         github.get_pr_files_list = AsyncMock(
             return_value=[
-                {"filename": "apps/apollo/src/main.ts", "status": "modified", "patch": "+x"},
+                {"filename": "apps/portal/src/main.ts", "status": "modified", "patch": "+x"},
             ]
         )
         dispatcher = ToolDispatcher(
@@ -976,15 +975,15 @@ class TestFetchChangelogPrDiff:
             {
                 "repo": "UI Monorepo",
                 "pr_number": 5,
-                "app_paths": ["apps/athena/**"],
-                "all_app_paths": {"Athena": ["apps/athena/**"], "Apollo": ["apps/apollo/**"]},
+                "app_paths": ["apps/admin/**"],
+                "all_app_paths": {"Admin": ["apps/admin/**"], "Portal": ["apps/portal/**"]},
             }
         )
 
         assert "No relevant files" in result
 
     async def test_no_github_returns_error(self):
-        from strike.tools.dispatcher import ToolDispatcher
+        from open_agent_tag.tools.dispatcher import ToolDispatcher
 
         dispatcher = ToolDispatcher(
             repo_manager=MagicMock(),
@@ -996,7 +995,7 @@ class TestFetchChangelogPrDiff:
 
         result = await dispatcher._handle_fetch_changelog_pr_diff(
             {
-                "repo": "Zeus",
+                "repo": "Backend",
                 "pr_number": 1,
             }
         )
@@ -1009,11 +1008,11 @@ class TestFetchChangelogPrDiff:
 
 class TestMCPToolSets:
     def test_tool_sets_none_registers_all(self):
-        from strike.tools.mcp_server import create_strike_mcp_server
-        from strike.tools.schemas import _TOOL_GROUPS
+        from open_agent_tag.tools.mcp_server import create_open_agent_tag_mcp_server
+        from open_agent_tag.tools.schemas import _TOOL_GROUPS
 
         dispatcher = MagicMock()
-        server = create_strike_mcp_server(dispatcher, tool_sets=None)
+        server = create_open_agent_tag_mcp_server(dispatcher, tool_sets=None)
         # Should have all tools from all groups + changelog tool
         all_tool_names = set()
         for group in _TOOL_GROUPS.values():
@@ -1022,22 +1021,22 @@ class TestMCPToolSets:
         assert server is not None
 
     def test_tool_sets_code_only(self):
-        from strike.tools.mcp_server import create_strike_mcp_server
+        from open_agent_tag.tools.mcp_server import create_open_agent_tag_mcp_server
 
         dispatcher = MagicMock()
-        server = create_strike_mcp_server(dispatcher, tool_sets={"code"})
+        server = create_open_agent_tag_mcp_server(dispatcher, tool_sets={"code"})
         assert server is not None
 
     def test_tool_sets_changelog_and_code(self):
-        from strike.tools.mcp_server import create_strike_mcp_server
+        from open_agent_tag.tools.mcp_server import create_open_agent_tag_mcp_server
 
         dispatcher = MagicMock()
-        server = create_strike_mcp_server(dispatcher, tool_sets={"changelog", "code"})
+        server = create_open_agent_tag_mcp_server(dispatcher, tool_sets={"changelog", "code"})
         assert server is not None
 
     def test_tool_groups_are_complete(self):
         """Verify all expected tool groups exist."""
-        from strike.tools.schemas import _TOOL_GROUPS
+        from open_agent_tag.tools.schemas import _TOOL_GROUPS
 
         expected_groups = {
             "code",
@@ -1051,15 +1050,16 @@ class TestMCPToolSets:
             "grafana",
             "lucid",
             "worktree",
+            "review",
         }
         assert set(_TOOL_GROUPS.keys()) == expected_groups
 
     def test_code_group_has_3_tools(self):
-        from strike.tools.schemas import _TOOL_GROUPS
+        from open_agent_tag.tools.schemas import _TOOL_GROUPS
 
         assert _TOOL_GROUPS["code"] == {"search_code", "read_file", "list_files"}
 
     def test_changelog_group_has_fetch_tool(self):
-        from strike.tools.schemas import _TOOL_GROUPS
+        from open_agent_tag.tools.schemas import _TOOL_GROUPS
 
         assert _TOOL_GROUPS["changelog"] == {"fetch_changelog_pr_diff"}

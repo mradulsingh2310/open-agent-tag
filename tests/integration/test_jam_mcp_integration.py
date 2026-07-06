@@ -62,7 +62,7 @@ class JamMCPDebugger:
                 "protocolVersion": "2024-11-05",
                 "capabilities": {},
                 "clientInfo": {
-                    "name": "strike-debug",
+                    "name": "open-agent-tag-debug",
                     "version": "1.0.0",
                 },
             },
@@ -335,7 +335,7 @@ class TestJamMCPAuthFlow:
     @pytest.mark.asyncio
     async def test_04_full_flow_with_actual_jam_client(self, api_key: str, jam_id: str) -> None:
         """Test using the actual JamClient to verify it works correctly."""
-        from strike.services.jam.client import JamClient
+        from open_agent_tag.services.jam.client import JamClient
 
         client = JamClient(api_key)
 

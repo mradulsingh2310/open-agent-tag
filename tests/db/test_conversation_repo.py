@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import pytest
 
-from strike.db.models.enums import (
+from open_agent_tag.db.models.enums import (
     AccessRole,
     ConversationSource,
     ConversationStatus,
 )
-from strike.db.repositories.conversation_repo import ConversationRepository
-from strike.db.repositories.user_repo import UserRepository
+from open_agent_tag.db.repositories.conversation_repo import ConversationRepository
+from open_agent_tag.db.repositories.user_repo import UserRepository
 
 pytestmark = pytest.mark.asyncio
 

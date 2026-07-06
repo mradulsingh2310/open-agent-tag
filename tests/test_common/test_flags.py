@@ -1,4 +1,4 @@
-"""Tests for strike/common/flags.py - MessageFlags parsing.
+"""Tests for src/open_agent_tag/common/flags.py - MessageFlags parsing.
 
 Includes unit tests, edge case tests, and integration-style tests for
 various flag combination scenarios.
@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 
-from strike.common.flags import MessageFlags, parse_message_flags, VALID_MODELS
+from open_agent_tag.common.flags import VALID_MODELS, MessageFlags, parse_message_flags
 
 
 class TestMessageFlagsDataclass:
@@ -31,7 +31,7 @@ class TestMessageFlagsDataclass:
             plan_mode=True,
             interim=True,
             model="sonnet",
-            repo="zeus",
+            repo="backend",
             branch="feature/auth",
             pr_number=142,
             raw_query="fix the bug",
@@ -39,7 +39,7 @@ class TestMessageFlagsDataclass:
         assert flags.plan_mode is True
         assert flags.interim is True
         assert flags.model == "sonnet"
-        assert flags.repo == "zeus"
+        assert flags.repo == "backend"
         assert flags.branch == "feature/auth"
         assert flags.pr_number == 142
         assert flags.raw_query == "fix the bug"
@@ -199,13 +199,13 @@ class TestRepoFlag:
     """Tests for --repo flag."""
 
     def test_repo_flag_simple(self):
-        flags = parse_message_flags("--repo zeus check the logs")
-        assert flags.repo == "zeus"
+        flags = parse_message_flags("--repo backend check the logs")
+        assert flags.repo == "backend"
         assert flags.raw_query == "check the logs"
 
     def test_repo_flag_with_org(self):
-        flags = parse_message_flags("--repo accolade/zeus test")
-        assert flags.repo == "accolade/zeus"
+        flags = parse_message_flags("--repo example-org/backend test")
+        assert flags.repo == "example-org/backend"
 
     def test_repo_flag_with_dashes(self):
         flags = parse_message_flags("--repo my-repo-name test")
@@ -287,9 +287,9 @@ class TestMultipleFlags:
     """Tests for multiple flag combinations."""
 
     def test_all_value_flags(self):
-        flags = parse_message_flags("--model opus --repo zeus --branch main --pr 999 query")
+        flags = parse_message_flags("--model opus --repo backend --branch main --pr 999 query")
         assert flags.model == "opus"
-        assert flags.repo == "zeus"
+        assert flags.repo == "backend"
         assert flags.branch == "main"
         assert flags.pr_number == 999
         assert flags.raw_query == "query"
@@ -301,10 +301,10 @@ class TestMultipleFlags:
         assert flags.raw_query == "do something"
 
     def test_mixed_flags(self):
-        flags = parse_message_flags("--plan --model sonnet --repo zeus implement auth")
+        flags = parse_message_flags("--plan --model sonnet --repo backend implement auth")
         assert flags.plan_mode is True
         assert flags.model == "sonnet"
-        assert flags.repo == "zeus"
+        assert flags.repo == "backend"
         assert flags.raw_query == "implement auth"
 
     def test_flags_in_middle_of_text(self):
@@ -318,9 +318,9 @@ class TestMultipleFlags:
         assert flags.raw_query == "help me"
 
     def test_flags_scattered_throughout(self):
-        flags = parse_message_flags("--plan implement --repo zeus auth for --model haiku")
+        flags = parse_message_flags("--plan implement --repo backend auth for --model haiku")
         assert flags.plan_mode is True
-        assert flags.repo == "zeus"
+        assert flags.repo == "backend"
         assert flags.model == "haiku"
         assert flags.raw_query == "implement auth for"
 
@@ -371,23 +371,23 @@ class TestIntegrationScenarios:
     """Real-world usage scenarios."""
 
     def test_slack_message_plan_mode(self):
-        text = "@Strike --plan implement OAuth2 authentication for the API"
-        flags = parse_message_flags(text.replace("@Strike", "").strip())
+        text = "@Open Agent Tag --plan implement OAuth2 authentication for the API"
+        flags = parse_message_flags(text.replace("@Open Agent Tag", "").strip())
         assert flags.plan_mode is True
         assert "implement OAuth2" in flags.raw_query
 
     def test_slack_message_with_repo_and_branch(self):
-        text = "--repo zeus --branch feature/oauth implement login"
+        text = "--repo backend --branch feature/oauth implement login"
         flags = parse_message_flags(text)
-        assert flags.repo == "zeus"
+        assert flags.repo == "backend"
         assert flags.branch == "feature/oauth"
         assert flags.raw_query == "implement login"
 
     def test_slack_message_review_pr(self):
-        text = "--pr 142 --repo zeus review this PR"
+        text = "--pr 142 --repo backend review this PR"
         flags = parse_message_flags(text)
         assert flags.pr_number == 142
-        assert flags.repo == "zeus"
+        assert flags.repo == "backend"
         assert flags.raw_query == "review this PR"
 
     def test_slack_message_switch_model(self):
@@ -403,11 +403,11 @@ class TestIntegrationScenarios:
         assert flags.raw_query == ""
 
     def test_slack_message_complex_query(self):
-        text = "--plan --model sonnet --repo zeus --branch main implement user roles with RBAC"
+        text = "--plan --model sonnet --repo backend --branch main implement user roles with RBAC"
         flags = parse_message_flags(text)
         assert flags.plan_mode is True
         assert flags.model == "sonnet"
-        assert flags.repo == "zeus"
+        assert flags.repo == "backend"
         assert flags.branch == "main"
         assert flags.raw_query == "implement user roles with RBAC"
 

@@ -1,4 +1,4 @@
-"""Tests for strike/handlers/question_registry.py — registry + timeout."""
+"""Tests for src/open_agent_tag/handlers/question_registry.py — registry + timeout."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import asyncio
 
 import pytest
 
-from strike.handlers.question_registry import PendingQuestion, QuestionRegistry
+from open_agent_tag.handlers.question_registry import PendingQuestion, QuestionRegistry
 
 
 @pytest.fixture(autouse=True)

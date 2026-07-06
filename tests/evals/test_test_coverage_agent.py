@@ -8,24 +8,26 @@ from tests.evals.models import ReviewAgent
 
 # Java
 from tests.evals.scenarios.java.test_coverage import (
-    NEW_METHOD_NO_TESTS,
     BUGFIX_WITH_REGRESSION_TEST,
     BUGFIX_WITHOUT_TEST,
     INTEGRATION_TEST_GAP,
+    NEW_METHOD_NO_TESTS,
     TRIVIAL_CHANGE_NO_TEST_NEEDED,
 )
+from tests.evals.scenarios.python.goated import OVER_MOCKED_TEST
+
 # Python
 from tests.evals.scenarios.python.test_coverage import (
     NEW_ENDPOINT_NO_TESTS,
     REFACTOR_WITH_EXISTING_TESTS,
 )
-from tests.evals.scenarios.python.goated import OVER_MOCKED_TEST
+from tests.evals.scenarios.typescript.goated import SNAPSHOT_FALSE_CONFIDENCE
+
 # TypeScript
 from tests.evals.scenarios.typescript.test_coverage import (
-    NEW_HOOK_NO_TESTS,
     COMPONENT_WITH_TESTS,
+    NEW_HOOK_NO_TESTS,
 )
-from tests.evals.scenarios.typescript.goated import SNAPSHOT_FALSE_CONFIDENCE
 
 AGENT = ReviewAgent.TEST_COVERAGE
 

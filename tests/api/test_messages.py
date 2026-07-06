@@ -16,10 +16,10 @@ async def _create_conversation_with_messages(
     message_count: int = 5,
 ) -> int:
     """Helper: create a conversation and add messages directly via DB."""
-    from strike.db.repositories.conversation_repo import ConversationRepository
-    from strike.db.repositories.message_repo import MessageRepository
-    from strike.db.repositories.user_repo import UserRepository
-    from strike.db.models.enums import ConversationSource, MessageRole, MessageType
+    from open_agent_tag.db.models.enums import ConversationSource, MessageRole, MessageType
+    from open_agent_tag.db.repositories.conversation_repo import ConversationRepository
+    from open_agent_tag.db.repositories.message_repo import MessageRepository
+    from open_agent_tag.db.repositories.user_repo import UserRepository
 
     user_repo = UserRepository(db_session)
     user, _ = await user_repo.create_or_get_by_email(email)

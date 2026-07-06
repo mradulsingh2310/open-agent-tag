@@ -1,8 +1,8 @@
-"""Tests for _validate_tool_args in strike.tools.mcp_server."""
+"""Tests for _validate_tool_args in open_agent_tag.tools.mcp_server."""
 
 import pytest
 
-from strike.tools.schemas import _validate_tool_args, _TOOL_SCHEMAS
+from open_agent_tag.tools.schemas import _TOOL_SCHEMAS, _validate_tool_args
 
 
 class TestValidateToolArgs:

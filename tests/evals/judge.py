@@ -24,7 +24,7 @@ from tests.evals.models import (
     ReviewScenario,
 )
 
-log = logging.getLogger("strike.evals.judge")
+log = logging.getLogger("open_agent_tag.evals.judge")
 
 # Opus 4.6 with high thinking — strongest available on Max plan.
 JUDGE_MODEL = os.getenv("EVAL_JUDGE_MODEL", "opus")

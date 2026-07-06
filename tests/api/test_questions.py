@@ -16,7 +16,7 @@ import asyncio
 import pytest
 from httpx import AsyncClient
 
-from strike.handlers.question_registry import QuestionRegistry
+from open_agent_tag.handlers.question_registry import QuestionRegistry
 
 from .conftest import auth_headers
 

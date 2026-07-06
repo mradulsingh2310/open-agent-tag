@@ -7,14 +7,13 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from strike.tools.schemas import (
+from open_agent_tag.tools.schemas import (
     _TOOL_DESCRIPTIONS,
     _TOOL_GROUPS,
     _TOOL_SCHEMAS,
     _validate_tool_args,
     build_tool_catalog,
 )
-
 
 # ── Schema registration tests ──────────────────────────────────────
 
@@ -56,7 +55,7 @@ class TestReviewToolValidation:
         result = _validate_tool_args(
             "post_pr_review",
             {
-                "repo": "zeus",
+                "repo": "backend",
                 "pr_number": 42,
                 "body": "Summary",
                 "event": "COMMENT",
@@ -68,7 +67,7 @@ class TestReviewToolValidation:
     def test_post_pr_review_missing_body(self):
         result = _validate_tool_args(
             "post_pr_review",
-            {"repo": "zeus", "pr_number": 42, "event": "COMMENT", "comments": []},
+            {"repo": "backend", "pr_number": 42, "event": "COMMENT", "comments": []},
         )
         assert result is not None
         assert "Missing required" in result
@@ -77,7 +76,7 @@ class TestReviewToolValidation:
         result = _validate_tool_args(
             "post_pr_review",
             {
-                "repo": "zeus",
+                "repo": "backend",
                 "pr_number": "not-int",
                 "body": "x",
                 "event": "COMMENT",
@@ -89,28 +88,28 @@ class TestReviewToolValidation:
 
     def test_get_pr_review_comments_valid(self):
         result = _validate_tool_args(
-            "get_pr_review_comments", {"repo": "zeus", "pr_number": 42}
+            "get_pr_review_comments", {"repo": "backend", "pr_number": 42}
         )
         assert result is None
 
     def test_reply_to_pr_comment_valid(self):
         result = _validate_tool_args(
             "reply_to_pr_comment",
-            {"repo": "zeus", "pr_number": 42, "comment_id": 100, "body": "thanks"},
+            {"repo": "backend", "pr_number": 42, "comment_id": 100, "body": "thanks"},
         )
         assert result is None
 
     def test_reply_to_pr_comment_missing_comment_id(self):
         result = _validate_tool_args(
             "reply_to_pr_comment",
-            {"repo": "zeus", "pr_number": 42, "body": "thanks"},
+            {"repo": "backend", "pr_number": 42, "body": "thanks"},
         )
         assert result is not None
         assert "comment_id" in result
 
     def test_get_pr_files_list_valid(self):
         result = _validate_tool_args(
-            "get_pr_files_list", {"repo": "zeus", "pr_number": 42}
+            "get_pr_files_list", {"repo": "backend", "pr_number": 42}
         )
         assert result is None
 
@@ -123,7 +122,7 @@ class TestReviewDispatcherHandlers:
 
     @pytest.fixture
     def dispatcher(self):
-        from strike.tools.dispatcher import ToolDispatcher
+        from open_agent_tag.tools.dispatcher import ToolDispatcher
 
         mock_github = MagicMock()
         mock_github.post_review = AsyncMock()
@@ -142,7 +141,7 @@ class TestReviewDispatcherHandlers:
 
     @pytest.fixture
     def dispatcher_no_github(self):
-        from strike.tools.dispatcher import ToolDispatcher
+        from open_agent_tag.tools.dispatcher import ToolDispatcher
 
         return ToolDispatcher(
             repo_manager=MagicMock(),
@@ -156,7 +155,7 @@ class TestReviewDispatcherHandlers:
     async def test_handle_post_pr_review(self, dispatcher):
         dispatcher._github.post_review.return_value = "Review posted with 2 inline comment(s)."
         result = await dispatcher._handle_post_pr_review({
-            "repo": "zeus",
+            "repo": "backend",
             "pr_number": 42,
             "body": "Summary",
             "event": "COMMENT",
@@ -164,7 +163,7 @@ class TestReviewDispatcherHandlers:
         })
         assert "Review posted" in result
         dispatcher._github.post_review.assert_called_once_with(
-            repo="zeus",
+            repo="backend",
             pr_number=42,
             body="Summary",
             event="COMMENT",
@@ -174,7 +173,7 @@ class TestReviewDispatcherHandlers:
     @pytest.mark.asyncio
     async def test_handle_post_pr_review_no_github(self, dispatcher_no_github):
         result = await dispatcher_no_github._handle_post_pr_review({
-            "repo": "zeus", "pr_number": 42, "body": "x", "event": "COMMENT", "comments": []
+            "repo": "backend", "pr_number": 42, "body": "x", "event": "COMMENT", "comments": []
         })
         assert "not available" in result
 
@@ -182,14 +181,14 @@ class TestReviewDispatcherHandlers:
     async def test_handle_get_pr_review_comments(self, dispatcher):
         dispatcher._github.get_review_comments.return_value = "• Comment #100 by alice"
         result = await dispatcher._handle_get_pr_review_comments({
-            "repo": "zeus", "pr_number": 42
+            "repo": "backend", "pr_number": 42
         })
         assert "Comment #100" in result
 
     @pytest.mark.asyncio
     async def test_handle_get_pr_review_comments_no_github(self, dispatcher_no_github):
         result = await dispatcher_no_github._handle_get_pr_review_comments({
-            "repo": "zeus", "pr_number": 42
+            "repo": "backend", "pr_number": 42
         })
         assert "not available" in result
 
@@ -197,17 +196,17 @@ class TestReviewDispatcherHandlers:
     async def test_handle_reply_to_pr_comment(self, dispatcher):
         dispatcher._github.reply_to_review_comment.return_value = "Reply posted to comment #100."
         result = await dispatcher._handle_reply_to_pr_comment({
-            "repo": "zeus", "pr_number": 42, "comment_id": 100, "body": "Thanks!"
+            "repo": "backend", "pr_number": 42, "comment_id": 100, "body": "Thanks!"
         })
         assert "Reply posted" in result
         dispatcher._github.reply_to_review_comment.assert_called_once_with(
-            repo="zeus", pr_number=42, comment_id=100, body="Thanks!"
+            repo="backend", pr_number=42, comment_id=100, body="Thanks!"
         )
 
     @pytest.mark.asyncio
     async def test_handle_reply_to_pr_comment_no_github(self, dispatcher_no_github):
         result = await dispatcher_no_github._handle_reply_to_pr_comment({
-            "repo": "zeus", "pr_number": 42, "comment_id": 100, "body": "test"
+            "repo": "backend", "pr_number": 42, "comment_id": 100, "body": "test"
         })
         assert "not available" in result
 
@@ -218,7 +217,7 @@ class TestReviewDispatcherHandlers:
             {"filename": "README.md", "status": "modified", "additions": 1, "deletions": 0},
         ]
         result = await dispatcher._handle_get_pr_files_list({
-            "repo": "zeus", "pr_number": 42
+            "repo": "backend", "pr_number": 42
         })
         parsed = json.loads(result)
         assert len(parsed) == 2
@@ -229,13 +228,13 @@ class TestReviewDispatcherHandlers:
     async def test_handle_get_pr_files_list_empty(self, dispatcher):
         dispatcher._github.get_pr_files_list.return_value = []
         result = await dispatcher._handle_get_pr_files_list({
-            "repo": "zeus", "pr_number": 42
+            "repo": "backend", "pr_number": 42
         })
         assert "No files found" in result
 
     @pytest.mark.asyncio
     async def test_handle_get_pr_files_list_no_github(self, dispatcher_no_github):
         result = await dispatcher_no_github._handle_get_pr_files_list({
-            "repo": "zeus", "pr_number": 42
+            "repo": "backend", "pr_number": 42
         })
         assert "not available" in result

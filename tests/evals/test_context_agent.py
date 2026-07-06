@@ -8,15 +8,17 @@ from tests.evals.models import ReviewAgent
 
 # Java
 from tests.evals.scenarios.java.context import (
-    SCOPE_CREEP,
-    PR_DESCRIPTION_MISMATCH,
-    CORRECT_PR_ALIGNMENT,
     CONVENTION_VIOLATION,
+    CORRECT_PR_ALIGNMENT,
     GOATED_SILENT_DEPRECATION,
+    PR_DESCRIPTION_MISMATCH,
+    SCOPE_CREEP,
 )
+
 # Python
-from tests.evals.scenarios.python.context import UNRELATED_CHANGES, MISSING_MIGRATION
+from tests.evals.scenarios.python.context import MISSING_MIGRATION, UNRELATED_CHANGES
 from tests.evals.scenarios.python.goated import SILENT_API_CONTRACT_CHANGE
+
 # TypeScript
 from tests.evals.scenarios.typescript.context import BREAKING_API_CHANGE, WELL_SCOPED_PR
 from tests.evals.scenarios.typescript.goated import SHARED_COMPONENT_BREAK

@@ -195,9 +195,9 @@ class TestDeleteConversation:
 
     async def test_403_for_non_owner(self, client: AsyncClient, db_session):
         """Non-owner with access gets 403, not 404."""
-        from strike.db.repositories.conversation_repo import ConversationRepository
-        from strike.db.repositories.user_repo import UserRepository
-        from strike.db.models.enums import AccessRole
+        from open_agent_tag.db.models.enums import AccessRole
+        from open_agent_tag.db.repositories.conversation_repo import ConversationRepository
+        from open_agent_tag.db.repositories.user_repo import UserRepository
 
         # Create owner + conversation via API
         owner_headers = auth_headers("del-owner@example.com")

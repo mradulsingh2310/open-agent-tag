@@ -1,4 +1,4 @@
-"""Tests for strike/common/models.py - QueuedMessage and AgentCheckpoint."""
+"""Tests for src/open_agent_tag/common/models.py - QueuedMessage and AgentCheckpoint."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import pytest
 
-from strike.common.models import QueuedMessage, AgentCheckpoint
+from open_agent_tag.common.models import AgentCheckpoint, QueuedMessage
 
 
 class TestQueuedMessage:

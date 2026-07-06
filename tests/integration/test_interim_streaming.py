@@ -13,9 +13,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from strike.common.flags import parse_message_flags
-from strike.handlers.agent_runner import run_agent_session
-from strike.handlers.stream_manager import StreamSession, current_stream
+from open_agent_tag.common.flags import parse_message_flags
+from open_agent_tag.handlers.agent_runner import run_agent_session
+from open_agent_tag.handlers.stream_manager import StreamSession, current_stream
 
 
 @dataclass
@@ -42,10 +42,10 @@ class TestInterimFlagParsing:
 
     def test_interim_flag_parsing_with_other_flags(self):
         """Test --interim combined with other flags."""
-        flags = parse_message_flags("--interim --model sonnet --repo zeus fix bug")
+        flags = parse_message_flags("--interim --model sonnet --repo backend fix bug")
         assert flags.interim is True
         assert flags.model == "sonnet"
-        assert flags.repo == "zeus"
+        assert flags.repo == "backend"
         assert flags.raw_query == "fix bug"
 
     def test_interim_flag_case_insensitive(self):
@@ -239,7 +239,7 @@ class TestStreamSessionAPI:
         mock_slack_client.chat_appendStream.reset_mock()
         await session.append_task(
             task_id="tool_use_123",
-            title="Searching for 'auth' in zeus...",
+            title="Searching for 'auth' in backend...",
             status="in_progress",
             details="Looking in /src/auth",
         )
@@ -260,7 +260,7 @@ class TestStreamSessionAPI:
         chunk = chunks[0]
         assert chunk.get("type") == "task_update"
         assert chunk.get("id") == "tool_use_123"
-        assert chunk.get("title") == "Searching for 'auth' in zeus..."
+        assert chunk.get("title") == "Searching for 'auth' in backend..."
         assert chunk.get("status") == "in_progress"
         assert chunk.get("details") == "Looking in /src/auth"
 
@@ -424,23 +424,23 @@ class TestSetStatusFallback:
     @pytest.mark.asyncio
     async def test_set_status_called_when_no_stream(self):
         """When stream is None, _set_status should be called for tool activity."""
-        from strike.handlers.agent_runner import _set_status
+        from open_agent_tag.handlers.agent_runner import _set_status
 
         client = MagicMock()
         client.assistant_threads_setStatus = AsyncMock()
 
-        await _set_status(client, "C123", "ts123", "Searching for 'auth' in zeus...")
+        await _set_status(client, "C123", "ts123", "Searching for 'auth' in backend...")
 
         client.assistant_threads_setStatus.assert_awaited_once_with(
             channel_id="C123",
             thread_ts="ts123",
-            status="Searching for 'auth' in zeus...",
+            status="Searching for 'auth' in backend...",
         )
 
     @pytest.mark.asyncio
     async def test_set_status_swallows_errors(self):
         """_set_status should not raise even if the API call fails."""
-        from strike.handlers.agent_runner import _set_status
+        from open_agent_tag.handlers.agent_runner import _set_status
 
         client = MagicMock()
         client.assistant_threads_setStatus = AsyncMock(side_effect=Exception("API error"))

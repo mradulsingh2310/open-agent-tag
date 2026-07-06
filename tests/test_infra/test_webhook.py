@@ -9,16 +9,15 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from strike.infra.webhook_handlers import (
-    _is_strike_mentioned,
+from open_agent_tag.common.config import ChangelogAppConfig, ChangelogConfig, RepoConfig
+from open_agent_tag.infra.webhook_handlers import (
+    _is_agent_mentioned,
     _match_workflow,
-    _strip_strike_trigger,
+    _strip_agent_trigger,
     handle_pull_request,
     handle_push,
     handle_workflow_run,
 )
-from strike.common.config import ChangelogAppConfig, ChangelogConfig, RepoConfig
-
 
 # ── _match_workflow ────────────────────────────────────────────────────
 
@@ -26,8 +25,8 @@ from strike.common.config import ChangelogAppConfig, ChangelogConfig, RepoConfig
 def _make_repos() -> list[RepoConfig]:
     return [
         RepoConfig(
-            name="Zeus",
-            url="https://github.com/dealmeridian/zeus_backend.git",
+            name="Backend",
+            url="https://github.com/example-org/backend.git",
             branch="main",
             description="",
             changelog=ChangelogConfig(
@@ -37,24 +36,24 @@ def _make_repos() -> list[RepoConfig]:
         ),
         RepoConfig(
             name="UI Monorepo",
-            url="https://github.com/dealmeridian/apps-web.git",
+            url="https://github.com/example-org/web.git",
             branch="main",
             description="",
             changelog=ChangelogConfig(
                 enabled=True,
                 apps=[
                     ChangelogAppConfig(
-                        name="Athena", staging_workflow="athena-promote-staging.yaml"
+                        name="Admin", staging_workflow="admin-promote-staging.yaml"
                     ),
                     ChangelogAppConfig(
-                        name="Apollo", staging_workflow="apollo-promote-staging.yaml"
+                        name="Portal", staging_workflow="portal-promote-staging.yaml"
                     ),
                 ],
             ),
         ),
         RepoConfig(
             name="Proto models",
-            url="https://github.com/dealmeridian/api.git",
+            url="https://github.com/example-org/api-contracts.git",
             branch="main",
             description="",
             changelog=None,  # no changelog
@@ -69,23 +68,23 @@ def _make_github_client(slug_map: dict[str, str]) -> MagicMock:
 
 
 class TestMatchWorkflow:
-    def test_matches_zeus_staging(self):
+    def test_matches_backend_staging(self):
         repos = _make_repos()
-        gh = _make_github_client({"dealmeridian/zeus_backend": "Zeus"})
-        result = _match_workflow(repos, "dealmeridian/zeus_backend", "promote-staging.yml", gh)
-        assert result == ("Zeus", None)
+        gh = _make_github_client({"example-org/backend": "Backend"})
+        result = _match_workflow(repos, "example-org/backend", "promote-staging.yml", gh)
+        assert result == ("Backend", None)
 
-    def test_matches_athena_app(self):
+    def test_matches_admin_app(self):
         repos = _make_repos()
-        gh = _make_github_client({"dealmeridian/apps-web": "UI Monorepo"})
-        result = _match_workflow(repos, "dealmeridian/apps-web", "athena-promote-staging.yaml", gh)
-        assert result == ("UI Monorepo", "Athena")
+        gh = _make_github_client({"example-org/web": "UI Monorepo"})
+        result = _match_workflow(repos, "example-org/web", "admin-promote-staging.yaml", gh)
+        assert result == ("UI Monorepo", "Admin")
 
-    def test_matches_apollo_app(self):
+    def test_matches_portal_app(self):
         repos = _make_repos()
-        gh = _make_github_client({"dealmeridian/apps-web": "UI Monorepo"})
-        result = _match_workflow(repos, "dealmeridian/apps-web", "apollo-promote-staging.yaml", gh)
-        assert result == ("UI Monorepo", "Apollo")
+        gh = _make_github_client({"example-org/web": "UI Monorepo"})
+        result = _match_workflow(repos, "example-org/web", "portal-promote-staging.yaml", gh)
+        assert result == ("UI Monorepo", "Portal")
 
     def test_no_match_unknown_repo(self):
         repos = _make_repos()
@@ -95,21 +94,21 @@ class TestMatchWorkflow:
 
     def test_no_match_wrong_workflow(self):
         repos = _make_repos()
-        gh = _make_github_client({"dealmeridian/zeus_backend": "Zeus"})
-        result = _match_workflow(repos, "dealmeridian/zeus_backend", "ci.yml", gh)
+        gh = _make_github_client({"example-org/backend": "Backend"})
+        result = _match_workflow(repos, "example-org/backend", "ci.yml", gh)
         assert result is None
 
     def test_no_match_changelog_disabled(self):
         repos = _make_repos()
         # Proto models has changelog=None
-        gh = _make_github_client({"dealmeridian/api": "Proto models"})
-        result = _match_workflow(repos, "dealmeridian/api", "promote-staging.yml", gh)
+        gh = _make_github_client({"example-org/api-contracts": "Proto models"})
+        result = _match_workflow(repos, "example-org/api-contracts", "promote-staging.yml", gh)
         assert result is None
 
     def test_no_match_monorepo_wrong_workflow(self):
         repos = _make_repos()
-        gh = _make_github_client({"dealmeridian/apps-web": "UI Monorepo"})
-        result = _match_workflow(repos, "dealmeridian/apps-web", "promote-staging.yml", gh)
+        gh = _make_github_client({"example-org/web": "UI Monorepo"})
+        result = _match_workflow(repos, "example-org/web", "promote-staging.yml", gh)
         assert result is None
 
 
@@ -121,7 +120,7 @@ def _make_workflow_run_payload(
     action: str = "completed",
     conclusion: str = "success",
     workflow_path: str = ".github/workflows/promote-staging.yml",
-    repo_full_name: str = "dealmeridian/zeus_backend",
+    repo_full_name: str = "example-org/backend",
     run_id: int = 12345,
     head_branch: str = "",
 ) -> dict:
@@ -143,7 +142,7 @@ def _make_pr_payload(
     *,
     action: str = "labeled",
     labels: list[str] | None = None,
-    repo_full_name: str = "dealmeridian/zeus_backend",
+    repo_full_name: str = "example-org/backend",
     pr_number: int = 42,
     head_sha: str = "abc123def456",
     sender_login: str = "testuser",
@@ -220,7 +219,7 @@ class TestWorkflowRunHandler:
 
     async def test_no_matching_workflow_ignored(self, base_deps):
         repos = _make_repos()
-        gh = _make_github_client({"dealmeridian/zeus_backend": "Zeus"})
+        gh = _make_github_client({"example-org/backend": "Backend"})
         config = MagicMock()
         config.repos = repos
 
@@ -236,7 +235,7 @@ class TestWorkflowRunHandler:
 
     async def test_no_release_tag_ignored(self, base_deps):
         repos = _make_repos()
-        gh = _make_github_client({"dealmeridian/zeus_backend": "Zeus"})
+        gh = _make_github_client({"example-org/backend": "Backend"})
         config = MagicMock()
         config.repos = repos
 
@@ -249,7 +248,7 @@ class TestWorkflowRunHandler:
 
     async def test_successful_trigger_returns_accepted(self, base_deps):
         repos = _make_repos()
-        gh = _make_github_client({"dealmeridian/zeus_backend": "Zeus"})
+        gh = _make_github_client({"example-org/backend": "Backend"})
         config = MagicMock()
         config.repos = repos
 
@@ -261,12 +260,12 @@ class TestWorkflowRunHandler:
             _make_workflow_run_payload(head_branch="v1.0.0-alpha.05"), base_deps,
         )
         assert result["status"] == "accepted"
-        assert result["repo"] == "Zeus"
+        assert result["repo"] == "Backend"
         assert result["tag"] == "v1.0.0-alpha.05"
 
     async def test_monorepo_app_trigger(self, base_deps):
         repos = _make_repos()
-        gh = _make_github_client({"dealmeridian/apps-web": "UI Monorepo"})
+        gh = _make_github_client({"example-org/web": "UI Monorepo"})
         config = MagicMock()
         config.repos = repos
 
@@ -276,8 +275,8 @@ class TestWorkflowRunHandler:
 
         result = await handle_workflow_run(
             _make_workflow_run_payload(
-                workflow_path=".github/workflows/athena-promote-staging.yaml",
-                repo_full_name="dealmeridian/apps-web",
+                workflow_path=".github/workflows/admin-promote-staging.yaml",
+                repo_full_name="example-org/web",
                 head_branch="v2.0.0",
             ),
             base_deps,
@@ -292,7 +291,7 @@ class TestWorkflowRunHandler:
 @pytest.mark.asyncio
 class TestPullRequestHandler:
     async def test_labeled_triggers_review(self, base_deps):
-        gh = _make_github_client({"dealmeridian/zeus_backend": "Zeus"})
+        gh = _make_github_client({"example-org/backend": "Backend"})
         session_mgr = MagicMock()
         session_mgr.is_active.return_value = False
 
@@ -300,26 +299,26 @@ class TestPullRequestHandler:
         base_deps["review_session_manager"] = session_mgr
 
         result = await handle_pull_request(
-            _make_pr_payload(action="labeled", labels=["strike-review"]), base_deps,
+            _make_pr_payload(action="labeled", labels=["open-agent-tag-review"]), base_deps,
         )
         assert result["status"] == "accepted"
         assert result["action"] == "review_triggered"
 
     async def test_opened_with_label_triggers_review(self, base_deps):
-        gh = _make_github_client({"dealmeridian/zeus_backend": "Zeus"})
+        gh = _make_github_client({"example-org/backend": "Backend"})
         session_mgr = MagicMock()
 
         base_deps["github_client"] = gh
         base_deps["review_session_manager"] = session_mgr
 
         result = await handle_pull_request(
-            _make_pr_payload(action="opened", labels=["strike-review"]), base_deps,
+            _make_pr_payload(action="opened", labels=["open-agent-tag-review"]), base_deps,
         )
         assert result["status"] == "accepted"
         assert result["action"] == "review_triggered"
 
     async def test_labeled_without_review_label_ignored(self, base_deps):
-        gh = _make_github_client({"dealmeridian/zeus_backend": "Zeus"})
+        gh = _make_github_client({"example-org/backend": "Backend"})
         session_mgr = MagicMock()
 
         base_deps["github_client"] = gh
@@ -329,24 +328,24 @@ class TestPullRequestHandler:
             _make_pr_payload(action="labeled", labels=["bug"]), base_deps,
         )
         assert result["status"] == "ignored"
-        assert result["reason"] == "no strike-review label"
+        assert result["reason"] == "no open-agent-tag-review label"
 
     async def test_unlabeled_cancels_review(self, base_deps):
-        gh = _make_github_client({"dealmeridian/zeus_backend": "Zeus"})
+        gh = _make_github_client({"example-org/backend": "Backend"})
         session_mgr = MagicMock()
 
         base_deps["github_client"] = gh
         base_deps["review_session_manager"] = session_mgr
 
         result = await handle_pull_request(
-            _make_pr_payload(action="unlabeled", labels=["strike-review"]), base_deps,
+            _make_pr_payload(action="unlabeled", labels=["open-agent-tag-review"]), base_deps,
         )
         assert result["status"] == "accepted"
         assert result["action"] == "review_cancelled"
-        session_mgr.end_session.assert_called_once_with("Zeus:42")
+        session_mgr.end_session.assert_called_once_with("Backend:42")
 
     async def test_synchronize_queues_when_active(self, base_deps):
-        gh = _make_github_client({"dealmeridian/zeus_backend": "Zeus"})
+        gh = _make_github_client({"example-org/backend": "Backend"})
         session_mgr = MagicMock()
         session_mgr.is_active.return_value = True
 
@@ -356,17 +355,17 @@ class TestPullRequestHandler:
         result = await handle_pull_request(
             _make_pr_payload(
                 action="synchronize",
-                labels=["strike-review"],
+                labels=["open-agent-tag-review"],
                 head_sha="newsha999",
             ),
             base_deps,
         )
         assert result["status"] == "accepted"
         assert result["action"] == "sync_queued"
-        session_mgr.enqueue_sync_event.assert_called_once_with("Zeus:42", "newsha999")
+        session_mgr.enqueue_sync_event.assert_called_once_with("Backend:42", "newsha999")
 
     async def test_synchronize_triggers_fresh_review_when_inactive(self, base_deps):
-        gh = _make_github_client({"dealmeridian/zeus_backend": "Zeus"})
+        gh = _make_github_client({"example-org/backend": "Backend"})
         session_mgr = MagicMock()
         session_mgr.is_active.return_value = False
 
@@ -374,7 +373,7 @@ class TestPullRequestHandler:
         base_deps["review_session_manager"] = session_mgr
 
         result = await handle_pull_request(
-            _make_pr_payload(action="synchronize", labels=["strike-review"]),
+            _make_pr_payload(action="synchronize", labels=["open-agent-tag-review"]),
             base_deps,
         )
         assert result["status"] == "accepted"
@@ -382,7 +381,7 @@ class TestPullRequestHandler:
 
     async def test_no_github_client_ignored(self, base_deps):
         result = await handle_pull_request(
-            _make_pr_payload(action="labeled", labels=["strike-review"]), base_deps,
+            _make_pr_payload(action="labeled", labels=["open-agent-tag-review"]), base_deps,
         )
         assert result["reason"] == "no github client"
 
@@ -391,28 +390,28 @@ class TestPullRequestHandler:
         base_deps["github_client"] = gh
 
         result = await handle_pull_request(
-            _make_pr_payload(action="labeled", labels=["strike-review"]), base_deps,
+            _make_pr_payload(action="labeled", labels=["open-agent-tag-review"]), base_deps,
         )
         assert result["reason"] == "repo not configured"
 
     async def test_no_review_manager_ignored(self, base_deps):
-        gh = _make_github_client({"dealmeridian/zeus_backend": "Zeus"})
+        gh = _make_github_client({"example-org/backend": "Backend"})
         base_deps["github_client"] = gh
         base_deps["review_session_manager"] = None
 
         result = await handle_pull_request(
-            _make_pr_payload(action="labeled", labels=["strike-review"]), base_deps,
+            _make_pr_payload(action="labeled", labels=["open-agent-tag-review"]), base_deps,
         )
         assert result["reason"] == "review manager not configured"
 
     async def test_unhandled_action_ignored(self, base_deps):
-        gh = _make_github_client({"dealmeridian/zeus_backend": "Zeus"})
+        gh = _make_github_client({"example-org/backend": "Backend"})
         session_mgr = MagicMock()
         base_deps["github_client"] = gh
         base_deps["review_session_manager"] = session_mgr
 
         result = await handle_pull_request(
-            _make_pr_payload(action="closed", labels=["strike-review"]), base_deps,
+            _make_pr_payload(action="closed", labels=["open-agent-tag-review"]), base_deps,
         )
         assert result["status"] == "ignored"
         assert "unhandled action" in result["reason"]
@@ -424,7 +423,7 @@ class TestPullRequestHandler:
 @pytest.mark.asyncio
 class TestPushHandler:
     async def test_push_to_default_branch_triggers_sync(self, base_deps):
-        gh = _make_github_client({"dealmeridian/zeus_backend": "Zeus"})
+        gh = _make_github_client({"example-org/backend": "Backend"})
         repos = _make_repos()
         config = MagicMock()
         config.repos = repos
@@ -437,7 +436,7 @@ class TestPushHandler:
         result = await handle_push(
             {
                 "ref": "refs/heads/main",
-                "repository": {"full_name": "dealmeridian/zeus_backend"},
+                "repository": {"full_name": "example-org/backend"},
             },
             base_deps,
         )
@@ -445,7 +444,7 @@ class TestPushHandler:
         assert result["action"] == "repo_sync_triggered"
 
     async def test_push_to_non_default_branch_ignored(self, base_deps):
-        gh = _make_github_client({"dealmeridian/zeus_backend": "Zeus"})
+        gh = _make_github_client({"example-org/backend": "Backend"})
         repos = _make_repos()
         config = MagicMock()
         config.repos = repos
@@ -457,7 +456,7 @@ class TestPushHandler:
         result = await handle_push(
             {
                 "ref": "refs/heads/feature-branch",
-                "repository": {"full_name": "dealmeridian/zeus_backend"},
+                "repository": {"full_name": "example-org/backend"},
             },
             base_deps,
         )
@@ -471,7 +470,7 @@ class TestDispatcherRouting:
     """Verify the event→handler mapping in health.py."""
 
     def test_event_handler_map_has_all_events(self):
-        from strike.infra.health import _EVENT_HANDLERS
+        from open_agent_tag.infra.health import _EVENT_HANDLERS
 
         assert "workflow_run" in _EVENT_HANDLERS
         assert "pull_request" in _EVENT_HANDLERS
@@ -480,48 +479,48 @@ class TestDispatcherRouting:
         assert "push" in _EVENT_HANDLERS
 
 
-# ── Strike trigger detection ──────────────────────────────────────────
+# ── Open Agent Tag trigger detection ──────────────────────────────────────────
 
-BOT = "strike-app[bot]"
+BOT = "open-agent-tag-app[bot]"
 
 
-class TestStrikeMentionDetection:
-    def test_at_strike_mention(self):
-        assert _is_strike_mentioned("hey @strike review this", BOT)
+class TestOpenAgentTagMentionDetection:
+    def test_at_open_agent_tag_mention(self):
+        assert _is_agent_mentioned("hey @open-agent-tag review this", BOT)
 
-    def test_at_strike_at_start(self):
-        assert _is_strike_mentioned("@strike review this", BOT)
+    def test_at_open_agent_tag_at_start(self):
+        assert _is_agent_mentioned("@open-agent-tag review this", BOT)
 
     def test_slash_command_start_of_line(self):
-        assert _is_strike_mentioned("/strike review this PR", BOT)
+        assert _is_agent_mentioned("/open-agent-tag review this PR", BOT)
 
     def test_slash_command_after_text(self):
-        assert _is_strike_mentioned("please /strike review", BOT)
+        assert _is_agent_mentioned("please /open-agent-tag review", BOT)
 
     def test_slash_command_alone(self):
-        assert _is_strike_mentioned("/strike", BOT)
+        assert _is_agent_mentioned("/open-agent-tag", BOT)
 
     def test_no_trigger(self):
-        assert not _is_strike_mentioned("just a normal comment", BOT)
+        assert not _is_agent_mentioned("just a normal comment", BOT)
 
     def test_partial_name_no_match(self):
-        assert not _is_strike_mentioned("@strik review this", BOT)
+        assert not _is_agent_mentioned("@strik review this", BOT)
 
     def test_slash_embedded_in_word_no_match(self):
-        assert not _is_strike_mentioned("see http://example.com/strikethrough", BOT)
+        assert not _is_agent_mentioned("see http://example.com/open-agent-tagthrough", BOT)
 
 
-class TestStrikeTriggerStripping:
-    def test_strip_at_strike(self):
-        assert _strip_strike_trigger("@strike review this", BOT) == "review this"
+class TestOpenAgentTagTriggerStripping:
+    def test_strip_at_open_agent_tag(self):
+        assert _strip_agent_trigger("@open-agent-tag review this", BOT) == "review this"
 
     def test_strip_slash_command(self):
-        assert _strip_strike_trigger("/strike review this", BOT) == "review this"
+        assert _strip_agent_trigger("/open-agent-tag review this", BOT) == "review this"
 
     def test_strip_slash_command_mid_text(self):
-        result = _strip_strike_trigger("hey /strike review", BOT)
+        result = _strip_agent_trigger("hey /open-agent-tag review", BOT)
         assert "review" in result
-        assert "/strike" not in result
+        assert "/open-agent-tag" not in result
 
     def test_strip_preserves_rest(self):
-        assert _strip_strike_trigger("@strike explain the auth flow", BOT) == "explain the auth flow"
+        assert _strip_agent_trigger("@open-agent-tag explain the auth flow", BOT) == "explain the auth flow"

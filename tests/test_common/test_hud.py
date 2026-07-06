@@ -1,6 +1,6 @@
-"""Tests for strike.common.formatting.hud."""
+"""Tests for open_agent_tag.common.formatting.hud."""
 
-from strike.common.formatting.hud import format_context_hud, _format_tokens
+from open_agent_tag.common.formatting.hud import _format_tokens, format_context_hud
 
 
 class TestFormatTokens:

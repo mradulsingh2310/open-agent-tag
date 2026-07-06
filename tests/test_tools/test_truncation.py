@@ -1,8 +1,8 @@
-"""Tests for strike.tools.truncation — layered truncation with disk persistence."""
+"""Tests for open_agent_tag.tools.truncation — layered truncation with disk persistence."""
 
 import pytest
 
-from strike.tools.truncation import (
+from open_agent_tag.tools.truncation import (
     GLOBAL_MAX_CHARS,
     PREVIEW_CHARS,
     TOOL_LIMITS,

@@ -1,4 +1,4 @@
-"""Shared pytest fixtures for Strike tests."""
+"""Shared pytest fixtures for Open Agent Tag tests."""
 
 from __future__ import annotations
 
@@ -11,9 +11,19 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from testcontainers.postgres import PostgresContainer
 
-from strike.common.cost import CostTracker
-from strike.db.models.base import Base, SCHEMA
-
+from open_agent_tag.common.cost import CostTracker
+from open_agent_tag.db.models.base import SCHEMA, Base
+from open_agent_tag.db.models.enums import (
+    AccessRole,
+    ConversationSource,
+    ConversationStatus,
+    MessageRole,
+    MessageType,
+    PRFixRequestStatus,
+    PRReviewIterationSource,
+    PRReviewIterationStatus,
+    PRReviewStatus,
+)
 
 # ── Database fixtures (shared between tests/db/ and tests/api/) ───────────
 
@@ -48,26 +58,18 @@ async def test_engine(database_url):
 
         # Create PostgreSQL enum types before create_all (models use create_type=False)
         enum_defs = {
-            "conversationsource": ("slack", "web", "desktop"),
-            "conversationstatus": ("active", "completed", "archived"),
-            "accessrole": ("owner", "participant", "viewer"),
-            "messagerole": ("user", "assistant"),
-            "messagetype": (
-                "text",
-                "reasoning",
-                "tool",
-                "file",
-                "agent_status",
-                "file_diff",
-                "step_start",
-                "step_finish",
-                "snapshot",
-                "subtask",
-                "error",
-            ),
+            "conversationsource": ConversationSource,
+            "conversationstatus": ConversationStatus,
+            "accessrole": AccessRole,
+            "messagerole": MessageRole,
+            "messagetype": MessageType,
+            "prreviewstatus": PRReviewStatus,
+            "prreviewiterationsource": PRReviewIterationSource,
+            "prreviewiterationstatus": PRReviewIterationStatus,
+            "prfixrequeststatus": PRFixRequestStatus,
         }
-        for enum_name, enum_values in enum_defs.items():
-            vals = ", ".join(f"'{v}'" for v in enum_values)
+        for enum_name, enum_type in enum_defs.items():
+            vals = ", ".join(f"'{member.value}'" for member in enum_type)
             sql = (
                 f"DO $$ BEGIN "
                 f"CREATE TYPE {SCHEMA}.{enum_name} AS ENUM ({vals}); "
@@ -147,7 +149,7 @@ async def db_session(test_engine) -> AsyncIterator[AsyncSession]:
 @pytest_asyncio.fixture
 async def user_factory(db_session):
     """Factory that creates User instances with unique emails."""
-    from strike.db.repositories.user_repo import UserRepository
+    from open_agent_tag.db.repositories.user_repo import UserRepository
 
     repo = UserRepository(db_session)
     counter = 0
@@ -165,8 +167,8 @@ async def user_factory(db_session):
 @pytest_asyncio.fixture
 async def conversation_factory(db_session, user_factory):
     """Factory that creates a Conversation with owner access."""
-    from strike.db.models.enums import ConversationSource
-    from strike.db.repositories.conversation_repo import ConversationRepository
+    from open_agent_tag.db.models.enums import ConversationSource
+    from open_agent_tag.db.repositories.conversation_repo import ConversationRepository
 
     repo = ConversationRepository(db_session)
 
@@ -186,7 +188,7 @@ def make_release_notes_generator():
     """Factory fixture for creating ReleaseNotesGenerator with mocked dependencies."""
 
     def _make_generator(*, agent_dispatcher=None):
-        from strike.services.release_notes import ReleaseNotesGenerator
+        from open_agent_tag.services.release_notes import ReleaseNotesGenerator
 
         config = MagicMock()
         config.repos = []
@@ -225,11 +227,11 @@ def make_tracker_and_client():
 
 @pytest.fixture
 def make_repo_with_apps():
-    """Factory fixture for creating a generator with Athena+Apollo monorepo config."""
+    """Factory fixture for creating a generator with Admin+Portal monorepo config."""
 
     def _make_repo_with_apps():
-        from strike.services.release_notes import ReleaseNotesGenerator
-        from strike.common.config import ChangelogAppConfig, ChangelogConfig
+        from open_agent_tag.common.config import ChangelogAppConfig, ChangelogConfig
+        from open_agent_tag.services.release_notes import ReleaseNotesGenerator
 
         config = MagicMock()
         config.repos = []
@@ -249,19 +251,19 @@ def make_repo_with_apps():
             agent_dispatcher=None,
         )
 
-        athena = ChangelogAppConfig(
-            name="Athena",
-            staging_workflow="athena-promote-staging.yaml",
-            paths=["apps/athena/**"],
+        admin = ChangelogAppConfig(
+            name="Admin",
+            staging_workflow="admin-promote-staging.yaml",
+            paths=["apps/admin/**"],
         )
-        apollo = ChangelogAppConfig(
-            name="Apollo",
-            staging_workflow="apollo-promote-staging.yaml",
-            paths=["apps/apollo/**"],
+        portal = ChangelogAppConfig(
+            name="Portal",
+            staging_workflow="portal-promote-staging.yaml",
+            paths=["apps/portal/**"],
         )
         repo = MagicMock()
         repo.name = "UI Monorepo"
-        repo.changelog = ChangelogConfig(enabled=True, apps=[athena, apollo])
+        repo.changelog = ChangelogConfig(enabled=True, apps=[admin, portal])
         gen._config.repos = [repo]
         return gen
 
@@ -284,6 +286,6 @@ def model_pricing():
 def all_app_paths():
     """Standard monorepo app paths for testing."""
     return {
-        "Athena": ["apps/athena/**"],
-        "Apollo": ["apps/apollo/**"],
+        "Admin": ["apps/admin/**"],
+        "Portal": ["apps/portal/**"],
     }

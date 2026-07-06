@@ -6,7 +6,7 @@ import asyncio
 
 import pytest
 
-from strike.common.sse_emitter import (
+from open_agent_tag.common.sse_emitter import (
     ToolEventEmitter,
     _noop_emitter,
     current_tool_emitter,

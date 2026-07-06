@@ -9,7 +9,7 @@ Usage:
     python scripts/fix_imports.py [paths...]        # dry-run (default)
     python scripts/fix_imports.py --fix [paths...]   # apply changes
 
-If no paths are given, defaults to strike/ and tests/.
+If no paths are given, defaults to src/open_agent_tag/ and tests/.
 """
 
 from __future__ import annotations
@@ -133,7 +133,7 @@ def fix_file(path: Path, *, apply: bool = False) -> bool:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("paths", nargs="*", default=["strike", "tests"])
+    parser.add_argument("paths", nargs="*", default=["src/open_agent_tag", "tests"])
     parser.add_argument("--fix", action="store_true", help="Apply changes (default: dry-run)")
     args = parser.parse_args()
 

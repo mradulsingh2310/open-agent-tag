@@ -1,6 +1,6 @@
-"""Tests for strike.common.formatting.slack — markdown_to_mrkdwn conversion."""
+"""Tests for open_agent_tag.common.formatting.slack — markdown_to_mrkdwn conversion."""
 
-from strike.common.formatting.slack import markdown_to_mrkdwn
+from open_agent_tag.common.formatting.slack import markdown_to_mrkdwn
 
 
 class TestMarkdownToMrkdwn:

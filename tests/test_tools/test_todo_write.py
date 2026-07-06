@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from strike.tools.todo_write import build_todo_write_tool, _TODO_SCHEMA
+from open_agent_tag.tools.todo_write import _TODO_SCHEMA, build_todo_write_tool
 
 
 class TestTodoWriteSchema:

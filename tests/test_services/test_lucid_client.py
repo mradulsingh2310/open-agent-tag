@@ -1,4 +1,4 @@
-"""Tests for strike.services.lucid.client — Lucid Charts PNG export client."""
+"""Tests for open_agent_tag.services.lucid.client — Lucid Charts PNG export client."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from strike.services.lucid.client import LucidExportClient
+from open_agent_tag.services.lucid.client import LucidExportClient
 
 
 @pytest.fixture

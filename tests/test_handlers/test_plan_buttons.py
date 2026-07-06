@@ -1,4 +1,4 @@
-"""Tests for strike/handlers/plan_buttons.py - Slack Block Kit button builders.
+"""Tests for src/open_agent_tag/handlers/plan_buttons.py - Slack Block Kit button builders.
 
 Includes unit tests for button structure and integration tests for
 Block Kit compliance.
@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 
-from strike.handlers.plan_buttons import (
+from open_agent_tag.handlers.plan_buttons import (
     build_plan_buttons,
     build_show_plan_buttons,
 )

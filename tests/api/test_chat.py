@@ -15,7 +15,7 @@ import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from strike.agents.events import (
+from open_agent_tag.agents.events import (
     AgentStatus,
     Error,
     FileDiff,
@@ -28,13 +28,13 @@ from strike.agents.events import (
     ToolEnd,
     ToolStart,
 )
-from strike.api.app import create_app
-from strike.api.deps import get_session_factory
-from strike.db.engine import get_session
-from strike.db.models.enums import ConversationSource, MessageRole, MessageType
-from strike.db.repositories.conversation_repo import ConversationRepository
-from strike.db.repositories.message_repo import MessageRepository
-from strike.services.app_services import AppServices
+from open_agent_tag.api.app import create_app
+from open_agent_tag.api.deps import get_session_factory
+from open_agent_tag.db.engine import get_session
+from open_agent_tag.db.models.enums import ConversationSource, MessageRole, MessageType
+from open_agent_tag.db.repositories.conversation_repo import ConversationRepository
+from open_agent_tag.db.repositories.message_repo import MessageRepository
+from open_agent_tag.services.app_services import AppServices
 
 pytestmark = pytest.mark.asyncio
 
@@ -153,7 +153,7 @@ async def _mock_run_agent_with_tools(**kwargs) -> AsyncGenerator[RunnerEvent, No
     Emits tool events via current_tool_emitter (as real SDK hooks do)
     so that tool SSE events reach the hook_sse_queue.
     """
-    from strike.common.sse_emitter import current_tool_emitter
+    from open_agent_tag.common.sse_emitter import current_tool_emitter
 
     yield TextDelta(text="Let me check that.")
 
@@ -209,7 +209,7 @@ async def _mock_run_agent_error(**kwargs) -> AsyncGenerator[RunnerEvent, None]:
 class TestChatSSEFormat:
     """Verify Vercel AI SDK v1 UI Message Stream format."""
 
-    @patch("strike.api.routes.chat.run_agent")
+    @patch("open_agent_tag.api.routes.chat.run_agent")
     async def test_basic_text_stream(self, mock_run, chat_client):
         mock_run.side_effect = _mock_run_agent_simple
 
@@ -232,7 +232,7 @@ class TestChatSSEFormat:
         assert "finish" in types
         assert "[DONE]" in types
 
-    @patch("strike.api.routes.chat.run_agent")
+    @patch("open_agent_tag.api.routes.chat.run_agent")
     async def test_text_delta_content(self, mock_run, chat_client):
         mock_run.side_effect = _mock_run_agent_simple
 
@@ -246,7 +246,7 @@ class TestChatSSEFormat:
         assert len(text_deltas) >= 1
         assert text_deltas[0]["delta"] == "Hello, world!"
 
-    @patch("strike.api.routes.chat.run_agent")
+    @patch("open_agent_tag.api.routes.chat.run_agent")
     async def test_tool_events(self, mock_run, chat_client):
         mock_run.side_effect = _mock_run_agent_with_tools
 
@@ -271,7 +271,7 @@ class TestChatSSEFormat:
         assert tool_available["toolName"] == "Read"
         assert tool_available["input"] == {"path": "/foo/bar.py"}
 
-    @patch("strike.api.routes.chat.run_agent")
+    @patch("open_agent_tag.api.routes.chat.run_agent")
     async def test_subagent_spawn_event(self, mock_run, chat_client):
         mock_run.side_effect = _mock_run_agent_with_subagent
 
@@ -289,7 +289,7 @@ class TestChatSSEFormat:
         assert len(spawn_events) == 1
         assert spawn_events[0]["data"]["agentType"] == "explore"
 
-    @patch("strike.api.routes.chat.run_agent")
+    @patch("open_agent_tag.api.routes.chat.run_agent")
     async def test_error_event(self, mock_run, chat_client):
         mock_run.side_effect = _mock_run_agent_error
 
@@ -312,7 +312,7 @@ class TestChatSSEFormat:
 class TestChatConversation:
     """Test conversation creation and reuse."""
 
-    @patch("strike.api.routes.chat.run_agent")
+    @patch("open_agent_tag.api.routes.chat.run_agent")
     async def test_creates_new_conversation(self, mock_run, chat_client, db_session):
         mock_run.side_effect = _mock_run_agent_simple
 
@@ -325,7 +325,7 @@ class TestChatConversation:
 
         # Verify conversation was created
         conv_repo = ConversationRepository(db_session)
-        from strike.db.repositories.user_repo import UserRepository
+        from open_agent_tag.db.repositories.user_repo import UserRepository
 
         user_repo = UserRepository(db_session)
         user = await user_repo.get_by_email("chatuser@example.com")
@@ -336,7 +336,7 @@ class TestChatConversation:
         assert convs[0].source == ConversationSource.WEB
         assert convs[0].title is None
 
-    @patch("strike.api.routes.chat.run_agent")
+    @patch("open_agent_tag.api.routes.chat.run_agent")
     async def test_reuses_existing_conversation(
         self, mock_run, chat_client, db_session, user_factory, conversation_factory
     ):
@@ -353,7 +353,7 @@ class TestChatConversation:
         )
         assert resp.status_code == 200
 
-    @patch("strike.api.routes.chat.run_agent")
+    @patch("open_agent_tag.api.routes.chat.run_agent")
     async def test_conversation_not_found(self, mock_run, chat_client):
         resp = await chat_client.post(
             "/api/v1/chat",
@@ -362,7 +362,7 @@ class TestChatConversation:
         )
         assert resp.status_code == 404
 
-    @patch("strike.api.routes.chat.run_agent")
+    @patch("open_agent_tag.api.routes.chat.run_agent")
     async def test_access_denied(
         self, mock_run, chat_client, db_session, user_factory, conversation_factory
     ):
@@ -384,7 +384,7 @@ class TestChatConversation:
 class TestChatPersistence:
     """Test that messages are persisted correctly as flat rows."""
 
-    @patch("strike.api.routes.chat.run_agent")
+    @patch("open_agent_tag.api.routes.chat.run_agent")
     async def test_persists_user_and_assistant_messages(self, mock_run, chat_client, db_session):
         mock_run.side_effect = _mock_run_agent_simple
 
@@ -400,7 +400,7 @@ class TestChatPersistence:
 
         # Verify messages in DB
         msg_repo = MessageRepository(db_session)
-        from strike.db.repositories.user_repo import UserRepository
+        from open_agent_tag.db.repositories.user_repo import UserRepository
 
         user_repo = UserRepository(db_session)
         user = await user_repo.get_by_email("persist@example.com")
@@ -425,7 +425,7 @@ class TestChatPersistence:
         assert assistant_msg.metadata_["last_model"] == "claude-sonnet-4-6"
         assert assistant_msg.metadata_["total_cost_usd"] == 0.01
 
-    @patch("strike.api.routes.chat.run_agent")
+    @patch("open_agent_tag.api.routes.chat.run_agent")
     async def test_persists_tool_messages(self, mock_run, chat_client, db_session):
         mock_run.side_effect = _mock_run_agent_with_tools
 
@@ -437,7 +437,7 @@ class TestChatPersistence:
         assert resp.status_code == 200
 
         msg_repo = MessageRepository(db_session)
-        from strike.db.repositories.user_repo import UserRepository
+        from open_agent_tag.db.repositories.user_repo import UserRepository
 
         user_repo = UserRepository(db_session)
         user = await user_repo.get_by_email("tooluser@example.com")
@@ -452,7 +452,7 @@ class TestChatPersistence:
         assert tool_data["status"] == "completed"
         assert tool_data["output"] == "file contents here"
 
-    @patch("strike.api.routes.chat.run_agent")
+    @patch("open_agent_tag.api.routes.chat.run_agent")
     async def test_persists_error_with_partial(self, mock_run, chat_client, db_session):
         mock_run.side_effect = _mock_run_agent_error
 
@@ -464,7 +464,7 @@ class TestChatPersistence:
         assert resp.status_code == 200
 
         msg_repo = MessageRepository(db_session)
-        from strike.db.repositories.user_repo import UserRepository
+        from open_agent_tag.db.repositories.user_repo import UserRepository
 
         user_repo = UserRepository(db_session)
         user = await user_repo.get_by_email("erroruser@example.com")
@@ -503,7 +503,7 @@ class TestChatValidation:
         )
         assert resp.status_code == 401
 
-    @patch("strike.api.routes.chat.run_agent")
+    @patch("open_agent_tag.api.routes.chat.run_agent")
     async def test_model_flag_passed(self, mock_run, chat_client):
         mock_run.side_effect = _mock_run_agent_simple
 
@@ -514,7 +514,7 @@ class TestChatValidation:
         )
         assert resp.status_code == 200
 
-    @patch("strike.api.routes.chat.run_agent")
+    @patch("open_agent_tag.api.routes.chat.run_agent")
     async def test_plan_mode_flag_passed(self, mock_run, chat_client):
         mock_run.side_effect = _mock_run_agent_simple
 
@@ -535,7 +535,7 @@ async def _mock_run_agent_with_steps(**kwargs) -> AsyncGenerator[RunnerEvent, No
     Emits tool events via current_tool_emitter (as real SDK hooks do)
     so that tool SSE events reach the hook_sse_queue.
     """
-    from strike.common.sse_emitter import current_tool_emitter
+    from open_agent_tag.common.sse_emitter import current_tool_emitter
 
     yield StepStart(step_number=1, snapshot="abc123def456")
     yield TextDelta(text="Let me edit that file.")
@@ -619,7 +619,7 @@ async def _mock_run_agent_with_agent_status(**kwargs) -> AsyncGenerator[RunnerEv
 class TestChatNewEventTypes:
     """Test 4 new event types: AgentStatus, FileDiff, StepStart, StepFinish."""
 
-    @patch("strike.api.routes.chat.run_agent")
+    @patch("open_agent_tag.api.routes.chat.run_agent")
     async def test_step_events_in_stream(self, mock_run, chat_client):
         mock_run.side_effect = _mock_run_agent_with_steps
 
@@ -649,7 +649,7 @@ class TestChatNewEventTypes:
         assert step_finishes[0]["data"]["reason"] == "tool_use"
         assert step_finishes[0]["data"]["tokensInput"] == 500
 
-    @patch("strike.api.routes.chat.run_agent")
+    @patch("open_agent_tag.api.routes.chat.run_agent")
     async def test_agent_status_events(self, mock_run, chat_client):
         mock_run.side_effect = _mock_run_agent_with_agent_status
 
@@ -669,7 +669,7 @@ class TestChatNewEventTypes:
         assert statuses == ["thinking", "tool_calling", "done"]
         assert status_events[1]["data"]["currentTool"] == "Grep"
 
-    @patch("strike.api.routes.chat.run_agent")
+    @patch("open_agent_tag.api.routes.chat.run_agent")
     async def test_file_diff_from_edit_tool(self, mock_run, chat_client):
         mock_run.side_effect = _mock_run_agent_with_steps
 
@@ -689,7 +689,7 @@ class TestChatNewEventTypes:
         assert diff_events[0]["data"]["status"] == "modified"
         assert diff_events[0]["data"]["hunks"] is not None
 
-    @patch("strike.api.routes.chat.run_agent")
+    @patch("open_agent_tag.api.routes.chat.run_agent")
     async def test_new_events_persisted_as_messages(self, mock_run, chat_client, db_session):
         mock_run.side_effect = _mock_run_agent_with_steps
 
@@ -701,7 +701,7 @@ class TestChatNewEventTypes:
         assert resp.status_code == 200
 
         msg_repo = MessageRepository(db_session)
-        from strike.db.repositories.user_repo import UserRepository
+        from open_agent_tag.db.repositories.user_repo import UserRepository
 
         user_repo = UserRepository(db_session)
         user = await user_repo.get_by_email("stepuser@example.com")
@@ -760,7 +760,7 @@ async def title_client(chat_app_with_title) -> AsyncClient:
 
 
 class TestTitleGeneration:
-    @patch("strike.api.routes.chat.run_agent")
+    @patch("open_agent_tag.api.routes.chat.run_agent")
     async def test_title_generated_on_first_exchange(
         self, mock_run, chat_app_with_title, db_session
     ):
@@ -790,7 +790,7 @@ class TestTitleGeneration:
         finish_idx = events.index(finish_events[0])
         assert title_idx < finish_idx
 
-    @patch("strike.api.routes.chat.run_agent")
+    @patch("open_agent_tag.api.routes.chat.run_agent")
     async def test_no_title_on_existing_conversation(
         self, mock_run, chat_app_with_title, db_session, user_factory
     ):
@@ -820,7 +820,7 @@ class TestTitleGeneration:
         assert len(title_events) == 0
         title_gen.generate.assert_not_called()
 
-    @patch("strike.api.routes.chat.run_agent")
+    @patch("open_agent_tag.api.routes.chat.run_agent")
     async def test_title_failure_does_not_break_stream(
         self, mock_run, chat_app_with_title, db_session
     ):

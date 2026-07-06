@@ -52,7 +52,7 @@ class TestSyncAvatar:
             httpx.Response(200, json={"file": "uc-uuid-abc123"}),
         ]
 
-        with patch("strike.api.routes.users.httpx.AsyncClient", side_effect=_mock_async_client(responses)):
+        with patch("open_agent_tag.api.routes.users.httpx.AsyncClient", side_effect=_mock_async_client(responses)):
             resp = await client.post("/api/v1/users/me/sync-avatar", headers=headers)
 
         assert resp.status_code == 200
@@ -70,7 +70,7 @@ class TestSyncAvatar:
             httpx.Response(200, json={"ok": False, "error": "users_not_found"}),
         ]
 
-        with patch("strike.api.routes.users.httpx.AsyncClient", side_effect=_mock_async_client(responses)):
+        with patch("open_agent_tag.api.routes.users.httpx.AsyncClient", side_effect=_mock_async_client(responses)):
             resp = await client.post("/api/v1/users/me/sync-avatar", headers=headers)
 
         assert resp.status_code == 200
@@ -87,7 +87,7 @@ class TestSyncAvatar:
             httpx.Response(200, json={"ok": False, "error": "users_not_found"}),
         ]
 
-        with patch("strike.api.routes.users.httpx.AsyncClient", side_effect=_mock_async_client(responses)):
+        with patch("open_agent_tag.api.routes.users.httpx.AsyncClient", side_effect=_mock_async_client(responses)):
             await client.post("/api/v1/users/me/sync-avatar", headers=headers)
 
         # GET /me should show not_found (proving the status was persisted, not rolled back)
@@ -96,7 +96,7 @@ class TestSyncAvatar:
 
     async def test_with_slack_id_syncs_directly(self, client: AsyncClient, db_session):
         """User with existing slack_user_id — skips lookup, syncs directly."""
-        from strike.db.repositories.user_repo import UserRepository
+        from open_agent_tag.db.repositories.user_repo import UserRepository
 
         headers = auth_headers("has-slack@example.com")
         await client.get("/api/v1/users/me", headers=headers)
@@ -118,7 +118,7 @@ class TestSyncAvatar:
             httpx.Response(200, json={"file": "uc-uuid-def456"}),
         ]
 
-        with patch("strike.api.routes.users.httpx.AsyncClient", side_effect=_mock_async_client(responses)):
+        with patch("open_agent_tag.api.routes.users.httpx.AsyncClient", side_effect=_mock_async_client(responses)):
             resp = await client.post("/api/v1/users/me/sync-avatar", headers=headers)
 
         assert resp.status_code == 200
@@ -144,7 +144,7 @@ class TestSyncAvatar:
 
     async def test_no_profile_image_returns_not_found(self, client: AsyncClient, db_session):
         """Slack profile has no image → returns 200 with not_found status."""
-        from strike.db.repositories.user_repo import UserRepository
+        from open_agent_tag.db.repositories.user_repo import UserRepository
 
         headers = auth_headers("no-photo@example.com")
         await client.get("/api/v1/users/me", headers=headers)
@@ -158,7 +158,7 @@ class TestSyncAvatar:
             httpx.Response(200, json={"ok": True, "user": {"profile": {}}}),
         ]
 
-        with patch("strike.api.routes.users.httpx.AsyncClient", side_effect=_mock_async_client(responses)):
+        with patch("open_agent_tag.api.routes.users.httpx.AsyncClient", side_effect=_mock_async_client(responses)):
             resp = await client.post("/api/v1/users/me/sync-avatar", headers=headers)
 
         assert resp.status_code == 200

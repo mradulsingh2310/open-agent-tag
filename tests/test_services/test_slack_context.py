@@ -8,14 +8,13 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from strike.services.slack.config import (
+from open_agent_tag.services.slack.config import (
     SlackChannelConfig,
     SlackContextSettings,
     load_slack_config,
 )
-from strike.services.slack.links import parse_permalink, PERMALINK_RE
-from strike.services.slack.search import _format_ts, _extract_image_indicators
-
+from open_agent_tag.services.slack.links import PERMALINK_RE, parse_permalink
+from open_agent_tag.services.slack.search import _extract_image_indicators, _format_ts
 
 # ── Permalink parsing ────────────────────────────────────────────────
 
@@ -145,7 +144,7 @@ class TestSearchFormatting:
     @pytest.mark.asyncio
     async def test_search_messages_empty_result(self):
         """search_messages returns clear message when no results."""
-        from strike.services.slack import SlackContextClient
+        from open_agent_tag.services.slack import SlackContextClient
 
         mock_user_client = AsyncMock()
         mock_user_client.search_messages = AsyncMock(
@@ -164,7 +163,7 @@ class TestSearchFormatting:
     @pytest.mark.asyncio
     async def test_search_messages_formats_results(self):
         """search_messages formats results with channel, user, and permalink."""
-        from strike.services.slack import SlackContextClient
+        from open_agent_tag.services.slack import SlackContextClient
 
         mock_user_client = AsyncMock()
         mock_user_client.search_messages = AsyncMock(
@@ -204,7 +203,7 @@ class TestSearchFormatting:
     @pytest.mark.asyncio
     async def test_search_messages_resolves_legacy_mention_format(self):
         """User mentions in legacy <@UID|name> format are resolved to display names."""
-        from strike.services.slack import SlackContextClient
+        from open_agent_tag.services.slack import SlackContextClient
 
         mock_user_client = AsyncMock()
         mock_user_client.search_messages = AsyncMock(
@@ -252,7 +251,7 @@ class TestThreadReading:
     @pytest.mark.asyncio
     async def test_read_thread_short_returns_verbatim(self):
         """Threads with <=10 messages are returned verbatim."""
-        from strike.services.slack import SlackContextClient
+        from open_agent_tag.services.slack import SlackContextClient
 
         messages = [
             {"user": "U111", "ts": "1706000000.000", "text": f"Message {i}", "files": []}
@@ -276,8 +275,9 @@ class TestThreadReading:
     @pytest.mark.asyncio
     async def test_read_thread_channel_not_found(self):
         """Returns clear error when bot can't access channel."""
-        from strike.services.slack import SlackContextClient
         from slack_sdk.errors import SlackApiError
+
+        from open_agent_tag.services.slack import SlackContextClient
 
         mock_bot = AsyncMock()
         mock_resp = MagicMock()
@@ -304,7 +304,7 @@ class TestLinkResolution:
     @pytest.mark.asyncio
     async def test_resolve_link_with_replies(self):
         """resolve_link shows reply count and suggests read_slack_thread."""
-        from strike.services.slack import SlackContextClient
+        from open_agent_tag.services.slack import SlackContextClient
 
         mock_bot = AsyncMock()
         mock_bot.conversations_replies = AsyncMock(
@@ -339,7 +339,7 @@ class TestLinkResolution:
 
     @pytest.mark.asyncio
     async def test_resolve_link_invalid_url(self):
-        from strike.services.slack import SlackContextClient
+        from open_agent_tag.services.slack import SlackContextClient
 
         client = object.__new__(SlackContextClient)
         client._bot_client = AsyncMock()
@@ -355,7 +355,7 @@ class TestLinkResolution:
 
 class TestListChannels:
     def test_list_channels_with_channels(self):
-        from strike.services.slack import SlackContextClient
+        from open_agent_tag.services.slack import SlackContextClient
 
         client = object.__new__(SlackContextClient)
         client._channels = [
@@ -373,7 +373,7 @@ class TestListChannels:
         assert "deploy, incident" in result
 
     def test_list_channels_empty(self):
-        from strike.services.slack import SlackContextClient
+        from open_agent_tag.services.slack import SlackContextClient
 
         client = object.__new__(SlackContextClient)
         client._channels = []
@@ -389,7 +389,7 @@ class TestDispatcherSlackTools:
     @pytest.mark.asyncio
     async def test_slack_tools_unavailable_without_client(self):
         """All Slack tools return unavailable message when client is None."""
-        from strike.tools.dispatcher import ToolDispatcher
+        from open_agent_tag.tools.dispatcher import ToolDispatcher
 
         dispatcher = ToolDispatcher(
             repo_manager=MagicMock(),

@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 import pytest_asyncio
 
-from strike.db.repositories.user_repo import UserRepository
+from open_agent_tag.db.repositories.user_repo import UserRepository
 
 pytestmark = pytest.mark.asyncio
 

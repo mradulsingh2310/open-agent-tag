@@ -18,9 +18,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from strike.common.cost import CostTracker
-from strike.agents.sdk_session import SDKSession
-from strike.agents.sdk_hooks import build_stop_hook
+from open_agent_tag.agents.sdk_hooks import build_stop_hook
+from open_agent_tag.agents.sdk_session import SDKSession
+from open_agent_tag.common.cost import CostTracker
 
 
 # Simulated SDK message types (mirroring claude_agent_sdk.types)

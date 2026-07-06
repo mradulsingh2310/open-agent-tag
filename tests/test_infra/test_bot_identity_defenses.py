@@ -28,22 +28,21 @@ from pathlib import Path
 
 import pytest
 
-
 # ── Path helpers ──────────────────────────────────────────────────────────
 
-# tests/test_infra/test_bot_identity_defenses.py → strike repo root
+# tests/test_infra/test_bot_identity_defenses.py → repository root
 _REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 
 DOCKERFILE = _REPO_ROOT / "Dockerfile"
-CODING_AGENT_PROMPT = _REPO_ROOT / "strike" / "prompts" / "sections" / "coding_agent.txt"
-BUG_FIX_TDD_PROMPT = _REPO_ROOT / "strike" / "prompts" / "sections" / "bug_fix_tdd.txt"
+CODING_AGENT_PROMPT = _REPO_ROOT / "src" / "open_agent_tag" / "prompts" / "sections" / "coding_agent.txt"
+BUG_FIX_TDD_PROMPT = _REPO_ROOT / "src" / "open_agent_tag" / "prompts" / "sections" / "bug_fix_tdd.txt"
 
 
 # ── Dockerfile defense tests ──────────────────────────────────────────────
 
 
 class TestDockerfileBotIdentityDefense:
-    """The Strike Dockerfile bakes a fail-loudly git config into the image
+    """The Open Agent Tag Dockerfile bakes a fail-loudly git config into the image
     so that any accidental local ``git commit`` (one that bypasses both
     the MCP tools and the Bash hook) will FAIL with a GPG signing error
     instead of silently producing a wrong-identity commit.
@@ -68,9 +67,9 @@ class TestDockerfileBotIdentityDefense:
         If this test fails, someone reverted the fix and PRs are about
         to start being attributed to the wrong person again."""
         forbidden_substrings = (
-            "msingh@dealmeridian.com",
+            "engineer@example.com",
             "Mradul Singh",
-            "@dealmeridian.com",  # any other personal email at this domain
+            "@example-org.com",  # any other personal email at this domain
         )
         for needle in forbidden_substrings:
             assert needle not in dockerfile_text, (
@@ -83,9 +82,9 @@ class TestDockerfileBotIdentityDefense:
         """Whatever email IS in the git config must be a synthetic
         bot/invalid address, not a real domain."""
         # We expect the protective config from the latest patch
-        assert 'user.email "strike-bot@invalid.local"' in dockerfile_text, (
-            "Strike Dockerfile must set git user.email to the synthetic "
-            "bot address `strike-bot@invalid.local`. If you've changed "
+        assert 'user.email "open-agent-tag-bot@invalid.local"' in dockerfile_text, (
+            "Open Agent Tag Dockerfile must set git user.email to the synthetic "
+            "bot address `open-agent-tag-bot@invalid.local`. If you've changed "
             "the address, update this test — but make sure the new "
             "address is also synthetic (e.g. .local TLD or noreply form)."
         )

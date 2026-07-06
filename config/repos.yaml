@@ -1,32 +1,22 @@
 repos:
-  - name: Zeus
-    slug: dealmeridian/zeus_backend, zeus, zeus backend, backend zeus, zeus repo
-    url: https://github.com/dealmeridian/zeus_backend.git
+  - name: Backend API
+    slug: backend, api, service
+    url: https://github.com/example-org/backend.git
     branch: main
-    description: "This is the main backend repo - zeus. The repo holds all the Grpc impl and business logic for main apis."
+    description: "Primary backend service repository."
+    review:
+      language: python
+      lint_commands:
+        - "cd {worktree_path} && ruff check ."
     changelog:
       enabled: true
       staging_workflow: "promote-staging.yml"
-    review:
-      language: java
-      lint_commands:
-        - "mvn compile -q -DskipTests -f {worktree_path}/pom.xml"
 
-  - name: Proto models
-    slug: dealmeridian/api, api, proto, protobuf repo, api repo
-    url: https://github.com/dealmeridian/api.git
+  - name: Web App
+    slug: web, frontend, app
+    url: https://github.com/example-org/web.git
     branch: main
-    description: "This repo defines all gRPC APIs and Kafka event schemas which is used by other services like zeus, iris, athena; zeus (and other clients like iris, athena, etc) consume it via Buf to implement and call services and to publish/consume events—so treat it as the contract layer only, and enforce backward compatibility and validation rules."
-    review:
-      language: protobuf
-      lint_commands:
-        - "cd {worktree_path} && buf lint"
-
-  - name: UI Monorepo
-    slug: dealmeridian/apps-web, UI repo, UI monorepo, apps-web, apps web, athena, apollo web, apollo
-    url: https://github.com/dealmeridian/apps-web.git
-    branch: main
-    description: "This is the monorepo which holds UI code for two of our UI - Athena and Apollo. Athena contains the main UI for property management app which our users would interact with. Apollo contains UI for resident portal which residents would interact with."
+    description: "Frontend application repository."
     review:
       language: typescript
       lint_commands:
@@ -34,98 +24,28 @@ repos:
     changelog:
       enabled: true
       apps:
-        - name: Athena
-          staging_workflow: "athena-promote-staging.yaml"
-          staging_url: "https://athena.staging.accoladehq.com/"
+        - name: Admin
+          staging_workflow: "admin-promote-staging.yml"
+          staging_url: "https://admin.staging.example.com/"
           in_depth_testing: true
           paths:
-            - "apps/athena/**"
-        - name: Apollo
-          staging_workflow: "apollo-promote-staging.yaml"
-          staging_url: "https://apollo.staging.accoladehq.com/"
+            - "apps/admin/**"
+        - name: Portal
+          staging_workflow: "portal-promote-staging.yml"
+          staging_url: "https://portal.staging.example.com/"
           in_depth_testing: true
           paths:
-            - "apps/apollo/**"
+            - "apps/portal/**"
 
-  - name: Apps Mobile Monorepo
-    slug: dealmeridian/apps-mobile, apps mobile, apps mobile monorepo, mobile repo, artemis, ares, apollo mobile
-    url: https://github.com/dealmeridian/apps-mobile.git
+  - name: Infrastructure
+    slug: infra, terraform, cdk
+    url: https://github.com/example-org/infra.git
     branch: main
-    description: "This is the flutter mobile app monorepo which holds three apps - Ares, Artemis and Apollo. Artemis is Accolade maintenance mobile app supports Android and iOS"
-    changelog:
-      enabled: false
-
-  - name: Iris
-    slug: dealmeridian/iris, iris, iris repo
-    url: https://github.com/dealmeridian/iris.git
-    branch: main
-    description: "This is the stateless repo for our agentic services mainly used by Zeus."
+    description: "Infrastructure-as-code repository."
     review:
-      language: python
+      language: terraform
       lint_commands:
-        - "cd {worktree_path} && ruff check ."
-    changelog:
-      enabled: false
-  - name: AWS Infra CDK
-    slug: dealmeridian/infra-aws-workloads, aws cdk repo, aws infra cdk
-    url: https://github.com/dealmeridian/infra-aws-workloads.git
-    branch: main
-    description: "This is the repo for our AWS CDK infrastructure."
-    changelog:
-      enabled: false
-  - name: Databricks Infra Stack
-    slug: dealmeridian/infra-databricks, databricks infra stack, databricks infra repo, databricks infra, databricks repo
-    url: https://github.com/dealmeridian/infra-databricks.git
-    branch: main
-    description: "This is the repo for our Databricks infrastructure."
-    changelog:
-      enabled: false
-  - name: AWS management account Infra
-    slug: dealmeridian/infra-aws-management
-    url: https://github.com/dealmeridian/infra-aws-management.git
-    branch: main
-    description: "This is the repo for our AWS management account infrastructure."
-    changelog:
-      enabled: false
-  - name: Strike
-    slug: dealmeridian/Strike, strike, strike agent, strike repo
-    url: https://github.com/dealmeridian/Strike.git
-    branch: main
-    description: "This is the repo for our Engg Agent - Strike. It is our internal agent used by the team mainly to answer questions from slack."
-    review:
-      language: python
-      lint_commands:
-        - "cd {worktree_path} && ruff check strike/"
-    changelog:
-      enabled: false
-  - name: Hera
-    slug: dealmeridian/hera, hera, hera repo
-    url: https://github.com/dealmeridian/hera.git
-    branch: main
-    description: "This repo is responsible for all the synthetic data generation for our main software. The data is processed via our backend Zeus and viewed at several places like Athena and Apollo."
-    review:
-      language: python
-      lint_commands:
-        - "cd {worktree_path} && ruff check ."
-    changelog:
-      enabled: false
-  - name: Helios
-    slug: dealmeridian/helios, helios, helios repo
-    url: https://github.com/dealmeridian/helios.git
-    branch: master
-    description: "Repository for consuming, serializing and storing Kafka events in S3."
-    review:
-      language: java
-      lint_commands:
-        - "mvn compile -q -DskipTests -f {worktree_path}/pom.xml"
-    changelog:
-      enabled: false
-
-  - name: PRD Samothraki
-    slug: dealmeridian/prd-samothraki, prd samothraki, prd samothraki repo, prd repo
-    url: https://github.com/dealmeridian/prd-samothraki.git
-    branch: main
-    description: "This is the repo for our prd repo, it is an experimental repo and currently contains in depth PRD for 3 modules accounts payable (invoice module), policies module, and vendor module."
+        - "cd {worktree_path} && terraform fmt -check && terraform validate"
     changelog:
       enabled: false
 
@@ -138,9 +58,9 @@ settings:
   changelog_model: claude-sonnet-4-6
   changelog_triage_model: claude-haiku-4-5-20251001
   changelog_max_tool_rounds: 15
-  confluence_changelog_parent_id: "229965825"
+  confluence_changelog_parent_id: ""
 
-  # Cost per million tokens (USD) — used for OTel cost metrics
+  # Cost per million tokens (USD). Update when model pricing changes.
   model_pricing:
     claude-haiku-4-5-20251001:
       input: 1.0

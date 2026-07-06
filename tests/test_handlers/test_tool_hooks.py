@@ -14,9 +14,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from strike.agents.events import ToolEnd, ToolStart
-from strike.agents.runner import _inject_tool_start_hook, _inject_tool_end_hook
-from strike.common.sse_emitter import current_tool_emitter
+from open_agent_tag.agents.events import ToolEnd, ToolStart
+from open_agent_tag.agents.runner import _inject_tool_end_hook, _inject_tool_start_hook
+from open_agent_tag.common.sse_emitter import current_tool_emitter
 
 pytestmark = pytest.mark.asyncio
 
@@ -133,7 +133,7 @@ class TestInjectToolStartHook:
 
     async def test_reads_current_subagent(self):
         """Hook should include subagent_name from current_subagent ContextVar."""
-        from strike.common.context import current_subagent
+        from open_agent_tag.common.context import current_subagent
 
         sub_token = current_subagent.set("code-explorer")
         try:

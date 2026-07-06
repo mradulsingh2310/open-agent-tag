@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from strike.db.repositories.memory_repo import MemoryRepository
+from open_agent_tag.db.repositories.memory_repo import MemoryRepository
 
 pytestmark = pytest.mark.asyncio
 

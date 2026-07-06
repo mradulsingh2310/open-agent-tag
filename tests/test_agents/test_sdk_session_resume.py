@@ -11,17 +11,41 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from strike.common.flags import MessageFlags
-from strike.db.repositories.session_data_repo import PostgresSessionStore, SessionRecord
+from open_agent_tag.common.flags import MessageFlags
+from open_agent_tag.db.repositories.session_data_repo import PostgresSessionStore, SessionRecord
 
 
 async def _make_store(tmp_path):
     """Create a mock PostgresSessionStore for unit tests."""
     store = MagicMock(spec=PostgresSessionStore)
-    store.lookup_by_thread_ts = AsyncMock(return_value=None)
-    store.lookup_by_conversation_id = AsyncMock(return_value=None)
-    store.upsert = AsyncMock()
+    by_thread: dict[str, SessionRecord] = {}
+    by_conversation: dict[int, SessionRecord] = {}
+
+    async def _upsert(**kwargs):
+        record = SessionRecord(
+            conversation_id=kwargs.get("conversation_id", 0),
+            sdk_session_id=kwargs["sdk_session_id"],
+            thread_ts=kwargs.get("thread_ts"),
+            worktree_path=kwargs.get("worktree_path"),
+            model=kwargs.get("model"),
+            plan_mode=kwargs.get("plan_mode", False),
+            can_code=kwargs.get("can_code", True),
+        )
+        if record.thread_ts is not None:
+            by_thread[record.thread_ts] = record
+        by_conversation[record.conversation_id] = record
+
+    async def _lookup_by_thread_ts(thread_ts: str):
+        return by_thread.get(thread_ts)
+
+    async def _lookup_by_conversation_id(conversation_id: int):
+        return by_conversation.get(conversation_id)
+
+    store.lookup_by_thread_ts = AsyncMock(side_effect=_lookup_by_thread_ts)
+    store.lookup_by_conversation_id = AsyncMock(side_effect=_lookup_by_conversation_id)
+    store.upsert = AsyncMock(side_effect=_upsert)
     store.cleanup = AsyncMock(return_value=0)
+    store.close = AsyncMock()
     return store
 
 
@@ -40,7 +64,7 @@ class TestResumeFromDB:
     @pytest.mark.asyncio
     async def test_resume_from_db_on_cache_miss(self, tmp_path):
         """When thread not in _sessions but exists in DB, resume with sdk_session_id."""
-        from strike.agents.sdk_session import SDKSessionManager
+        from open_agent_tag.agents.sdk_session import SDKSessionManager
 
         store = await _make_store(tmp_path)
         await store.upsert(
@@ -58,7 +82,7 @@ class TestResumeFromDB:
             captured_options.append(opts)
             return opts
 
-        with patch("strike.agents.sdk_session.ClaudeSDKClient", return_value=mock_client):
+        with patch("open_agent_tag.agents.sdk_session.OpenAgentTagSDKClient", return_value=mock_client):
             session = await manager.get_or_create(
                 "thread_resume",
                 MessageFlags(),
@@ -75,7 +99,7 @@ class TestResumeFromDB:
     @pytest.mark.asyncio
     async def test_no_resume_when_db_empty(self, tmp_path):
         """When thread not in _sessions and not in DB, create fresh (no resume)."""
-        from strike.agents.sdk_session import SDKSessionManager
+        from open_agent_tag.agents.sdk_session import SDKSessionManager
 
         store = await _make_store(tmp_path)
         manager = SDKSessionManager(session_store=store)
@@ -87,7 +111,7 @@ class TestResumeFromDB:
             captured_options.append(opts)
             return opts
 
-        with patch("strike.agents.sdk_session.ClaudeSDKClient", return_value=mock_client):
+        with patch("open_agent_tag.agents.sdk_session.OpenAgentTagSDKClient", return_value=mock_client):
             session = await manager.get_or_create(
                 "thread_fresh",
                 MessageFlags(),
@@ -105,13 +129,13 @@ class TestResumeFromDB:
     @pytest.mark.asyncio
     async def test_in_memory_hit_skips_db(self, tmp_path):
         """When session exists in _sessions, DB is not queried."""
-        from strike.agents.sdk_session import SDKSessionManager
+        from open_agent_tag.agents.sdk_session import SDKSessionManager
 
         store = await _make_store(tmp_path)
         manager = SDKSessionManager(session_store=store)
         mock_client = _make_mock_client()
 
-        with patch("strike.agents.sdk_session.ClaudeSDKClient", return_value=mock_client):
+        with patch("open_agent_tag.agents.sdk_session.OpenAgentTagSDKClient", return_value=mock_client):
             session1 = await manager.get_or_create(
                 "thread_hit",
                 MessageFlags(),
@@ -131,7 +155,7 @@ class TestResumeFromDB:
     @pytest.mark.asyncio
     async def test_no_store_no_resume(self):
         """When no SessionStore is provided, cache miss creates fresh session."""
-        from strike.agents.sdk_session import SDKSessionManager
+        from open_agent_tag.agents.sdk_session import SDKSessionManager
 
         manager = SDKSessionManager()  # no store
         mock_client = _make_mock_client()
@@ -142,7 +166,7 @@ class TestResumeFromDB:
             captured_options.append(opts)
             return opts
 
-        with patch("strike.agents.sdk_session.ClaudeSDKClient", return_value=mock_client):
+        with patch("open_agent_tag.agents.sdk_session.OpenAgentTagSDKClient", return_value=mock_client):
             await manager.get_or_create(
                 "thread_nostore",
                 MessageFlags(),
@@ -160,7 +184,7 @@ class TestModelSwitchResume:
     @pytest.mark.asyncio
     async def test_model_switch_uses_sdk_session_id(self):
         """When sdk_session_id is set, model switch should use it for resume."""
-        from strike.agents.sdk_session import SDKSessionManager
+        from open_agent_tag.agents.sdk_session import SDKSessionManager
 
         manager = SDKSessionManager()
         old_client = _make_mock_client()
@@ -173,7 +197,7 @@ class TestModelSwitchResume:
             captured_options.append(opts)
             return opts
 
-        with patch("strike.agents.sdk_session.ClaudeSDKClient") as MockClient:
+        with patch("open_agent_tag.agents.sdk_session.OpenAgentTagSDKClient") as MockClient:
             MockClient.side_effect = [old_client, new_client]
 
             session_v1 = await manager.get_or_create(
@@ -190,7 +214,7 @@ class TestModelSwitchResume:
                 factory,
             )
 
-        # The resume should use the CLI session ID, not Strike's internal UUID
+        # The resume should use the CLI session ID, not Open Agent Tag's internal UUID
         assert captured_options[1].resume == "cli-real-session-id"
         # And it should carry over
         assert session_v2.sdk_session_id == "cli-real-session-id"
@@ -200,7 +224,7 @@ class TestModelSwitchResume:
     @pytest.mark.asyncio
     async def test_model_switch_no_resume_when_sdk_session_id_missing(self):
         """When sdk_session_id is None, no resume is set (fresh start)."""
-        from strike.agents.sdk_session import SDKSessionManager
+        from open_agent_tag.agents.sdk_session import SDKSessionManager
 
         manager = SDKSessionManager()
         old_client = _make_mock_client()
@@ -213,7 +237,7 @@ class TestModelSwitchResume:
             captured_options.append(opts)
             return opts
 
-        with patch("strike.agents.sdk_session.ClaudeSDKClient") as MockClient:
+        with patch("open_agent_tag.agents.sdk_session.OpenAgentTagSDKClient") as MockClient:
             MockClient.side_effect = [old_client, new_client]
 
             await manager.get_or_create(
@@ -240,12 +264,12 @@ class TestEvictDead:
 
     @pytest.mark.asyncio
     async def test_evict_dead_removes_session(self):
-        from strike.agents.sdk_session import SDKSessionManager
+        from open_agent_tag.agents.sdk_session import SDKSessionManager
 
         manager = SDKSessionManager()
         mock_client = _make_mock_client()
 
-        with patch("strike.agents.sdk_session.ClaudeSDKClient", return_value=mock_client):
+        with patch("open_agent_tag.agents.sdk_session.OpenAgentTagSDKClient", return_value=mock_client):
             await manager.get_or_create(
                 "thread_dead",
                 MessageFlags(),
@@ -258,7 +282,7 @@ class TestEvictDead:
 
     @pytest.mark.asyncio
     async def test_evict_dead_nonexistent_is_noop(self):
-        from strike.agents.sdk_session import SDKSessionManager
+        from open_agent_tag.agents.sdk_session import SDKSessionManager
 
         manager = SDKSessionManager()
         await manager.evict_dead("nonexistent")
@@ -267,7 +291,7 @@ class TestEvictDead:
     @pytest.mark.asyncio
     async def test_evict_then_resume_from_db(self, tmp_path):
         """After evicting a dead session, next get_or_create resumes from DB."""
-        from strike.agents.sdk_session import SDKSessionManager
+        from open_agent_tag.agents.sdk_session import SDKSessionManager
 
         store = await _make_store(tmp_path)
         await store.upsert(
@@ -285,7 +309,7 @@ class TestEvictDead:
             captured_options.append(opts)
             return opts
 
-        with patch("strike.agents.sdk_session.ClaudeSDKClient") as MockClient:
+        with patch("open_agent_tag.agents.sdk_session.OpenAgentTagSDKClient") as MockClient:
             MockClient.return_value = mock_client
 
             # First: create a session

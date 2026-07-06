@@ -1,4 +1,4 @@
-"""Tests for strike/agents/sdk_session.py - SDKSession and SDKSessionManager.
+"""Tests for src/open_agent_tag/agents/sdk_session.py - SDKSession and SDKSessionManager.
 
 Includes unit tests with mocked Claude SDK client and integration tests
 for session lifecycle management.
@@ -12,14 +12,14 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from strike.common.flags import MessageFlags
+from open_agent_tag.common.flags import MessageFlags
 
 
 class TestSDKSession:
     """Tests for the SDKSession dataclass."""
 
     def test_basic_creation(self):
-        from strike.agents.sdk_session import SDKSession
+        from open_agent_tag.agents.sdk_session import SDKSession
 
         mock_client = MagicMock()
         session = SDKSession(
@@ -35,7 +35,7 @@ class TestSDKSession:
         assert session.round_count == 0
 
     def test_with_plan_mode(self):
-        from strike.agents.sdk_session import SDKSession
+        from open_agent_tag.agents.sdk_session import SDKSession
 
         session = SDKSession(
             thread_ts="thread_1",
@@ -45,7 +45,7 @@ class TestSDKSession:
         assert session.plan_mode is True
 
     def test_with_model_override(self):
-        from strike.agents.sdk_session import SDKSession
+        from open_agent_tag.agents.sdk_session import SDKSession
 
         session = SDKSession(
             thread_ts="thread_1",
@@ -55,7 +55,7 @@ class TestSDKSession:
         assert session.model_override == "claude-opus-4-6"
 
     def test_touch_updates_last_activity(self):
-        from strike.agents.sdk_session import SDKSession
+        from open_agent_tag.agents.sdk_session import SDKSession
 
         session = SDKSession(
             thread_ts="thread_1",
@@ -67,7 +67,7 @@ class TestSDKSession:
         assert session.last_activity > old_activity
 
     def test_record_usage(self):
-        from strike.agents.sdk_session import SDKSession
+        from open_agent_tag.agents.sdk_session import SDKSession
 
         session = SDKSession(
             thread_ts="thread_1",
@@ -98,7 +98,7 @@ class TestSDKSessionManager:
 
     @pytest.fixture
     def manager(self):
-        from strike.agents.sdk_session import SDKSessionManager
+        from open_agent_tag.agents.sdk_session import SDKSessionManager
 
         return SDKSessionManager()
 
@@ -126,7 +126,7 @@ class TestSDKSessionManager:
     async def test_get_or_create_new_session(self, manager, mock_client):
         flags = MessageFlags()
 
-        with patch("strike.agents.sdk_session.StrikeSDKClient", return_value=mock_client):
+        with patch("open_agent_tag.agents.sdk_session.OpenAgentTagSDKClient", return_value=mock_client):
             session = await manager.get_or_create(
                 "thread_new",
                 flags,
@@ -144,7 +144,7 @@ class TestSDKSessionManager:
     async def test_get_or_create_existing_session(self, manager, mock_client):
         flags = MessageFlags()
 
-        with patch("strike.agents.sdk_session.StrikeSDKClient", return_value=mock_client):
+        with patch("open_agent_tag.agents.sdk_session.OpenAgentTagSDKClient", return_value=mock_client):
             session1 = await manager.get_or_create(
                 "thread_existing",
                 flags,
@@ -168,7 +168,7 @@ class TestSDKSessionManager:
     async def test_get_or_create_with_plan_mode(self, manager, mock_client):
         flags = MessageFlags(plan_mode=True)
 
-        with patch("strike.agents.sdk_session.StrikeSDKClient", return_value=mock_client):
+        with patch("open_agent_tag.agents.sdk_session.OpenAgentTagSDKClient", return_value=mock_client):
             session = await manager.get_or_create(
                 "thread_plan",
                 flags,
@@ -183,7 +183,7 @@ class TestSDKSessionManager:
     async def test_get_or_create_with_model_override(self, manager, mock_client):
         flags = MessageFlags(model="sonnet")
 
-        with patch("strike.agents.sdk_session.StrikeSDKClient", return_value=mock_client):
+        with patch("open_agent_tag.agents.sdk_session.OpenAgentTagSDKClient", return_value=mock_client):
             session = await manager.get_or_create(
                 "thread_model",
                 flags,
@@ -198,7 +198,7 @@ class TestSDKSessionManager:
     async def test_cancel_session(self, manager, mock_client):
         flags = MessageFlags()
 
-        with patch("strike.agents.sdk_session.StrikeSDKClient", return_value=mock_client):
+        with patch("open_agent_tag.agents.sdk_session.OpenAgentTagSDKClient", return_value=mock_client):
             await manager.get_or_create(
                 "thread_cancel",
                 flags,
@@ -224,7 +224,7 @@ class TestSDKSessionManager:
 
         flags = MessageFlags()
 
-        with patch("strike.agents.sdk_session.StrikeSDKClient", return_value=mock_client):
+        with patch("open_agent_tag.agents.sdk_session.OpenAgentTagSDKClient", return_value=mock_client):
             await manager.get_or_create(
                 "thread_error",
                 flags,
@@ -248,7 +248,7 @@ class TestSDKSessionManager:
 
         flags = MessageFlags()
 
-        with patch("strike.agents.sdk_session.StrikeSDKClient", return_value=mock_client):
+        with patch("open_agent_tag.agents.sdk_session.OpenAgentTagSDKClient", return_value=mock_client):
             await manager.get_or_create(
                 "thread_send",
                 flags,
@@ -282,7 +282,7 @@ class TestSDKSessionManager:
 
         flags = MessageFlags()
 
-        with patch("strike.agents.sdk_session.StrikeSDKClient") as MockClient:
+        with patch("open_agent_tag.agents.sdk_session.OpenAgentTagSDKClient") as MockClient:
             MockClient.side_effect = [mock_client1, mock_client2]
 
             await manager.get_or_create("thread_idle_1", flags, lambda: MagicMock())
@@ -305,7 +305,7 @@ class TestSDKSessionManager:
     async def test_cleanup_idle_no_stale_sessions(self, manager, mock_client):
         flags = MessageFlags()
 
-        with patch("strike.agents.sdk_session.StrikeSDKClient", return_value=mock_client):
+        with patch("open_agent_tag.agents.sdk_session.OpenAgentTagSDKClient", return_value=mock_client):
             await manager.get_or_create("thread_fresh", flags, lambda: MagicMock())
 
         removed = await manager.cleanup_idle(ttl_seconds=3600)
@@ -325,7 +325,7 @@ class TestSDKSessionManager:
 
         flags = MessageFlags()
 
-        with patch("strike.agents.sdk_session.StrikeSDKClient") as MockClient:
+        with patch("open_agent_tag.agents.sdk_session.OpenAgentTagSDKClient") as MockClient:
             MockClient.side_effect = mock_clients
 
             for i in range(3):
@@ -342,7 +342,7 @@ class TestSDKSessionManager:
     def test_get_session(self, manager, mock_client):
         flags = MessageFlags()
 
-        with patch("strike.agents.sdk_session.StrikeSDKClient", return_value=mock_client):
+        with patch("open_agent_tag.agents.sdk_session.OpenAgentTagSDKClient", return_value=mock_client):
             asyncio.run(manager.get_or_create("thread_get", flags, lambda: MagicMock()))
 
         session = manager.get_session("thread_get")
@@ -359,7 +359,7 @@ class TestSDKSessionManagerConcurrency:
 
     @pytest.fixture
     def manager(self):
-        from strike.agents.sdk_session import SDKSessionManager
+        from open_agent_tag.agents.sdk_session import SDKSessionManager
 
         return SDKSessionManager()
 
@@ -371,7 +371,7 @@ class TestSDKSessionManagerConcurrency:
 
         flags = MessageFlags()
 
-        with patch("strike.agents.sdk_session.StrikeSDKClient", return_value=mock_client):
+        with patch("open_agent_tag.agents.sdk_session.OpenAgentTagSDKClient", return_value=mock_client):
             results = await asyncio.gather(
                 manager.get_or_create("thread_concurrent", flags, lambda: MagicMock()),
                 manager.get_or_create("thread_concurrent", flags, lambda: MagicMock()),
@@ -394,7 +394,7 @@ class TestSDKSessionManagerConcurrency:
 
         flags = MessageFlags()
 
-        with patch("strike.agents.sdk_session.StrikeSDKClient") as MockClient:
+        with patch("open_agent_tag.agents.sdk_session.OpenAgentTagSDKClient") as MockClient:
             MockClient.side_effect = mock_clients
 
             results = await asyncio.gather(
@@ -414,7 +414,7 @@ class TestSDKSessionManagerIntegration:
 
     @pytest.fixture
     def manager(self):
-        from strike.agents.sdk_session import SDKSessionManager
+        from open_agent_tag.agents.sdk_session import SDKSessionManager
 
         return SDKSessionManager()
 
@@ -443,7 +443,7 @@ class TestSDKSessionManagerIntegration:
 
         flags = MessageFlags(plan_mode=True, model="sonnet")
 
-        with patch("strike.agents.sdk_session.StrikeSDKClient", return_value=mock_client):
+        with patch("open_agent_tag.agents.sdk_session.OpenAgentTagSDKClient", return_value=mock_client):
             session = await manager.get_or_create(
                 "thread_lifecycle",
                 flags,
@@ -481,7 +481,7 @@ class TestSDKSessionManagerIntegration:
 
         flags = MessageFlags()
 
-        with patch("strike.agents.sdk_session.StrikeSDKClient", return_value=mock_client):
+        with patch("open_agent_tag.agents.sdk_session.OpenAgentTagSDKClient", return_value=mock_client):
             session = await manager.get_or_create(
                 "thread_touch",
                 flags,
@@ -530,7 +530,7 @@ class TestSDKSessionManagerIntegration:
 
         flags = MessageFlags()
 
-        with patch("strike.agents.sdk_session.StrikeSDKClient", return_value=mock_client):
+        with patch("open_agent_tag.agents.sdk_session.OpenAgentTagSDKClient", return_value=mock_client):
             await manager.get_or_create("thread_factory", flags, factory)
 
         await manager.cancel("thread_factory")
@@ -541,7 +541,7 @@ class TestModelSwitching:
 
     @pytest.fixture
     def manager(self):
-        from strike.agents.sdk_session import SDKSessionManager
+        from open_agent_tag.agents.sdk_session import SDKSessionManager
 
         return SDKSessionManager()
 
@@ -563,7 +563,7 @@ class TestModelSwitching:
         flags_v1 = MessageFlags(model="sonnet")
         flags_v2 = MessageFlags(model="opus")
 
-        with patch("strike.agents.sdk_session.StrikeSDKClient") as MockClient:
+        with patch("open_agent_tag.agents.sdk_session.OpenAgentTagSDKClient") as MockClient:
             MockClient.side_effect = [old_client, new_client]
 
             session_v1 = await manager.get_or_create(
@@ -593,14 +593,14 @@ class TestModelSwitching:
     async def test_model_switch_carries_over_state(self, manager):
         """State like worktree_path, token counts, cost_tracker and
         loaded_claude_mds must be transferred to the new session."""
-        from strike.common.cost import CostTracker
+        from open_agent_tag.common.cost import CostTracker
 
         old_client = self._make_mock_client()
         new_client = self._make_mock_client()
 
         flags_v1 = MessageFlags(model="sonnet")
 
-        with patch("strike.agents.sdk_session.StrikeSDKClient") as MockClient:
+        with patch("open_agent_tag.agents.sdk_session.OpenAgentTagSDKClient") as MockClient:
             MockClient.side_effect = [old_client, new_client]
 
             session_v1 = await manager.get_or_create(
@@ -642,7 +642,7 @@ class TestModelSwitching:
 
         flags = MessageFlags(model="sonnet")
 
-        with patch("strike.agents.sdk_session.StrikeSDKClient", return_value=mock_client):
+        with patch("open_agent_tag.agents.sdk_session.OpenAgentTagSDKClient", return_value=mock_client):
             session_1 = await manager.get_or_create(
                 "thread_same",
                 flags,
@@ -670,7 +670,7 @@ class TestModelSwitching:
         create_flags = MessageFlags(model="sonnet")
         reuse_flags = MessageFlags()  # model=None
 
-        with patch("strike.agents.sdk_session.StrikeSDKClient", return_value=mock_client):
+        with patch("open_agent_tag.agents.sdk_session.OpenAgentTagSDKClient", return_value=mock_client):
             session_1 = await manager.get_or_create(
                 "thread_noflag",
                 create_flags,
@@ -703,7 +703,7 @@ class TestModelSwitching:
             captured_options.append(opts)
             return opts
 
-        with patch("strike.agents.sdk_session.StrikeSDKClient") as MockClient:
+        with patch("open_agent_tag.agents.sdk_session.OpenAgentTagSDKClient") as MockClient:
             MockClient.side_effect = [old_client, new_client]
 
             session_v1 = await manager.get_or_create(

@@ -1,4 +1,4 @@
-"""Tests for strike/handlers/stream_manager.py — Slack streaming message manager."""
+"""Tests for src/open_agent_tag/handlers/stream_manager.py — Slack streaming message manager."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from strike.handlers.stream_manager import StreamSession, current_stream, detect_phase
+from open_agent_tag.handlers.stream_manager import StreamSession, current_stream, detect_phase
 
 
 class TestStreamSession:
@@ -496,7 +496,7 @@ class TestRichText:
     """Tests for _rich_text helper."""
 
     def test_rich_text_structure(self):
-        from strike.handlers.stream_manager import _rich_text
+        from open_agent_tag.handlers.stream_manager import _rich_text
 
         result = _rich_text("hello world")
         assert result["type"] == "rich_text"
@@ -510,15 +510,15 @@ class TestDetectPhase:
     """Tests for detect_phase() tool-to-phase mapping."""
 
     def test_search_tools(self):
-        assert detect_phase("mcp__strike__search_code") == "Searching codebase..."
-        assert detect_phase("mcp__strike__search_confluence") == "Searching codebase..."
-        assert detect_phase("mcp__strike__memory_search") == "Searching codebase..."
+        assert detect_phase("mcp__open_agent_tag__search_code") == "Searching codebase..."
+        assert detect_phase("mcp__open_agent_tag__search_confluence") == "Searching codebase..."
+        assert detect_phase("mcp__open_agent_tag__memory_search") == "Searching codebase..."
 
     def test_read_tools(self):
-        assert detect_phase("mcp__strike__read_file") == "Reading files..."
-        assert detect_phase("mcp__strike__list_files") == "Reading files..."
-        assert detect_phase("mcp__strike__read_confluence_page") == "Reading files..."
-        assert detect_phase("mcp__strike__get_pull_request") == "Reading files..."
+        assert detect_phase("mcp__open_agent_tag__read_file") == "Reading files..."
+        assert detect_phase("mcp__open_agent_tag__list_files") == "Reading files..."
+        assert detect_phase("mcp__open_agent_tag__read_confluence_page") == "Reading files..."
+        assert detect_phase("mcp__open_agent_tag__get_pull_request") == "Reading files..."
 
     def test_write_tools(self):
         assert detect_phase("Write") == "Implementing changes..."

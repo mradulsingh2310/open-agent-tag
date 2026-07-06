@@ -1,4 +1,4 @@
-"""Tests for strike/agents/sdk_hooks.py - SDK hooks for plan mode and Slack status.
+"""Tests for src/open_agent_tag/agents/sdk_hooks.py - SDK hooks for plan mode and Slack status.
 
 Includes unit tests for hook builders and integration tests for hook behavior.
 """
@@ -9,29 +9,29 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from strike.agents.sdk_hooks import (
-    _BLOCKED_IN_PLAN_MODE,
-    _BLOCKED_BASH_PREFIXES,
+from open_agent_tag.agents.sdk_hooks import (
     _BLOCKED_BASH_EXACT_COMMANDS,
-    _BLOCKED_RUNTIME_EXEC_PATTERNS,
+    _BLOCKED_BASH_PREFIXES,
+    _BLOCKED_FOR_NON_ENGINEERS,
     _BLOCKED_GIT_WRITE_PATTERNS,
+    _BLOCKED_IN_PLAN_MODE,
+    _BLOCKED_RUNTIME_EXEC_PATTERNS,
     _LSP_GATED_TOOLS,
     _LSP_QUALIFYING_OPS,
     _TOOL_STATUS_MAP,
-    _BLOCKED_FOR_NON_ENGINEERS,
-    build_plan_mode_guard,
-    build_slack_status_hook,
     build_aws_safety_hook,
-    build_runtime_exec_guard,
     build_git_write_guard,
-    build_lsp_enforcement_hook,
-    build_team_auth_guard,
-    build_stream_task_complete_hook,
-    build_plan_phase_hook,
     build_hooks,
-    format_tool_status,
-    format_tool_output,
+    build_lsp_enforcement_hook,
+    build_plan_mode_guard,
+    build_plan_phase_hook,
+    build_runtime_exec_guard,
+    build_slack_status_hook,
+    build_stream_task_complete_hook,
+    build_team_auth_guard,
     build_tool_sources,
+    format_tool_output,
+    format_tool_status,
 )
 
 
@@ -52,10 +52,10 @@ class TestBlockedInPlanMode:
 
     def test_call_tool_blocked(self):
         """call_tool is in blocked set (unwrap logic checks inner tool name)."""
-        assert "mcp__strike__call_tool" in _BLOCKED_IN_PLAN_MODE
+        assert "mcp__open_agent_tag__call_tool" in _BLOCKED_IN_PLAN_MODE
 
     def test_worktree_in_call_tool_blocked_set(self):
-        from strike.agents.sdk_hooks import _CALL_TOOL_BLOCKED_IN_PLAN_MODE
+        from open_agent_tag.agents.sdk_hooks import _CALL_TOOL_BLOCKED_IN_PLAN_MODE
 
         assert "create_worktree" in _CALL_TOOL_BLOCKED_IN_PLAN_MODE
         assert "git_commit" in _CALL_TOOL_BLOCKED_IN_PLAN_MODE
@@ -66,10 +66,10 @@ class TestFormatToolStatus:
     """Tests for format_tool_status function."""
 
     def test_search_code_with_repo(self):
-        result = format_tool_status("search_code", {"pattern": "def foo", "repo": "zeus"})
+        result = format_tool_status("search_code", {"pattern": "def foo", "repo": "backend"})
         assert "Searching" in result
         assert "def foo" in result
-        assert "zeus" in result
+        assert "backend" in result
 
     def test_search_code_without_repo(self):
         result = format_tool_status("search_code", {"pattern": "def foo"})
@@ -77,21 +77,21 @@ class TestFormatToolStatus:
         assert "def foo" in result
 
     def test_read_file(self):
-        result = format_tool_status("read_file", {"repo": "zeus", "path": "src/main.py"})
+        result = format_tool_status("read_file", {"repo": "backend", "path": "src/main.py"})
         assert "Reading" in result
-        assert "zeus" in result
+        assert "backend" in result
         assert "src/main.py" in result
 
     def test_list_files_with_path(self):
-        result = format_tool_status("list_files", {"repo": "zeus", "path": "src/"})
+        result = format_tool_status("list_files", {"repo": "backend", "path": "src/"})
         assert "Browsing" in result
-        assert "zeus" in result
+        assert "backend" in result
         assert "src/" in result
 
     def test_list_files_without_path(self):
-        result = format_tool_status("list_files", {"repo": "zeus"})
+        result = format_tool_status("list_files", {"repo": "backend"})
         assert "Browsing" in result
-        assert "zeus" in result
+        assert "backend" in result
 
     def test_search_confluence(self):
         result = format_tool_status("search_confluence", {"query": "API docs"})
@@ -127,12 +127,12 @@ class TestFormatToolStatus:
         assert "Saving to memory" in result
 
     def test_list_pull_requests(self):
-        result = format_tool_status("list_pull_requests", {"repo": "zeus"})
+        result = format_tool_status("list_pull_requests", {"repo": "backend"})
         assert "Checking PRs" in result
-        assert "zeus" in result
+        assert "backend" in result
 
     def test_get_pull_request(self):
-        result = format_tool_status("get_pull_request", {"repo": "zeus", "pr_number": 142})
+        result = format_tool_status("get_pull_request", {"repo": "backend", "pr_number": 142})
         assert "Reading PR" in result
         assert "142" in result
 
@@ -148,9 +148,9 @@ class TestFormatToolStatus:
         assert "142" in result
 
     def test_create_worktree(self):
-        result = format_tool_status("create_worktree", {"repo": "zeus"})
+        result = format_tool_status("create_worktree", {"repo": "backend"})
         assert "Setting up workspace" in result
-        assert "zeus" in result
+        assert "backend" in result
 
     def test_git_commit(self):
         result = format_tool_status("git_commit", {})
@@ -165,9 +165,9 @@ class TestFormatToolStatus:
         assert "Using unknown_tool" in result
 
     def test_mcp_prefix_stripped(self):
-        result = format_tool_status("mcp__strike__search_code", {"pattern": "test", "repo": "zeus"})
+        result = format_tool_status("mcp__open_agent_tag__search_code", {"pattern": "test", "repo": "backend"})
         assert "Searching" in result
-        assert "mcp__strike__" not in result
+        assert "mcp__open_agent_tag__" not in result
 
     def test_formatter_error_falls_back(self):
         result = format_tool_status("search_code", {"repo": "test"})
@@ -193,18 +193,18 @@ class TestFormatToolStatusWithPrefix:
 
     def test_prefix_prepended(self):
         result = format_tool_status(
-            "mcp__strike__search_code",
-            {"pattern": "auth", "repo": "zeus"},
+            "mcp__open_agent_tag__search_code",
+            {"pattern": "auth", "repo": "backend"},
             prefix="bug-detective",
         )
-        assert result == "bug-detective: Searching for 'auth' in zeus..."
+        assert result == "bug-detective: Searching for 'auth' in backend..."
 
     def test_no_prefix(self):
         result = format_tool_status(
-            "mcp__strike__search_code",
-            {"pattern": "auth", "repo": "zeus"},
+            "mcp__open_agent_tag__search_code",
+            {"pattern": "auth", "repo": "backend"},
         )
-        assert result == "Searching for 'auth' in zeus..."
+        assert result == "Searching for 'auth' in backend..."
 
     def test_prefix_on_unknown_tool(self):
         result = format_tool_status("SomeNewTool", {}, prefix="code-explorer")
@@ -303,7 +303,7 @@ class TestBuildPlanModeGuard:
 
         result = await guard(
             {
-                "tool_name": "mcp__strike__call_tool",
+                "tool_name": "mcp__open_agent_tag__call_tool",
                 "tool_input": {"tool_name": "create_worktree", "arguments": {"repo": "test"}},
             },
             "tool_id_123",
@@ -322,7 +322,7 @@ class TestBuildPlanModeGuard:
 
         result = await guard(
             {
-                "tool_name": "mcp__strike__call_tool",
+                "tool_name": "mcp__open_agent_tag__call_tool",
                 "tool_input": {"tool_name": "git_commit", "arguments": {}},
             },
             "tool_id_123",
@@ -388,7 +388,7 @@ class TestBuildPlanModeGuard:
         guard = build_plan_mode_guard(session_holder)
 
         result = await guard(
-            {"tool_name": "mcp__strike__read_file"},
+            {"tool_name": "mcp__open_agent_tag__read_file"},
             "tool_id_123",
             MagicMock(),
         )
@@ -430,7 +430,7 @@ class TestBuildSlackStatusHook:
         await hook(
             {
                 "tool_name": "search_code",
-                "tool_input": {"pattern": "test", "repo": "zeus"},
+                "tool_input": {"pattern": "test", "repo": "backend"},
             },
             "tool_id_123",
             MagicMock(),
@@ -486,8 +486,8 @@ class TestBuildSlackStatusHook:
 
         await hook(
             {
-                "tool_name": "mcp__strike__search_code",
-                "tool_input": {"pattern": "test", "repo": "zeus"},
+                "tool_name": "mcp__open_agent_tag__search_code",
+                "tool_input": {"pattern": "test", "repo": "backend"},
             },
             "tool_id_123",
             MagicMock(),
@@ -504,7 +504,7 @@ class TestBuildHooks:
         result = build_hooks()
         assert "PreToolUse" in result
         assert len(result["PreToolUse"]) == 1
-        assert len(result["PreToolUse"][0].hooks) == 3  # interrupt + aws_safety + runtime_exec
+        assert len(result["PreToolUse"][0].hooks) == 4  # interrupt + aws_safety + runtime_exec + git_write
 
     def test_creates_pre_tool_hook_with_status(self):
         set_status = AsyncMock()
@@ -512,7 +512,7 @@ class TestBuildHooks:
 
         assert "PreToolUse" in result
         assert len(result["PreToolUse"]) == 1
-        assert len(result["PreToolUse"][0].hooks) == 4  # status + interrupt + aws_safety + runtime_exec
+        assert len(result["PreToolUse"][0].hooks) == 5  # status + interrupt + aws_safety + runtime_exec + git_write
 
     def test_creates_pre_tool_hook_with_session_holder(self):
         session_holder = [None]
@@ -521,8 +521,8 @@ class TestBuildHooks:
         assert "PreToolUse" in result
         assert len(result["PreToolUse"]) == 1
         assert (
-            len(result["PreToolUse"][0].hooks) == 5
-        )  # touch + plan_guard + interrupt + aws_safety + runtime_exec
+            len(result["PreToolUse"][0].hooks) == 6
+        )  # touch + plan_guard + interrupt + aws_safety + runtime_exec + git_write
 
     def test_creates_all_hooks(self):
         set_status = AsyncMock()
@@ -532,8 +532,8 @@ class TestBuildHooks:
         assert "PreToolUse" in result
         assert len(result["PreToolUse"]) == 1
         assert (
-            len(result["PreToolUse"][0].hooks) == 6
-        )  # touch + status + plan_guard + interrupt + aws_safety + runtime_exec
+            len(result["PreToolUse"][0].hooks) == 7
+        )  # touch + status + plan_guard + interrupt + aws_safety + runtime_exec + git_write
 
     def test_hooks_are_hook_matchers(self):
         set_status = AsyncMock()
@@ -1244,7 +1244,7 @@ class TestBuildGitWriteGuard:
         """Edit, Write, Read tools must pass through untouched even if
         their input contains the literal string 'git commit'."""
         hook = build_git_write_guard()
-        for tool_name in ("Write", "Edit", "Read", "mcp__strike__call_tool"):
+        for tool_name in ("Write", "Edit", "Read", "mcp__open_agent_tag__call_tool"):
             result = await hook(
                 {
                     "tool_name": tool_name,
@@ -1352,8 +1352,8 @@ class TestHooksIntegration:
         assert "PreToolUse" in hooks
         assert len(hooks["PreToolUse"]) == 1
         assert (
-            len(hooks["PreToolUse"][0].hooks) == 6
-        )  # touch + status + plan_guard + interrupt + aws_safety + runtime_exec
+            len(hooks["PreToolUse"][0].hooks) == 7
+        )  # touch + status + plan_guard + interrupt + aws_safety + runtime_exec + git_write
 
     @pytest.mark.asyncio
     async def test_multiple_tool_calls_in_plan_mode(self):
@@ -1379,7 +1379,7 @@ class TestHooksIntegration:
         for inner_name in ["create_worktree", "git_commit", "git_create_pr"]:
             result = await guard(
                 {
-                    "tool_name": "mcp__strike__call_tool",
+                    "tool_name": "mcp__open_agent_tag__call_tool",
                     "tool_input": {"tool_name": inner_name, "arguments": {}},
                 },
                 "tool_id",
@@ -1394,11 +1394,11 @@ class TestHooksIntegration:
             "Read",
             "Glob",
             "Grep",
-            "mcp__strike__call_tool",  # with safe inner tool
+            "mcp__open_agent_tag__call_tool",  # with safe inner tool
         ]
         for tool_name in allowed_tools:
             input_data = {"tool_name": tool_name}
-            if tool_name == "mcp__strike__call_tool":
+            if tool_name == "mcp__open_agent_tag__call_tool":
                 input_data["tool_input"] = {"tool_name": "search_code", "arguments": {}}
             result = await guard(input_data, "tool_id", MagicMock())
             assert result == {}, f"{tool_name} should be allowed"
@@ -1410,10 +1410,10 @@ class TestHooksIntegration:
 
         test_cases = [
             ("search_code", {"pattern": "foo", "repo": "bar"}, "Searching"),
-            ("read_file", {"repo": "zeus", "path": "main.py"}, "Reading"),
-            ("list_files", {"repo": "zeus", "path": "src/"}, "Browsing"),
-            ("get_pull_request", {"repo": "zeus", "pr_number": 142}, "Reading PR"),
-            ("create_worktree", {"repo": "zeus"}, "Setting up workspace"),
+            ("read_file", {"repo": "backend", "path": "main.py"}, "Reading"),
+            ("list_files", {"repo": "backend", "path": "src/"}, "Browsing"),
+            ("get_pull_request", {"repo": "backend", "pr_number": 142}, "Reading PR"),
+            ("create_worktree", {"repo": "backend"}, "Setting up workspace"),
         ]
 
         for tool_name, tool_input, expected_keyword in test_cases:
@@ -1455,7 +1455,7 @@ class TestBuildLspEnforcementHook:
     async def test_warns_on_edit_without_lsp(self):
         hook = build_lsp_enforcement_hook()
 
-        with patch("strike.agents.sdk_hooks.log") as mock_log:
+        with patch("open_agent_tag.agents.sdk_hooks.log") as mock_log:
             result = await hook(
                 {"tool_name": "Edit", "tool_input": {"file_path": "/tmp/test.py"}},
                 "tool_id",
@@ -1469,7 +1469,7 @@ class TestBuildLspEnforcementHook:
     async def test_warns_on_write_without_lsp(self):
         hook = build_lsp_enforcement_hook()
 
-        with patch("strike.agents.sdk_hooks.log") as mock_log:
+        with patch("open_agent_tag.agents.sdk_hooks.log") as mock_log:
             result = await hook(
                 {"tool_name": "Write", "tool_input": {"file_path": "/tmp/new.py"}},
                 "tool_id",
@@ -1489,7 +1489,7 @@ class TestBuildLspEnforcementHook:
             MagicMock(),
         )
 
-        with patch("strike.agents.sdk_hooks.log") as mock_log:
+        with patch("open_agent_tag.agents.sdk_hooks.log") as mock_log:
             await hook(
                 {"tool_name": "Edit", "tool_input": {"file_path": "/tmp/test.py"}},
                 "tool_id",
@@ -1507,7 +1507,7 @@ class TestBuildLspEnforcementHook:
             MagicMock(),
         )
 
-        with patch("strike.agents.sdk_hooks.log") as mock_log:
+        with patch("open_agent_tag.agents.sdk_hooks.log") as mock_log:
             await hook(
                 {"tool_name": "Edit", "tool_input": {"file_path": "/tmp/test.py"}},
                 "tool_id",
@@ -1519,7 +1519,7 @@ class TestBuildLspEnforcementHook:
     async def test_allows_non_gated_tools_without_lsp(self):
         hook = build_lsp_enforcement_hook()
 
-        with patch("strike.agents.sdk_hooks.log") as mock_log:
+        with patch("open_agent_tag.agents.sdk_hooks.log") as mock_log:
             result = await hook(
                 {"tool_name": "Read", "tool_input": {"file_path": "/tmp/test.py"}},
                 "tool_id",
@@ -1535,13 +1535,13 @@ class TestBuildHooksWithLsp:
     def test_lsp_enabled_adds_enforcement_hook(self):
         result = build_hooks(lsp_enabled=True)
         assert "PreToolUse" in result
-        # interrupt + aws_safety + runtime_exec + lsp_enforcement = 4
-        assert len(result["PreToolUse"][0].hooks) == 4
+        # interrupt + aws_safety + runtime_exec + git_write + lsp_enforcement = 5
+        assert len(result["PreToolUse"][0].hooks) == 5
 
     def test_lsp_disabled_by_default(self):
         result = build_hooks()
-        # interrupt + aws_safety + runtime_exec = 3
-        assert len(result["PreToolUse"][0].hooks) == 3
+        # interrupt + aws_safety + runtime_exec + git_write = 4
+        assert len(result["PreToolUse"][0].hooks) == 4
 
     def test_lsp_with_all_hooks(self):
         set_status = AsyncMock()
@@ -1551,8 +1551,8 @@ class TestBuildHooksWithLsp:
             session_holder=session_holder,
             lsp_enabled=True,
         )
-        # touch + status + plan_guard + interrupt + aws_safety + runtime_exec + lsp_enforcement = 7
-        assert len(result["PreToolUse"][0].hooks) == 7
+        # touch + status + plan_guard + interrupt + aws_safety + runtime_exec + git_write + lsp_enforcement = 8
+        assert len(result["PreToolUse"][0].hooks) == 8
 
 
 class TestLspConstants:
@@ -1585,10 +1585,10 @@ class TestBlockedForNonEngineers:
 
     def test_call_tool_blocked(self):
         """call_tool is in blocked set (unwrap logic checks inner tool name)."""
-        assert "mcp__strike__call_tool" in _BLOCKED_FOR_NON_ENGINEERS
+        assert "mcp__open_agent_tag__call_tool" in _BLOCKED_FOR_NON_ENGINEERS
 
     def test_worktree_in_call_tool_blocked_set(self):
-        from strike.agents.sdk_hooks import _CALL_TOOL_BLOCKED_IN_PLAN_MODE
+        from open_agent_tag.agents.sdk_hooks import _CALL_TOOL_BLOCKED_IN_PLAN_MODE
 
         assert "create_worktree" in _CALL_TOOL_BLOCKED_IN_PLAN_MODE
         assert "git_commit" in _CALL_TOOL_BLOCKED_IN_PLAN_MODE
@@ -1688,7 +1688,7 @@ class TestBuildTeamAuthGuard:
 
         result = await guard(
             {
-                "tool_name": "mcp__strike__call_tool",
+                "tool_name": "mcp__open_agent_tag__call_tool",
                 "tool_input": {"tool_name": "create_worktree", "arguments": {"repo": "test"}},
             },
             "tool_id_123",
@@ -1707,7 +1707,7 @@ class TestBuildTeamAuthGuard:
 
         result = await guard(
             {
-                "tool_name": "mcp__strike__call_tool",
+                "tool_name": "mcp__open_agent_tag__call_tool",
                 "tool_input": {"tool_name": "git_commit", "arguments": {}},
             },
             "tool_id_123",
@@ -1773,7 +1773,7 @@ class TestBuildTeamAuthGuard:
         guard = build_team_auth_guard(session_holder)
 
         result = await guard(
-            {"tool_name": "mcp__strike__search_code"},
+            {"tool_name": "mcp__open_agent_tag__search_code"},
             "tool_id_123",
             MagicMock(),
         )
@@ -1828,18 +1828,18 @@ class TestBuildHooksWithCanCode:
         result = build_hooks(session_holder=session_holder, can_code=True)
 
         assert "PreToolUse" in result
-        # touch + plan_guard + interrupt + aws_safety + runtime_exec = 5 (no team auth guard)
+        # touch + plan_guard + interrupt + aws_safety + runtime_exec + git_write = 6 (no team auth guard)
         hooks_count = len(result["PreToolUse"][0].hooks)
-        assert hooks_count == 5
+        assert hooks_count == 6
 
     def test_can_code_false_adds_team_guard(self):
         session_holder = [None]
         result = build_hooks(session_holder=session_holder, can_code=False)
 
         assert "PreToolUse" in result
-        # touch + plan_guard + team_auth + interrupt + aws_safety + runtime_exec = 6
+        # touch + plan_guard + team_auth + interrupt + aws_safety + runtime_exec + git_write = 7
         hooks_count = len(result["PreToolUse"][0].hooks)
-        assert hooks_count == 6
+        assert hooks_count == 7
 
     def test_can_code_defaults_to_true(self):
         session_holder = [None]
@@ -1848,7 +1848,7 @@ class TestBuildHooksWithCanCode:
         assert "PreToolUse" in result
         # Default can_code=True, so no team auth guard
         hooks_count = len(result["PreToolUse"][0].hooks)
-        assert hooks_count == 5
+        assert hooks_count == 6
 
     def test_stream_task_complete_hook_always_registered(self):
         """The stream task complete hook is always in PostToolUse hooks."""
@@ -1883,7 +1883,7 @@ class TestStreamTaskCompleteHook:
 
     @pytest.mark.asyncio
     async def test_appends_complete_task(self):
-        from strike.handlers.stream_manager import StreamSession, current_stream
+        from open_agent_tag.handlers.stream_manager import StreamSession, current_stream
 
         stream = MagicMock(spec=StreamSession)
         stream.is_active = True
@@ -1894,8 +1894,8 @@ class TestStreamTaskCompleteHook:
             hook = build_stream_task_complete_hook()
             result = await hook(
                 {
-                    "tool_name": "mcp__strike__search_code",
-                    "tool_input": {"pattern": "auth", "repo": "zeus"},
+                    "tool_name": "mcp__open_agent_tag__search_code",
+                    "tool_input": {"pattern": "auth", "repo": "backend"},
                     "tool_response": "Found 5 results",
                 },
                 "tool_456",
@@ -1905,7 +1905,7 @@ class TestStreamTaskCompleteHook:
             stream.append_task.assert_awaited_once()
             call_kwargs = stream.append_task.call_args.kwargs
             assert call_kwargs["task_id"] == "tool_456"
-            assert call_kwargs["title"] == "Searching for 'auth' in zeus..."
+            assert call_kwargs["title"] == "Searching for 'auth' in backend..."
             assert call_kwargs["status"] == "complete"
             assert call_kwargs["output"]  # should have output summary
         finally:
@@ -1913,7 +1913,7 @@ class TestStreamTaskCompleteHook:
 
     @pytest.mark.asyncio
     async def test_appends_error_task_on_error_response(self):
-        from strike.handlers.stream_manager import StreamSession, current_stream
+        from open_agent_tag.handlers.stream_manager import StreamSession, current_stream
 
         stream = MagicMock(spec=StreamSession)
         stream.is_active = True
@@ -1940,7 +1940,7 @@ class TestStreamTaskCompleteHook:
     @pytest.mark.asyncio
     async def test_dict_response_not_marked_as_error(self):
         """Dict/object tool responses should never be string-matched for error detection."""
-        from strike.handlers.stream_manager import StreamSession, current_stream
+        from open_agent_tag.handlers.stream_manager import StreamSession, current_stream
 
         stream = MagicMock(spec=StreamSession)
         stream.is_active = True
@@ -1966,7 +1966,7 @@ class TestStreamTaskCompleteHook:
     @pytest.mark.asyncio
     async def test_is_error_flag_marks_error(self):
         """When input_data contains is_error=True, status should be error."""
-        from strike.handlers.stream_manager import StreamSession, current_stream
+        from open_agent_tag.handlers.stream_manager import StreamSession, current_stream
 
         stream = MagicMock(spec=StreamSession)
         stream.is_active = True
@@ -1993,7 +1993,7 @@ class TestStreamTaskCompleteHook:
     @pytest.mark.asyncio
     async def test_error_space_prefix_marks_error(self):
         """String responses starting with 'Error ' should be marked as error."""
-        from strike.handlers.stream_manager import StreamSession, current_stream
+        from open_agent_tag.handlers.stream_manager import StreamSession, current_stream
 
         stream = MagicMock(spec=StreamSession)
         stream.is_active = True
@@ -2018,7 +2018,7 @@ class TestStreamTaskCompleteHook:
 
     @pytest.mark.asyncio
     async def test_noop_when_stream_inactive(self):
-        from strike.handlers.stream_manager import StreamSession, current_stream
+        from open_agent_tag.handlers.stream_manager import StreamSession, current_stream
 
         stream = MagicMock(spec=StreamSession)
         stream.is_active = False
@@ -2042,7 +2042,7 @@ class TestStreamTaskCompleteHookSubagent:
     @pytest.mark.asyncio
     async def test_subagent_prefix_in_title(self):
         """When current_subagent is set, title should include prefix."""
-        from strike.handlers.stream_manager import current_stream, current_subagent
+        from open_agent_tag.handlers.stream_manager import current_stream, current_subagent
 
         mock_stream = AsyncMock()
         mock_stream.is_active = True
@@ -2052,8 +2052,8 @@ class TestStreamTaskCompleteHookSubagent:
         hook = build_stream_task_complete_hook()
         await hook(
             {
-                "tool_name": "mcp__strike__search_code",
-                "tool_input": {"pattern": "auth", "repo": "zeus"},
+                "tool_name": "mcp__open_agent_tag__search_code",
+                "tool_input": {"pattern": "auth", "repo": "backend"},
                 "tool_response": "results",
             },
             "tool_123",
@@ -2062,7 +2062,7 @@ class TestStreamTaskCompleteHookSubagent:
 
         mock_stream.append_task.assert_awaited_once()
         call_kwargs = mock_stream.append_task.call_args.kwargs
-        assert call_kwargs["title"] == "bug-detective: Searching for 'auth' in zeus..."
+        assert call_kwargs["title"] == "bug-detective: Searching for 'auth' in backend..."
         assert call_kwargs["status"] == "complete"
 
         current_stream.reset(stream_token)
@@ -2071,7 +2071,7 @@ class TestStreamTaskCompleteHookSubagent:
     @pytest.mark.asyncio
     async def test_no_subagent_no_prefix(self):
         """When current_subagent is None, title has no prefix."""
-        from strike.handlers.stream_manager import current_stream, current_subagent
+        from open_agent_tag.handlers.stream_manager import current_stream, current_subagent
 
         mock_stream = AsyncMock()
         mock_stream.is_active = True
@@ -2080,8 +2080,8 @@ class TestStreamTaskCompleteHookSubagent:
         hook = build_stream_task_complete_hook()
         await hook(
             {
-                "tool_name": "mcp__strike__search_code",
-                "tool_input": {"pattern": "auth", "repo": "zeus"},
+                "tool_name": "mcp__open_agent_tag__search_code",
+                "tool_input": {"pattern": "auth", "repo": "backend"},
                 "tool_response": "results",
             },
             "tool_123",
@@ -2089,7 +2089,7 @@ class TestStreamTaskCompleteHookSubagent:
         )
 
         call_kwargs = mock_stream.append_task.call_args.kwargs
-        assert call_kwargs["title"] == "Searching for 'auth' in zeus..."
+        assert call_kwargs["title"] == "Searching for 'auth' in backend..."
 
         current_stream.reset(stream_token)
 
@@ -2100,46 +2100,46 @@ class TestFormatToolOutput:
     def test_search_code_counts_matches(self):
         response = "src/auth.py:10: def login()\nsrc/auth.py:20: def logout()"
         result = format_tool_output(
-            "mcp__strike__search_code", {"pattern": "auth", "repo": "zeus"}, response
+            "mcp__open_agent_tag__search_code", {"pattern": "auth", "repo": "backend"}, response
         )
         assert "Found 2 matches" in result
         assert "'auth'" in result
-        assert "zeus" in result
+        assert "backend" in result
 
     def test_read_file_counts_lines(self):
         response = "line1\nline2\nline3\n"
         result = format_tool_output(
-            "mcp__strike__read_file", {"repo": "zeus", "path": "main.py"}, response
+            "mcp__open_agent_tag__read_file", {"repo": "backend", "path": "main.py"}, response
         )
         assert "Read" in result
         assert "lines" in result
-        assert "zeus/main.py" in result
+        assert "backend/main.py" in result
 
     def test_list_files_counts_files(self):
         response = "file1.py\nfile2.py\n\nfile3.py"
         result = format_tool_output(
-            "mcp__strike__list_files", {"repo": "zeus", "path": "src"}, response
+            "mcp__open_agent_tag__list_files", {"repo": "backend", "path": "src"}, response
         )
         assert "Listed 3 files" in result
 
     def test_git_commit_output(self):
         response = "Committed (verified): abc123def456"
-        result = format_tool_output("mcp__strike__git_commit", {}, response)
+        result = format_tool_output("mcp__open_agent_tag__git_commit", {}, response)
         assert "Committed" in result
 
     def test_git_create_pr_extracts_number(self):
-        response = "Created PR #42 in zeus"
-        result = format_tool_output("mcp__strike__git_create_pr", {}, response)
+        response = "Created PR #42 in backend"
+        result = format_tool_output("mcp__open_agent_tag__git_create_pr", {}, response)
         assert result == "Created PR #42"
 
     def test_git_create_pr_no_number(self):
         response = "Pull request created successfully"
-        result = format_tool_output("mcp__strike__git_create_pr", {}, response)
+        result = format_tool_output("mcp__open_agent_tag__git_create_pr", {}, response)
         assert result == "Created pull request"
 
     def test_search_confluence(self):
         result = format_tool_output(
-            "mcp__strike__search_confluence", {"query": "auth docs"}, "results"
+            "mcp__open_agent_tag__search_confluence", {"query": "auth docs"}, "results"
         )
         assert result == "Found results for 'auth docs'"
 
@@ -2159,50 +2159,50 @@ class TestBuildToolSources:
 
     def test_returns_empty_when_no_repo_manager(self):
         result = build_tool_sources(
-            "mcp__strike__read_file", {"repo": "zeus", "path": "a.py"}, None
+            "mcp__open_agent_tag__read_file", {"repo": "backend", "path": "a.py"}, None
         )
         assert result == []
 
     def test_returns_empty_for_non_file_tools(self):
         repo_manager = MagicMock()
-        result = build_tool_sources("mcp__strike__search_confluence", {"query": "x"}, repo_manager)
+        result = build_tool_sources("mcp__open_agent_tag__search_confluence", {"query": "x"}, repo_manager)
         assert result == []
 
     def test_returns_empty_when_no_repo(self):
         repo_manager = MagicMock()
-        result = build_tool_sources("mcp__strike__read_file", {"path": "a.py"}, repo_manager)
+        result = build_tool_sources("mcp__open_agent_tag__read_file", {"path": "a.py"}, repo_manager)
         assert result == []
 
     def test_returns_source_with_url(self):
         repo_manager = MagicMock()
-        repo_manager.github_url.return_value = "https://github.com/org/zeus/blob/main/src/auth.py"
+        repo_manager.github_url.return_value = "https://github.com/org/backend/blob/main/src/auth.py"
         result = build_tool_sources(
-            "mcp__strike__read_file",
-            {"repo": "zeus", "path": "src/auth.py"},
+            "mcp__open_agent_tag__read_file",
+            {"repo": "backend", "path": "src/auth.py"},
             repo_manager,
         )
         assert len(result) == 1
         assert result[0]["type"] == "url"
-        assert result[0]["url"] == "https://github.com/org/zeus/blob/main/src/auth.py"
-        assert result[0]["text"] == "zeus/src/auth.py"
+        assert result[0]["url"] == "https://github.com/org/backend/blob/main/src/auth.py"
+        assert result[0]["text"] == "backend/src/auth.py"
 
     def test_returns_empty_when_github_url_empty(self):
         repo_manager = MagicMock()
         repo_manager.github_url.return_value = ""
         result = build_tool_sources(
-            "mcp__strike__read_file", {"repo": "unknown", "path": "a.py"}, repo_manager
+            "mcp__open_agent_tag__read_file", {"repo": "unknown", "path": "a.py"}, repo_manager
         )
         assert result == []
 
     def test_passes_line_numbers(self):
         repo_manager = MagicMock()
-        repo_manager.github_url.return_value = "https://github.com/org/zeus/blob/main/a.py#L10-L20"
+        repo_manager.github_url.return_value = "https://github.com/org/backend/blob/main/a.py#L10-L20"
         build_tool_sources(
-            "mcp__strike__read_file",
-            {"repo": "zeus", "path": "a.py", "start_line": 10, "end_line": 20},
+            "mcp__open_agent_tag__read_file",
+            {"repo": "backend", "path": "a.py", "start_line": 10, "end_line": 20},
             repo_manager,
         )
-        repo_manager.github_url.assert_called_once_with("zeus", "a.py", 10, 20)
+        repo_manager.github_url.assert_called_once_with("backend", "a.py", 10, 20)
 
 
 class TestStreamTaskCompleteHookWithOutput:
@@ -2210,20 +2210,20 @@ class TestStreamTaskCompleteHookWithOutput:
 
     @pytest.mark.asyncio
     async def test_passes_output_and_sources_on_complete(self):
-        from strike.handlers.stream_manager import current_stream
+        from open_agent_tag.handlers.stream_manager import current_stream
 
         mock_stream = AsyncMock()
         mock_stream.is_active = True
         token = current_stream.set(mock_stream)
 
         repo_manager = MagicMock()
-        repo_manager.github_url.return_value = "https://github.com/org/zeus/blob/main/auth.py"
+        repo_manager.github_url.return_value = "https://github.com/org/backend/blob/main/auth.py"
 
         hook = build_stream_task_complete_hook(repo_manager=repo_manager)
         await hook(
             {
-                "tool_name": "mcp__strike__read_file",
-                "tool_input": {"repo": "zeus", "path": "auth.py"},
+                "tool_name": "mcp__open_agent_tag__read_file",
+                "tool_input": {"repo": "backend", "path": "auth.py"},
                 "tool_response": "line1\nline2\nline3",
             },
             "tool_99",
@@ -2233,13 +2233,13 @@ class TestStreamTaskCompleteHookWithOutput:
         call_kwargs = mock_stream.append_task.call_args.kwargs
         assert call_kwargs["status"] == "complete"
         assert "Read 3 lines" in call_kwargs["output"]
-        assert call_kwargs["sources"][0]["url"] == "https://github.com/org/zeus/blob/main/auth.py"
+        assert call_kwargs["sources"][0]["url"] == "https://github.com/org/backend/blob/main/auth.py"
 
         current_stream.reset(token)
 
     @pytest.mark.asyncio
     async def test_no_output_on_error(self):
-        from strike.handlers.stream_manager import current_stream
+        from open_agent_tag.handlers.stream_manager import current_stream
 
         mock_stream = AsyncMock()
         mock_stream.is_active = True
@@ -2248,8 +2248,8 @@ class TestStreamTaskCompleteHookWithOutput:
         hook = build_stream_task_complete_hook()
         await hook(
             {
-                "tool_name": "mcp__strike__read_file",
-                "tool_input": {"repo": "zeus", "path": "missing.py"},
+                "tool_name": "mcp__open_agent_tag__read_file",
+                "tool_input": {"repo": "backend", "path": "missing.py"},
                 "tool_response": "Error: file not found",
             },
             "tool_100",
@@ -2269,7 +2269,7 @@ class TestBuildPlanPhaseHook:
 
     @pytest.mark.asyncio
     async def test_updates_plan_title_on_search(self):
-        from strike.handlers.stream_manager import current_stream
+        from open_agent_tag.handlers.stream_manager import current_stream
 
         mock_stream = AsyncMock()
         mock_stream.is_active = True
@@ -2277,7 +2277,7 @@ class TestBuildPlanPhaseHook:
 
         hook = build_plan_phase_hook()
         await hook(
-            {"tool_name": "mcp__strike__search_code", "tool_input": {"pattern": "auth"}},
+            {"tool_name": "mcp__open_agent_tag__search_code", "tool_input": {"pattern": "auth"}},
             "tool_1",
             {},
         )
@@ -2287,7 +2287,7 @@ class TestBuildPlanPhaseHook:
 
     @pytest.mark.asyncio
     async def test_noop_for_unmapped_tool(self):
-        from strike.handlers.stream_manager import current_stream
+        from open_agent_tag.handlers.stream_manager import current_stream
 
         mock_stream = AsyncMock()
         mock_stream.is_active = True
@@ -2307,7 +2307,7 @@ class TestBuildPlanPhaseHook:
     async def test_noop_when_no_stream(self):
         hook = build_plan_phase_hook()
         result = await hook(
-            {"tool_name": "mcp__strike__search_code", "tool_input": {}},
+            {"tool_name": "mcp__open_agent_tag__search_code", "tool_input": {}},
             "tool_1",
             {},
         )

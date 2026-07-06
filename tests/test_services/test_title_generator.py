@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from strike.services.title_generator import TitleGenerator
+from open_agent_tag.services.title_generator import TitleGenerator
 
 pytestmark = pytest.mark.asyncio
 
@@ -15,7 +15,7 @@ pytestmark = pytest.mark.asyncio
 @pytest.fixture
 def mock_anthropic():
     """Patch the Anthropic client constructor."""
-    with patch("strike.services.title_generator.anthropic.AsyncAnthropic") as mock_cls:
+    with patch("open_agent_tag.services.title_generator.anthropic.AsyncAnthropic") as mock_cls:
         client = AsyncMock()
         mock_cls.return_value = client
         yield client

@@ -20,7 +20,7 @@ What this test catches that the unit tests cannot:
   - The full local→remote→local round-trip on disk
 
 Run with:
-    cd Strike && python -m pytest tests/integration/test_git_merge_integration.py -v
+    cd Open Agent Tag && python -m pytest tests/integration/test_git_merge_integration.py -v
 """
 
 from __future__ import annotations
@@ -33,9 +33,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from strike.services.git_ops import GitOpsError, GitOpsService
-from strike.services.github import MergeConflictError
-
+from open_agent_tag.services.git_ops import GitOpsError, GitOpsService
+from open_agent_tag.services.github import MergeConflictError
 
 # ── Helpers ────────────────────────────────────────────────────────────────
 

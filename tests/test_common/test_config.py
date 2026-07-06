@@ -1,4 +1,4 @@
-"""Tests for strike/common/config/settings.py - Settings defaults.
+"""Tests for src/open_agent_tag/common/config/settings.py - Settings defaults.
 
 Covers default values for NVIDIA NIM proxy-related settings.
 """
@@ -9,7 +9,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from strike.common.config import Settings
+from open_agent_tag.common.config import Settings
 
 
 def _make_minimal_settings(**overrides) -> Settings:

@@ -15,13 +15,12 @@ from claude_agent_sdk.types import (
     ToolUseBlock,
 )
 
-from strike.agents.review_definitions import (
+from open_agent_tag.agents.review_definitions import (
     CODE_QUALITY_REVIEWER,
     CONTEXT_REVIEWER,
     SECURITY_REVIEWER,
     TEST_COVERAGE_REVIEWER,
 )
-
 from tests.evals.models import ReviewAgent, ReviewScenario
 
 _AGENT_DEFS = {

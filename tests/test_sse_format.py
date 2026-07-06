@@ -11,7 +11,7 @@ import json
 
 import pytest
 
-from strike.agents.events import (
+from open_agent_tag.agents.events import (
     Error,
     FileDiff,
     Result,
@@ -22,7 +22,7 @@ from strike.agents.events import (
     ToolStart,
     Waiting,
 )
-from strike.api.streaming import AISDKStreamFormatter
+from open_agent_tag.api.streaming import AISDKStreamFormatter
 
 
 def _parse_sse_events(lines: list[str]) -> list[dict | str]:

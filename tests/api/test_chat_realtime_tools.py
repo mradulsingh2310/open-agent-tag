@@ -20,24 +20,24 @@ import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from strike.agents.events import (
+from open_agent_tag.agents.events import (
     Error,
     FileDiff,
     Result,
     RunnerEvent,
-    StepStart,
     StepFinish,
+    StepStart,
     TextDelta,
     ToolEnd,
     ToolStart,
 )
-from strike.api.app import create_app
-from strike.api.deps import get_session_factory
-from strike.db.engine import get_session
-from strike.db.models.enums import MessageType
-from strike.db.repositories.conversation_repo import ConversationRepository
-from strike.db.repositories.message_repo import MessageRepository
-from strike.services.app_services import AppServices
+from open_agent_tag.api.app import create_app
+from open_agent_tag.api.deps import get_session_factory
+from open_agent_tag.db.engine import get_session
+from open_agent_tag.db.models.enums import MessageType
+from open_agent_tag.db.repositories.conversation_repo import ConversationRepository
+from open_agent_tag.db.repositories.message_repo import MessageRepository
+from open_agent_tag.services.app_services import AppServices
 
 pytestmark = pytest.mark.asyncio
 
@@ -127,7 +127,7 @@ def parse_sse_events(text: str) -> list[dict | str]:
 async def _mock_tool_with_emitter(**kwargs) -> AsyncGenerator[RunnerEvent, None]:
     """Simulates real hook behaviour: emitter is called for tool events,
     then events are yielded for DB persistence."""
-    from strike.common.sse_emitter import current_tool_emitter
+    from open_agent_tag.common.sse_emitter import current_tool_emitter
 
     emitter = current_tool_emitter.get()
 
@@ -157,7 +157,7 @@ async def _mock_tool_with_emitter(**kwargs) -> AsyncGenerator[RunnerEvent, None]
 
 async def _mock_file_edit_with_emitter(**kwargs) -> AsyncGenerator[RunnerEvent, None]:
     """Mock that edits a file — tests FileDiff derivation from ToolEnd."""
-    from strike.common.sse_emitter import current_tool_emitter
+    from open_agent_tag.common.sse_emitter import current_tool_emitter
 
     emitter = current_tool_emitter.get()
 
@@ -215,7 +215,7 @@ async def _mock_no_emitter_tools(**kwargs) -> AsyncGenerator[RunnerEvent, None]:
 
 async def _mock_multiple_tools(**kwargs) -> AsyncGenerator[RunnerEvent, None]:
     """Mock with multiple sequential tool calls."""
-    from strike.common.sse_emitter import current_tool_emitter
+    from open_agent_tag.common.sse_emitter import current_tool_emitter
 
     emitter = current_tool_emitter.get()
 
@@ -251,7 +251,7 @@ async def _mock_multiple_tools(**kwargs) -> AsyncGenerator[RunnerEvent, None]:
 class TestRealTimeToolSSE:
     """Verify that tool SSE events arrive via hook emitter."""
 
-    @patch("strike.api.routes.chat.run_agent")
+    @patch("open_agent_tag.api.routes.chat.run_agent")
     async def test_tool_sse_events_present(self, mock_run, rt_client):
         """Tool events emitted via hook should appear in SSE stream."""
         mock_run.side_effect = _mock_tool_with_emitter
@@ -270,7 +270,7 @@ class TestRealTimeToolSSE:
         assert "tool-input-available" in types
         assert "tool-output-available" in types
 
-    @patch("strike.api.routes.chat.run_agent")
+    @patch("open_agent_tag.api.routes.chat.run_agent")
     async def test_tool_events_not_duplicated(self, mock_run, rt_client):
         """Tool SSE events should appear exactly once (from hooks, not from generator)."""
         mock_run.side_effect = _mock_tool_with_emitter
@@ -294,7 +294,7 @@ class TestRealTimeToolSSE:
         assert len(tool_starts) == 1
         assert len(tool_outputs) == 1
 
-    @patch("strike.api.routes.chat.run_agent")
+    @patch("open_agent_tag.api.routes.chat.run_agent")
     async def test_no_tool_sse_without_emitter(self, mock_run, rt_client):
         """When hooks don't call emitter, tool SSE events should NOT appear."""
         mock_run.side_effect = _mock_no_emitter_tools
@@ -316,7 +316,7 @@ class TestRealTimeToolSSE:
         assert "text-delta" in types
         assert "finish" in types
 
-    @patch("strike.api.routes.chat.run_agent")
+    @patch("open_agent_tag.api.routes.chat.run_agent")
     async def test_multiple_tools_all_appear(self, mock_run, rt_client):
         """Multiple tool calls should each produce SSE events."""
         mock_run.side_effect = _mock_multiple_tools
@@ -339,7 +339,7 @@ class TestRealTimeToolSSE:
         assert len(tool_starts) == 2
         assert len(tool_outputs) == 2
 
-    @patch("strike.api.routes.chat.run_agent")
+    @patch("open_agent_tag.api.routes.chat.run_agent")
     async def test_text_interleaved_with_tools(self, mock_run, rt_client):
         """Text deltas and tool events should both appear in the stream."""
         mock_run.side_effect = _mock_tool_with_emitter
@@ -367,7 +367,7 @@ class TestRealTimeToolSSE:
 class TestRealTimeToolPersistence:
     """Verify that tool events are still persisted to DB."""
 
-    @patch("strike.api.routes.chat.run_agent")
+    @patch("open_agent_tag.api.routes.chat.run_agent")
     async def test_tool_messages_persisted(self, mock_run, rt_client, db_session):
         mock_run.side_effect = _mock_tool_with_emitter
 
@@ -379,7 +379,7 @@ class TestRealTimeToolPersistence:
         assert resp.status_code == 200
 
         msg_repo = MessageRepository(db_session)
-        from strike.db.repositories.user_repo import UserRepository
+        from open_agent_tag.db.repositories.user_repo import UserRepository
 
         user_repo = UserRepository(db_session)
         user = await user_repo.get_by_email("persist-rt@example.com")
@@ -395,7 +395,7 @@ class TestRealTimeToolPersistence:
         assert tool_data["status"] == "completed"
         assert tool_data["output"] == "main.py:10: def main():"
 
-    @patch("strike.api.routes.chat.run_agent")
+    @patch("open_agent_tag.api.routes.chat.run_agent")
     async def test_tools_persisted_even_without_emitter(self, mock_run, rt_client, db_session):
         """Even if hooks don't call emitter, tool events from generator are persisted."""
         mock_run.side_effect = _mock_no_emitter_tools
@@ -408,7 +408,7 @@ class TestRealTimeToolPersistence:
         assert resp.status_code == 200
 
         msg_repo = MessageRepository(db_session)
-        from strike.db.repositories.user_repo import UserRepository
+        from open_agent_tag.db.repositories.user_repo import UserRepository
 
         user_repo = UserRepository(db_session)
         user = await user_repo.get_by_email("noemit-persist@example.com")
@@ -424,7 +424,7 @@ class TestRealTimeToolPersistence:
 class TestRealTimeFileDiff:
     """Verify FileDiff is still derived from ToolEnd and emitted via SSE."""
 
-    @patch("strike.api.routes.chat.run_agent")
+    @patch("open_agent_tag.api.routes.chat.run_agent")
     async def test_file_diff_emitted_for_edit(self, mock_run, rt_client):
         mock_run.side_effect = _mock_file_edit_with_emitter
 
@@ -444,7 +444,7 @@ class TestRealTimeFileDiff:
         assert diff_events[0]["data"]["status"] == "modified"
         assert diff_events[0]["data"]["hunks"] is not None
 
-    @patch("strike.api.routes.chat.run_agent")
+    @patch("open_agent_tag.api.routes.chat.run_agent")
     async def test_file_diff_persisted(self, mock_run, rt_client, db_session):
         mock_run.side_effect = _mock_file_edit_with_emitter
 
@@ -456,7 +456,7 @@ class TestRealTimeFileDiff:
         assert resp.status_code == 200
 
         msg_repo = MessageRepository(db_session)
-        from strike.db.repositories.user_repo import UserRepository
+        from open_agent_tag.db.repositories.user_repo import UserRepository
 
         user_repo = UserRepository(db_session)
         user = await user_repo.get_by_email("diff-persist@example.com")
@@ -473,7 +473,7 @@ class TestRealTimeFileDiff:
 class TestMergedStreamTermination:
     """Verify the merged stream terminates cleanly."""
 
-    @patch("strike.api.routes.chat.run_agent")
+    @patch("open_agent_tag.api.routes.chat.run_agent")
     async def test_stream_ends_with_finish_and_done(self, mock_run, rt_client):
         mock_run.side_effect = _mock_tool_with_emitter
 
@@ -488,7 +488,7 @@ class TestMergedStreamTermination:
         assert types[-2] == "finish"
         assert types[-1] == "[DONE]"
 
-    @patch("strike.api.routes.chat.run_agent")
+    @patch("open_agent_tag.api.routes.chat.run_agent")
     async def test_error_event_terminates_cleanly(self, mock_run, rt_client):
         async def _mock_error(**kwargs):
             yield TextDelta(text="Starting...")
